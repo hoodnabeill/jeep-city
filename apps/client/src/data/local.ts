@@ -3,7 +3,7 @@
  * Online, screens read the server. Offline, reads come from here, and the counter's writes (receive a car,
  * add or change lines, hand over with a statement) are queued and applied to the local copy at once.
  */
-import { normalizePlate, parsePlate, plateKey, searchKey, uuidv7, westernDigits, plateMatches, lookupRank } from "@jc/core";
+import { normalizePlate, plateKey, searchKey, uuidv7, westernDigits, makeRanker } from "@jc/core";
 import { kvClear, kvGet, kvSet } from "./store";
 import type { CatalogHit, History, Line, LookupHit, WorkOrder, WorkOrderRow } from "./types";
 
@@ -150,15 +150,13 @@ function catalog(q: string, kind?: string | null): CatalogHit[] {
 function lookup(q: string): LookupHit[] {
   const text = westernDigits(q).trim(), key = searchKey(text);
   if (key.length < 2) return [];
-  const plate = parsePlate(text);
   const customers = new Map(T("customers").map((c) => [c.id, c]));
-  return T("vehicles").filter(live).filter((v) => {
+  const rankOf = makeRanker(text);
+  // Rank below 7 = plate, chassis or owner name matched; the phone number is the one match the rank leaves out.
+  return T("vehicles").filter(live).map((v) => {
     const c = customers.get(v.customerId);
-    const ch = String(v.chassis ?? "");
-    return ch.includes(text.toUpperCase()) || (text.length >= 8 && ch.length >= 5 && text.toUpperCase().endsWith(ch))
-      || (plate && plateMatches(text, { letters: String(v.plateLetters ?? ""), digits: String(v.plateDigits ?? "") }))
-      || String(c?.nameKey ?? "").includes(key) || String(c?.mobile ?? "").replace(/\D/g, "").includes(key);
-  }).map((v) => ({ v, rank: lookupRank(text, { plateLetters: String(v.plateLetters ?? ""), plateDigits: String(v.plateDigits ?? ""), chassis: String(v.chassis ?? "") }, String(customers.get(v.customerId)?.nameKey ?? "")) }))
+    return { v, c, rank: rankOf({ plateLetters: String(v.plateLetters ?? ""), plateDigits: String(v.plateDigits ?? ""), chassis: String(v.chassis ?? "") }, String(c?.nameKey ?? "")) };
+  }).filter(({ c, rank }) => rank < 7 || String(c?.mobile ?? "").replace(/\D/g, "").includes(key))
     .sort((a, b) => a.rank - b.rank).slice(0, 30).map(({ v }) => {
     const c = customers.get(v.customerId);
     return { vehicle: v as LookupHit["vehicle"], customer: { id: v.customerId, name: c?.name ?? "", mobile: c?.mobile ?? null, whatsapp: c?.whatsapp ?? null } };

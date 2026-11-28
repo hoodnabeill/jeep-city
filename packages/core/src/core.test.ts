@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  amountInWords, can, lookupRank, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords,
+  amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords,
   fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
 } from "./index";
 
@@ -226,5 +226,31 @@ describe("app version compare", () => {
     expect(isNewerVersion("0.3.0", "0.2.9")).toBe(true);
     expect(isNewerVersion("0.2.2", "0.2.2")).toBe(false);
     expect(isNewerVersion("0.2.1", "0.2.2")).toBe(false);
+  });
+});
+
+describe("makeRanker", () => {
+  // The ranking as it was before the query was parsed once per search.
+  const before = (query: string, car: { plateLetters: string; plateDigits: string; chassis: string }, owner: string) => {
+    const text = westernDigits(query).trim(), up = text.toUpperCase();
+    const q = parsePlate(text), digits = car.plateDigits, letters = searchKey(car.plateLetters), qLetters = q ? searchKey(q.letters) : "";
+    const chassis = car.chassis.toUpperCase(), lettersOk = letters.includes(qLetters);
+    if (q?.digits && digits === q.digits && qLetters && letters === qLetters) return 0;
+    if (q?.digits && digits === q.digits && lettersOk) return 1;
+    if (chassis && (chassis === up || (up.length >= 8 && chassis.length >= 5 && up.endsWith(chassis)))) return 2;
+    if (q?.digits && digits.startsWith(q.digits) && lettersOk) return 3;
+    if (q && plateMatches(text, { letters: car.plateLetters, digits })) return 4;
+    if (chassis.includes(up)) return 5;
+    if (owner.includes(searchKey(text))) return 6;
+    return 7;
+  };
+  it("ranks every car the same as before", () => {
+    const L = "ابجدهوسصطعفقلمنري";
+    const cars = Array.from({ length: 400 }, (_, i) => ({ plateLetters: [L[i % 17], L[(i * 5) % 17], i % 3 ? L[(i * 7) % 17] : ""].filter(Boolean).join(" "), plateDigits: String((i * 37) % 2000), chassis: i % 4 ? "1C4HJXEG" + String(10000 + i * 13) : "" }));
+    const owners = cars.map((_, i) => searchKey(["محمد احمد", "أحمد علي", "مصطفى"][i % 3]));
+    for (const q of ["123", "ا ب 12", "١٢٣ صطب", "1C4HJXEG10013", "XEG100", "محمد", "احمد علي", "ب", "", "  37  "]) {
+      const rank = makeRanker(q);
+      cars.forEach((c, i) => expect(rank(c, owners[i]), `${q} / ${c.plateLetters} ${c.plateDigits}`).toBe(before(q, c, owners[i])));
+    }
   });
 });

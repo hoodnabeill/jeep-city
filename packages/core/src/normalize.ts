@@ -90,22 +90,35 @@ export function spokenToSearch(heard: string): string {
 /**
  * How well a car matches a quick search; lower is better. Used to order results so the car the user meant comes first:
  * the exact plate, then the same plate number with any letters, the chassis, plates starting with the number,
- * plates containing it, then owner name and phone.
+ * plates containing it, then owner name and phone. 7 = no match.
  */
-export function lookupRank(query: string, car: { plateLetters?: string | null; plateDigits?: string | null; chassis?: string | null }, ownerNameKey = ""): number {
-  const text = westernDigits(query).trim(), up = text.toUpperCase();
-  const q = parsePlate(text);
-  const digits = car.plateDigits ?? "", letters = searchKey(car.plateLetters ?? ""), qLetters = q ? searchKey(q.letters) : "";
-  const chassis = (car.chassis ?? "").toUpperCase();
-  const lettersOk = letters.includes(qLetters);
-  if (q?.digits && digits === q.digits && qLetters && letters === qLetters) return 0;
-  if (q?.digits && digits === q.digits && lettersOk) return 1;
-  if (chassis && (chassis === up || (up.length >= 8 && chassis.length >= 5 && up.endsWith(chassis)))) return 2;
-  if (q?.digits && digits.startsWith(q.digits) && lettersOk) return 3;
-  if (q && plateMatches(text, { letters: car.plateLetters ?? "", digits })) return 4;
-  if (chassis.includes(up)) return 5;
-  if (ownerNameKey.includes(searchKey(text))) return 6;
-  return 7;
+export function lookupRank(query: string, car: RankCar, ownerNameKey = ""): number {
+  return makeRanker(query)(car, ownerNameKey);
+}
+type RankCar = { plateLetters?: string | null; plateDigits?: string | null; chassis?: string | null };
+
+// Plate letters repeat across cars and searches, so their normalized form is kept (one entry per distinct letters).
+const lettersKeys = new Map<string, string>();
+const lettersKey = (s: string) => { let k = lettersKeys.get(s); if (k === undefined) lettersKeys.set(s, (k = searchKey(s))); return k; };
+
+/** lookupRank with the query parsed once, for ranking many cars against one search (the phone searches every car it holds). */
+export function makeRanker(query: string) {
+  const text = westernDigits(query).trim(), up = text.toUpperCase(), key = searchKey(text);
+  const q = parsePlate(text), qLetters = q ? searchKey(q.letters) : "";
+  return (car: RankCar, ownerNameKey = ""): number => {
+    // Letters only matter when the search has some; normalizing them for every car is most of the cost.
+    const digits = car.plateDigits ?? "", letters = qLetters ? lettersKey(car.plateLetters ?? "") : "";
+    const chassis = (car.chassis ?? "").toUpperCase();
+    const lettersOk = !qLetters || letters.includes(qLetters);
+    if (q?.digits && digits === q.digits && qLetters && letters === qLetters) return 0;
+    if (q?.digits && digits === q.digits && lettersOk) return 1;
+    if (chassis && (chassis === up || (up.length >= 8 && chassis.length >= 5 && up.endsWith(chassis)))) return 2;
+    if (q?.digits && digits.startsWith(q.digits) && lettersOk) return 3;
+    if (q && lettersOk && digits.includes(q.digits)) return 4; // same as plateMatches(text, car)
+    if (chassis.includes(up)) return 5;
+    if (ownerNameKey.includes(key)) return 6;
+    return 7;
+  };
 }
 
 /**
