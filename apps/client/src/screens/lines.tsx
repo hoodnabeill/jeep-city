@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { ScanLine, Search, Trash2 } from "lucide-react";
-import { Badge, GradeBadge, IconButton, Kbd, Money, Select, useFmt } from "@jc/ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, CircleCheck, ScanLine, Search, Trash2 } from "lucide-react";
+import { Badge, Button, GradeBadge, IconButton, Kbd, Money, Select, useFmt } from "@jc/ui";
 import { computeTotals, toMilli, type Category, type Discount } from "@jc/core";
 import { api } from "../data/api";
 import { qs } from "../data/hooks";
@@ -12,6 +12,103 @@ export type Vat = { enabled: boolean; rateBp: Partial<Record<Category, number>> 
 export const NO_VAT: Vat = { enabled: false, rateBp: {} };
 export const totalsOf = (lines: Pick<Line, "category" | "qtyMilli" | "unitPricePt">[], discounts: Partial<Record<Category, Discount>> = {}, vat: Vat = NO_VAT) =>
   computeTotals({ lines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined });
+
+const amountOf = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => Math.round((l.qtyMilli * l.unitPricePt) / 1000);
+type LinePatch = { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null };
+
+/** A job (عملية) = one labor line plus the parts issued after it; lines arrive in entry order. Parts issued before any labor form one loose job.
+ * shortcut: no job id is stored on lines, so parts added after two labor lines in a row show under the second; store a job id if the shop needs exact grouping. */
+export type Job = { labor: Line | null; parts: Line[] };
+export const jobsOf = (lines: Line[]) => lines.reduce<Job[]>((jobs, l) => {
+  const last = jobs[jobs.length - 1];
+  if (l.category === "labor") jobs.push({ labor: l, parts: [] });
+  else if (last) last.parts.push(l);
+  else jobs.push({ labor: null, parts: [l] });
+  return jobs;
+}, []);
+
+/** One job as a collapsible card: name, technician and state in the head; one table with a header row per section (labor / parts / oils, empty ones kept); the finish action and subtotal / tax / job total in one footer row. */
+export function JobCard({ job, n, editable, technicians, onChange, onRemove, picker, vat = NO_VAT }: {
+  job: Job; n: number; editable: boolean; technicians: Technician[]; picker?: ReactNode; vat?: Vat;
+  onChange: (line: Line, patch: LinePatch) => void; onRemove: (line: Line) => void;
+}) {
+  const f = useFmt();
+  const { labor, parts } = job;
+  const jt = totalsOf(labor ? [labor, ...parts] : parts, {}, vat);
+  const empty = !labor && !parts.length;
+  const techName = (l: Line) => l.technician ?? technicians.find((t) => t.id === l.technicianId)?.name;
+  const tech = labor && techName(labor);
+  // Sections like a printed estimate: labor, then parts, then oils and materials. Each section has its own header row
+  // (its own quantity word), and an empty section keeps its place with one quiet row, so every job has the same shape.
+  // No <thead>: each cell carries its own phone label (Shell's labelCells only fills labels from a <thead>).
+  const spares = parts.filter((l) => l.category === "part"), fluids = parts.filter((l) => l.category !== "part");
+  const cols = editable ? 6 : 5;
+  const section = (title: ReactNode, qtyLabel: string, rows: Line[]) => (
+    <tbody>
+      <tr className="job__sec">
+        <th scope="col">{title}</th>
+        <th scope="col">الفني</th>
+        <th scope="col" className="num">{qtyLabel}</th>
+        <th scope="col" className="num">السعر</th>
+        <th scope="col" className="num">القيمة</th>
+        {editable && <th scope="col"><span className="sr-only">حذف</span></th>}
+      </tr>
+      {rows.length ? rows.map((l) => row(l, qtyLabel)) : <tr className="job__none"><td colSpan={cols}>لا توجد بنود</td></tr>}
+    </tbody>
+  );
+  const row = (l: Line, qtyLabel: string) => (
+    <tr key={l.id}>
+      <td><span className="cell-main">{l.name}</span><span className="cell-sub"><span className="lat">{l.code}</span>{l.grade && <GradeBadge grade={l.grade} />}{l.category === "oil" ? " · زيت يباع باللتر" : ""}</span></td>
+      <td data-label="الفني">
+        {editable ? (
+          <Select size="sm" className="tech-select" value={l.technicianId ?? ""} aria-label={`الفني على ${l.name}`} onChange={(e) => onChange(l, { technicianId: e.target.value || null })}>
+            <option value="">—</option>
+            {technicians.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </Select>
+        ) : techName(l) ?? <span className="subtle">—</span>}
+      </td>
+      <td className="num" data-label={qtyLabel}>{editable ? <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} /> : <>{f.n(l.qtyMilli / 1000)} <span className="job__unit">{l.unit}</span></>}</td>
+      <td className="num" data-label="السعر"><Money pt={l.unitPricePt} cur={false} /></td>
+      <td className="num job__amt" data-label="القيمة"><Money pt={amountOf(l)} cur={false} /></td>
+      {editable && <td><IconButton size="sm" label={`حذف ${l.name}`} className="row-del" onClick={() => onRemove(l)}><Trash2 /></IconButton></td>}
+    </tr>
+  );
+  return (
+    <details className={`job${labor ? labor.finishedAt ? " job--done" : "" : empty ? " job--empty" : " job--loose"}`} open>
+      <summary className="job__head">
+        <span className="job__n num">{f.n(n)}</span>
+        <span className="job__title"><b>{labor?.name ?? (empty ? editable ? "عملية جديدة" : "لا توجد عمليات" : "قطع بدون مصنعية")}</b>{labor?.code && <span className="lat">{labor.code}</span>}</span>
+        {tech && <span className="job__tech">الفني <b>{tech}</b></span>}
+        {labor && (labor.finishedAt ? <Badge tone="ok" dot>انتهى</Badge> : <Badge tone="work" dot>جاري</Badge>)}
+        <span className="job__sum"><Money pt={jt.amountDuePt} cur={false} /></span>
+        <ChevronDown className="job__chev" aria-hidden />
+      </summary>
+      <div className="table-wrap">
+        <table className="table lines job__table">
+          {section("المصنعية", "الوقت", labor ? [labor] : [])}
+          {section(<>قطع الغيار <span>· إذن صرف</span></>, "الكمية", spares)}
+          {section("الزيوت والخامات والرسوم", "الكمية", fluids)}
+        </table>
+      </div>
+      {picker}
+      <div className="job__foot">
+        <div className="job__act">
+          {labor ? (labor.finishedAt
+            ? <span className="job__done"><CircleCheck aria-hidden />انتهى الشغل · <span className="num">{f.time(labor.finishedAt)}</span></span>
+            : editable
+              ? <Button size="sm" icon={<CircleCheck />} title="سجّل انتهاء العمل الآن" onClick={() => onChange(labor, { finishedAt: new Date().toISOString() })}>سجّل انتهاء الشغل</Button>
+              : <Badge tone="work">جاري</Badge>)
+            : empty && <span className="job__hint">{editable ? "ابدأ بمصنعية أو اصرف قطعة من خانة الإضافة." : "لم تُسجل عمليات على أمر الشغل."}</span>}
+        </div>
+        <dl className="job__sums">
+          <div><dt>الإجمالي الفرعي</dt><dd><Money pt={jt.statementGrossPt} cur={false} /></dd></div>
+          <div><dt>الضريبة</dt><dd>{vat.enabled ? <Money pt={jt.taxPt} cur={false} /> : <span className="subtle" title="الضريبة غير مفعلة في الإعدادات">—</span>}</dd></div>
+          <div className="job__total"><dt>إجمالي العملية <span>قبل الخصم</span></dt><dd><Money pt={jt.amountDuePt} /></dd></div>
+        </dl>
+      </div>
+    </details>
+  );
+}
 
 export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onChange, onRemove, issueMode }: {
   kind: "labor" | "parts"; lines: Line[]; editable: boolean; technicians?: Technician[]; issueMode?: boolean;
@@ -86,7 +183,7 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
   );
 }
 
-function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: number) => void }) {
+export function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: number) => void }) {
   const [v, setV] = useState(String(line.qtyMilli / 1000));
   const commit = () => {
     const q = toMilli(v);
@@ -100,7 +197,7 @@ function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: number)
 }
 
 /** Catalog search from the server; Enter adds the highlighted item (scanner-friendly). */
-function ItemPicker({ kind, onPick, issueMode }: { kind: "labor" | "parts"; onPick: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>; issueMode?: boolean }) {
+export function ItemPicker({ kind, onPick, issueMode }: { kind: "labor" | "parts"; onPick: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>; issueMode?: boolean }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [opts, setOpts] = useState<CatalogHit[]>([]);

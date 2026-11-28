@@ -1,14 +1,14 @@
 import { useState } from "react";
 import {
-  BellRing, CircleCheck, ClipboardCheck, FileSignature, Fuel, Hammer, MessageCircle, PackageOpen, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
+  ArrowRight, BellRing, CircleCheck, ClipboardCheck, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
 } from "lucide-react";
-import { Badge, Button, Chip, DL, Dialog, Field, Input, Money, Panel, Select, Tabs, Textarea, useFmt, When } from "@jc/ui";
-import { PageHead, PageState } from "../shell/Shell";
+import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, When } from "@jc/ui";
+import { PageState } from "../shell/Shell";
 import { go, Link, useCan, useHotkey } from "../lib";
 import { api } from "../data/api";
-import { useAction, useApi } from "../data/hooks";
+import { useAction, useApi, useSetting } from "../data/hooks";
 import type { CatalogHit, Line, Package, Technician, User, WorkOrder, WOStatus } from "../data/types";
-import { LinesTable, totalsOf } from "./lines";
+import { ItemPicker, JobCard, jobsOf, NO_VAT, totalsOf, type Vat } from "./lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "./CarDiagram";
 import { CarPhotos } from "./CarPhotos";
 import { carName, CarPlate, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
@@ -25,6 +25,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const quick = useApi<CatalogHit[]>("/catalog?q=L-&kind=labor");
   const [tab, setTab] = useState<"work" | "intake" | "approvals" | "notes">("work");
   const [approveOpen, setApproveOpen] = useState(false);
+  // Empty order only: the add field starts a job by name, or issues a part first (a loose job).
+  const [firstAdd, setFirstAdd] = useState<"labor" | "parts">("labor");
   const [waOpen, setWaOpen] = useState(false);
   const templates = useWaTemplates().filter((t) => t.id !== "reminder");
   const [remOpen, setRemOpen] = useState(false);
@@ -36,16 +38,20 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const [del, setDel] = useState<string | null>(null);
   const [rem, setRem] = useState({ dueDate: "", dueKm: "", note: "" });
   const [approval, setApproval] = useState({ newPt: "", by: "", method: "phone" as "phone" | "whatsapp" | "in_person" });
+  const vat = useSetting<Vat>("vat", NO_VAT);
   const wo = q.data;
   useHotkey("p", () => wo && go(`/print/job-card/${wo.id}`), [wo?.id]);
   if (!wo) return <PageState loading={q.loading} error={q.error} onRetry={q.reload} />;
 
   const v = wo.vehicle, c = wo.customer;
-  const t = totalsOf(wo.lines);
+  const t = totalsOf(wo.lines, {}, vat);
   const editable = wo.editable;
   const over = wo.estimatePt ? t.statementGrossPt > wo.estimatePt : false;
   const car = carName(v);
   const technicians = (techs.data ?? []).filter((x) => x.active);
+  const jobs = jobsOf(wo.lines);
+  const laborJobs = jobs.filter((j) => j.labor).length;
+  const doneJobs = jobs.filter((j) => j.labor?.finishedAt).length;
 
   const addLine = (hit: CatalogHit, qtyMilli: number) => run(async () => {
     const r = await api<{ lowStock: boolean }>(`/work-orders/${id}/lines`, { method: "POST", body: { variantId: hit.variantId, qtyMilli } });
@@ -57,49 +63,42 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const patchNotes = (patch: object) => run(() => api(`/work-orders/${id}`, { method: "PATCH", body: patch }), "تم حفظ الملاحظات.");
 
   return (
-    <div className="stack">
-      <PageHead
-        back={{ to: "/reception", label: "الاستقبال وأوامر الشغل" }}
-        title={<>أمر شغل <span className="num">{f.s(wo.number)}</span><Badge tone="outline" size="lg">{WO_TYPE[wo.type]}</Badge>{wo.comeback && <Badge tone="bad" size="lg">صيانة مرتجعة</Badge>}</>}
-        sub={<>فتحه {wo.engineer} · <When iso={wo.enteredAt} /></>}
-        actions={<>
-          <Button icon={<MessageCircle />} onClick={() => setWaOpen(true)}>رسالة واتساب</Button>
-          {wo.vehicle && <Button icon={<BellRing />} onClick={() => setRemOpen(true)}>تذكير صيانة</Button>}
-          <Button icon={<FileSignature />} onClick={() => { setSig(null); setSigOpen(true); }}>توقيع العميل</Button>
-          {canDelete && editable && !wo.statement && <Button variant="ghost" icon={<Trash2 />} onClick={() => setDel("")}>مسح أمر الشغل</Button>}
-          <Button icon={<Printer />} kbd="Ctrl P" onClick={() => go(`/print/job-card/${wo.id}`)}>كارت الإصلاح</Button>
-          {wo.statement
-            ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/${wo.statement!.id}`)}>فتح البيان {f.s(wo.statement.number)}</Button>
-            : wo.type === "repair" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
-        </>}
-      />
-
-      <div className="doc-head">
-        <div className="doc-head__car">
-          <CarPlate v={v} size="lg" />
-          {v && <Link to={`/cars/${v.id}`} className="model lat" style={{ textDecoration: "none" }}>{car}{v.year ? ` · ${v.year}` : ""}</Link>}
-          <span className="vin">{v?.chassis}</span>
+    <div className="stack wo-page">
+      <header className="wo-bar">
+        <div className="wo-bar__row">
+          <div className="wo-bar__id">
+            <Link to="/reception" className="page-head__back"><ArrowRight aria-hidden />الاستقبال وأوامر الشغل</Link>
+            <h1>أمر شغل <span className="num">{f.s(wo.number)}</span><Badge tone="outline">{WO_TYPE[wo.type]}</Badge>{wo.comeback && <Badge tone="bad">صيانة مرتجعة</Badge>}</h1>
+          </div>
+          <div className="wo-bar__car">
+            <CarPlate v={v} />
+            <div className="wo-bar__who">
+              {v && <Link to={`/cars/${v.id}`} className="wo-bar__model lat">{car}{v.year ? ` · ${v.year}` : ""}</Link>}
+              <span className="wo-bar__cust"><Link to={`/customers/${c.id}`} className="link">{c.name}</Link><span className="num">{f.s(c.mobile ?? "—")}</span></span>
+            </div>
+          </div>
+          <div className="status-steps wo-status" role="radiogroup" aria-label="حالة السيارة">
+            {(["open", "ready", "delivered"] as const).map((s) => (
+              <button key={s} type="button" role="radio" data-s={s} aria-checked={wo.status === s} disabled={!editable && s !== wo.status}
+                onClick={() => { if (s === "delivered") { if (!wo.statement) run(async () => null, "التسليم يتم بتحويل الأمر إلى بيان عميل وتسجيل وقت الخروج."); return; } if (editable && s !== wo.status) setStatus(s); }}>
+                {wo.status === s && <CircleCheck />}{{ open: "جاري الشغل", ready: "جاهز للتسليم", delivered: "تم التسليم" }[s]}
+              </button>
+            ))}
+          </div>
+          <div className="wo-bar__actions">
+            {wo.statement
+              ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/${wo.statement!.id}`)}>فتح البيان {f.s(wo.statement.number)}</Button>
+              : wo.type === "repair" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
+            <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
+              { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
+              { label: "رسالة واتساب", icon: <MessageCircle />, onSelect: () => setWaOpen(true) },
+              ...(wo.vehicle ? [{ label: "تذكير صيانة", icon: <BellRing />, onSelect: () => setRemOpen(true) }] : []),
+              { label: "توقيع العميل", icon: <FileSignature />, onSelect: () => { setSig(null); setSigOpen(true); } },
+              ...(canDelete && editable && !wo.statement ? [{ label: "مسح أمر الشغل", icon: <Trash2 />, danger: true, onSelect: () => setDel("") }] : []),
+            ]} />
+          </div>
         </div>
-        <DL cols={4} items={[
-          { label: "العميل", value: <Link to={`/customers/${c.id}`} className="link">{c.name}</Link> },
-          { label: "الموبايل", value: <span className="num">{f.s(c.mobile ?? "—")}</span> },
-          { label: <>مهندس الاستقبال{editable && <button type="button" className="link" aria-label="تغيير مهندس الاستقبال والفنيين" style={{ border: 0, background: "none", marginInlineStart: 6 }} onClick={() => setStaff({ engineer: wo.receptionUserId ?? "", techs: wo.technicians.map((x) => x.id) })}>تغيير</button>}</>, value: wo.engineer ?? "—" },
-          { label: "الفنيين", value: wo.technicians.map((x) => x.name).join("، ") || <span className="subtle">لم يُحدد</span> },
-          { label: "الدخول", value: <When iso={wo.enteredAt} /> },
-          { label: "التسليم المتوقع", value: wo.expectedAt ? <When iso={wo.expectedAt} /> : <span className="subtle">—</span> },
-          { label: "عداد الدخول", value: <span className="num">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} كم` : "—"}</span> },
-          { label: "منذ آخر زيارة", value: wo.previousOdometer && wo.odometerIn != null ? <span className="num" style={{ color: "var(--ok)" }}>+{f.n(wo.odometerIn - wo.previousOdometer.km)} كم</span> : "أول زيارة" },
-        ]} />
-      </div>
-
-      <div className="status-steps" role="radiogroup" aria-label="حالة السيارة">
-        {(["open", "ready", "delivered"] as const).map((s) => (
-          <button key={s} type="button" role="radio" aria-checked={wo.status === s} disabled={!editable && s !== wo.status}
-            onClick={() => { if (s === "delivered") { if (!wo.statement) run(async () => null, "التسليم يتم بتحويل الأمر إلى بيان عميل وتسجيل وقت الخروج."); return; } if (editable && s !== wo.status) setStatus(s); }}>
-            {wo.status === s && <CircleCheck />}{{ open: "جاري الشغل", ready: "جاهز للتسليم", delivered: "تم التسليم" }[s]}
-          </button>
-        ))}
-      </div>
+      </header>
 
       <div className="grid-main-side">
         <div className="stack">
@@ -112,19 +111,32 @@ export function WorkOrderScreen({ id }: { id: string }) {
 
           {tab === "work" && (
             <>
-              <Panel title="المصنعيات" flush actions={editable && (
-                <div className="quick">
-                  <span className="quick__label">سريعة:</span>
-                  {(quick.data ?? []).slice(0, 5).map((it) => <Button key={it.variantId} size="sm" onClick={() => addLine(it, 1000)}>{it.name}</Button>)}
-                </div>)}>
-                <LinesTable kind="labor" lines={wo.lines} editable={editable} technicians={technicians} onAdd={addLine} onChange={changeLine} onRemove={removeLine} />
-              </Panel>
-              <Panel title="قطع الغيار (إذن صرف)" icon={<PackageOpen />} sub="الصرف يخصم من المخزن فورًا. حذف البند يرجع الكمية للمخزن." flush actions={editable && !!pkgs.data?.length && (
-                <div className="quick">
-                  <span className="quick__label">أدراج جاهزة:</span>
-                  {pkgs.data.map((pk) => <Button key={pk.id} size="sm" icon={<PackagePlus />} onClick={() => run(() => api(`/work-orders/${id}/packages/${pk.id}`, { method: "POST" }), <>أُضيف «{pk.name}».</>)}>{pk.name}</Button>)}
-                </div>)}>
-                <LinesTable kind="parts" lines={wo.lines} editable={editable} technicians={technicians} onAdd={addLine} onChange={changeLine} onRemove={removeLine} issueMode />
+              <Panel title="العمليات" icon={<Wrench />} flush className="wo-jobs"
+                sub={editable ? "صرف القطعة يخصم من المخزن فورًا، وحذف البند يرجع الكمية للمخزن." : undefined}
+                actions={laborJobs > 0 && <span className="wo-jobs__done">انتهى <b className="num">{f.n(doneJobs)}</b> من <b className="num">{f.n(laborJobs)}</b></span>}>
+                <div className="jobs">
+                  {/* An empty order still shows one job's shape (sections, header rows, totals foot), so the advisor sees where lines will land. */}
+                  {(jobs.length ? jobs : [{ labor: null, parts: [] }]).map((j, i, all) => (
+                    <JobCard key={j.labor?.id ?? "loose"} job={j} n={i + 1} editable={editable} technicians={technicians} vat={vat} onChange={changeLine} onRemove={removeLine}
+                      picker={editable && jobs.length > 0 && i === all.length - 1 && <ItemPicker kind="parts" issueMode onPick={addLine} />} />
+                  ))}
+                </div>
+                {editable && (
+                  <div className={`job-add${jobs.length ? "" : " job-add--first"}`}>
+                    <div className="job-add__row">
+                      {jobs.length
+                        ? <div className="job-add__title"><Plus aria-hidden />عملية جديدة</div>
+                        : <Segmented size="sm" label="أول بند على أمر الشغل" value={firstAdd} onChange={setFirstAdd} options={[{ value: "labor", label: "عملية" }, { value: "parts", label: "صرف قطعة" }]} />}
+                      {jobs.length || firstAdd === "labor" ? <ItemPicker key="labor" kind="labor" onPick={addLine} /> : <ItemPicker key="parts" kind="parts" issueMode onPick={addLine} />}
+                    </div>
+                    {(!!quick.data?.length || !!pkgs.data?.length) && (
+                      <div className="quick wo-quick">
+                        {!!quick.data?.length && <span className="quick__label">سريعة:</span>}
+                        {quick.data?.slice(0, 5).map((it) => <Button key={it.variantId} size="sm" icon={<Wrench />} onClick={() => addLine(it, 1000)}>{it.name}</Button>)}
+                        {!!pkgs.data?.length && <span className="quick__label">أدراج جاهزة:</span>}
+                        {pkgs.data?.map((pk) => <Button key={pk.id} size="sm" icon={<PackagePlus />} onClick={() => run(() => api(`/work-orders/${id}/packages/${pk.id}`, { method: "POST" }), <>أُضيف «{pk.name}».</>)}>{pk.name}</Button>)}
+                      </div>)}
+                  </div>)}
               </Panel>
               {!editable && (wo.status === "delivered" && !wo.statement
                 ? <div className="lock-note" style={{ background: "var(--warn-bg)", color: "var(--warn)", borderColor: "transparent" }}><b>البيان محفوظ على هذا الجهاز وبانتظار الرفع ليأخذ رقمه.</b></div>
@@ -175,14 +187,15 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
 
         <aside className="sticky-side stack">
-          <div className="totals">
-            <div className="totals__title"><span>حتى الآن</span><span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>قبل الخصم</span></div>
-            <div className="totals__rows">
-              <div className="totals__row"><span>المصنعيات</span><Money pt={t.gross.labor} cur={false} /></div>
-              <div className="totals__row"><span>قطع الغيار</span><Money pt={t.gross.part} cur={false} /></div>
-              <div className="totals__row"><span>الزيوت</span><Money pt={t.gross.oil} cur={false} /></div>
-              <div className="totals__row"><span>الخامات</span><Money pt={t.gross.material} cur={false} /></div>
-              <div className="totals__row strong rule"><span>الإجمالي</span><Money pt={t.statementGrossPt} /></div>
+          <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}`}>
+            <div className="totals__due">
+              <div className="totals__due-label"><span>الإجمالي حتى الآن</span><span>قبل الخصم</span></div>
+              <div className="totals__due-value"><Money pt={t.amountDuePt} /></div>
+              <dl className="wo-sum__rows">
+                {([["المصنعيات", t.gross.labor], ["قطع الغيار", t.gross.part], ["الزيوت والخامات", t.gross.oil + t.gross.material + t.gross.paint], ...(vat.enabled ? [["الضريبة", t.taxPt] as const] : [])] as const).map(([label, pt]) => (
+                  <div key={label} className={pt ? undefined : "is-zero"}><dt>{label}</dt><dd><Money pt={pt} cur={false} /></dd></div>
+                ))}
+              </dl>
             </div>
             {wo.estimatePt != null && (
               <div className={`pay__sum ${over ? "debt" : "done"}`} style={{ fontWeight: 600 }}>
@@ -191,13 +204,20 @@ export function WorkOrderScreen({ id }: { id: string }) {
               </div>
             )}
           </div>
-          <Panel title="العميل" raised>
-            <div className="stack" style={{ gap: 10 }}>
-              <p><b>{c.name}</b><br /><span className="num muted">{f.s(c.mobile ?? "")}</span></p>
-              <WhatsAppButton phone={c.whatsapp ?? c.mobile} label="محادثة واتساب" />
-              {c.internalNotes && <p className="hint-line">ملاحظة داخلية: {c.internalNotes}</p>}
-            </div>
-          </Panel>
+          <div className="wo-facts">
+            <h2 className="wo-facts__title">بيانات الزيارة</h2>
+            <dl className="wo-meta">
+              {v?.chassis && <div><dt>الشاسيه</dt><dd className="num wo-meta__vin">{v.chassis}</dd></div>}
+              <div><dt>مهندس الاستقبال</dt><dd>{wo.engineer ?? "—"}{editable && <button type="button" className="link" aria-label="تغيير مهندس الاستقبال والفنيين" onClick={() => setStaff({ engineer: wo.receptionUserId ?? "", techs: wo.technicians.map((x) => x.id) })}>تغيير</button>}</dd></div>
+              <div><dt>الفنيين</dt><dd>{wo.technicians.map((x) => x.name).join("، ") || <span className="subtle">لم يُحدد</span>}</dd></div>
+              <div><dt>الدخول</dt><dd><When iso={wo.enteredAt} /></dd></div>
+              <div><dt>التسليم المتوقع</dt><dd>{wo.expectedAt ? <When iso={wo.expectedAt} /> : <span className="subtle">—</span>}</dd></div>
+              <div><dt>عداد الدخول</dt><dd className="num">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} كم` : "—"}</dd></div>
+              <div><dt>منذ آخر زيارة</dt><dd>{wo.previousOdometer && wo.odometerIn != null ? <span className="num" style={{ color: "var(--ok)" }}>+{f.n(wo.odometerIn - wo.previousOdometer.km)} كم</span> : "أول زيارة"}</dd></div>
+            </dl>
+            <WhatsAppButton phone={c.whatsapp ?? c.mobile} label={`محادثة واتساب مع ${firstName(c.name)}`} size="md" />
+            {c.internalNotes && <p className="hint-line">ملاحظة داخلية: {c.internalNotes}</p>}
+          </div>
         </aside>
       </div>
 

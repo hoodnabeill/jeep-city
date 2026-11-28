@@ -637,3 +637,364 @@ a.strip__cell:hover { background: var(--surface-hover); }
 @media (prefers-reduced-motion: reduce) { .photo-thumb__wait { animation: none; } }
 .photo-full { width: 100%; height: auto; display: block; }
 @media (max-width: 760px) { .photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } }
+
+/* ---------- Reception list: status edge, counts on the tabs, late flag ---------- */
+.rcp-count { min-width: 22px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center; background: var(--surface-sunken); color: var(--text); font: 700 var(--fs-xs)/1 var(--font-lat); font-variant-numeric: tabular-nums; }
+.rcp .seg button[aria-checked="true"] .rcp-count { background: var(--jc-yellow); color: var(--jc-black); }
+.rcp-late { color: var(--warn); font-weight: 700; }
+.rcp-table th:first-child, .rcp-table tbody td:first-child { border-inline-start: 4px solid var(--rcp-edge, transparent); }
+.rcp-table td .lat.cell-main { max-width: 132px; }
+.rcp-table th, .rcp-table td { padding-inline: 8px; }
+.rcp-table th:first-child, .rcp-table td:first-child { padding-inline-start: 14px; }
+.rcp-row--warn { --rcp-edge: var(--warn); }
+.rcp-row--ok { --rcp-edge: var(--ok); }
+.rcp-row--bad { --rcp-edge: var(--bad); }
+.rcp-row--neutral { --rcp-edge: var(--line-input); }
+.rcp-row--ok td { background: color-mix(in srgb, var(--ok-bg) 45%, transparent); }
+.rcp-no { display: block; font: 700 1.05rem/1.3 var(--font-lat); }
+.rcp-table td:first-child .badge { margin-top: 4px; }
+.rcp-eng { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.rcp-eng .avatar { width: 26px; height: 26px; font-size: 12px; }
+.rcp-table .when { white-space: nowrap; }
+/* Next step under the status: the one thing the advisor has to do; tone = how urgent. */
+.rcp-flag { display: flex; align-items: center; gap: 6px; width: max-content; max-width: 224px; padding: 4px 10px; border-inline-start: 3px solid currentColor; font: 700 var(--fs-sm)/1.35 var(--font-ar, inherit); }
+.rcp-flag svg { width: 15px; height: 15px; flex: none; }
+.rcp-flag--ok { background: var(--ok-bg); color: var(--ok); }
+.rcp-flag--warn { background: var(--warn-bg); color: var(--warn); }
+.rcp-flag--bad { background: var(--bad-bg); color: var(--bad); }
+.rcp-flag--neutral { background: var(--surface-sunken); color: var(--text-muted); border-inline-start-color: var(--line-input); }
+.rcp-table tbody td:nth-child(2) { white-space: nowrap; }
+.rcp-age { display: block; font-weight: 700; white-space: nowrap; }
+.rcp-age--ok { color: var(--text); font-weight: 600; }
+.rcp-age--warn { color: var(--warn); }
+.rcp-age--bad { color: var(--bad); }
+.rcp-age--bad::before, .rcp-age--warn::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; background: currentColor; vertical-align: 1px; }
+/* Status is the state (quiet text + dot); the flag above it and the row edge carry the urgency. */
+.rcp-status .badge { height: auto; margin-top: 4px; padding: 0; background: none; font-weight: 600; }
+.rcp-status .badge--work { color: var(--text-muted); }
+.rcp-car { display: flex; align-items: center; gap: 10px; }
+.rcp-car .cell-sub { font-size: 12px; }
+.rcp-note { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+/* Days used of the promised days, like a labour-hours ring: a short bar plus "used/total". */
+.rcp-bar { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.rcp-bar .num { font: 700 var(--fs-sm)/1 var(--font-lat); font-variant-numeric: tabular-nums; color: var(--text); }
+.rcp-bar__track { width: 56px; height: 6px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); flex: none; }
+.rcp-bar__track > span { display: block; height: 100%; background: var(--ok); }
+.rcp-bar--warn .rcp-bar__track > span { background: var(--warn); }
+.rcp-bar--bad .rcp-bar__track > span { background: var(--bad); }
+.rcp-bar--bad .num { color: var(--bad); }
+/* The action column sticks to the end edge, so the next step stays one click away even when the table scrolls. */
+.rcp-table td.rcp-act, .rcp-table th:last-child { position: sticky; inset-inline-end: 0; z-index: 1; width: 1%; white-space: nowrap; text-align: end; background: var(--surface); }
+.rcp-row--ok td.rcp-act { background: color-mix(in srgb, var(--ok-bg) 45%, var(--surface)); }
+.rcp-table th:last-child { background: var(--surface-raised); }
+.rcp-act .btn { min-width: 104px; justify-content: center; }
+@media (max-width: 760px) {
+  .rcp-table tbody td:first-child { border-inline-start: 0; display: flex; align-items: center; gap: 8px; }
+  .rcp-table td.rcp-act { grid-column: 1 / -1; width: auto; position: static; background: none; }
+  .rcp-note { max-width: none; white-space: normal; }
+  .rcp-table tbody td:nth-child(3) { grid-column: 1 / -1; }
+  .rcp-car { flex-wrap: wrap; min-width: 0; }
+  .rcp-table td .lat.cell-main { white-space: normal; }
+  .rcp-table td.rcp-act::before { display: none !important; }
+  .rcp-act .btn { width: 100%; }
+  .rcp-flag { max-width: 100%; white-space: normal; }
+  .rcp-table tbody tr { border-inline-start: 4px solid var(--rcp-edge, transparent); }
+  .rcp-table td:first-child .badge { margin-top: 0; }
+}
+
+/* ---------- Work order: one header strip (order, car + customer, status, actions); visit facts in the side column; job tables led by the item name, numbers compact at the end ---------- */
+.wo-page { gap: 14px; }
+.wo-bar { border: 1px solid var(--line); background: var(--surface); }
+.wo-bar__row { display: flex; align-items: center; gap: 10px 14px; padding: 10px 16px; flex-wrap: wrap; }
+/* One line when it all fits; narrower, the status steps drop to a second line instead of pushing the actions off screen. */
+@media (min-width: 1400px) { .wo-bar__row { flex-wrap: nowrap; } }
+@media (max-width: 1399px) { .wo-status { order: 1; } }
+/* Mid widths: a slimmer side column leaves the job tables room for the item names. */
+@media (min-width: 1101px) and (max-width: 1399px) { .wo-page .grid-main-side { grid-template-columns: minmax(0, 1fr) 296px; gap: 20px; } }
+.wo-bar__id { flex: none; min-width: 0; }
+.wo-bar__id .page-head__back { margin-bottom: 2px; font-size: var(--fs-xs); }
+.wo-bar h1 { display: flex; align-items: center; gap: 8px; font-size: 1.25rem; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+.wo-bar__car { flex: 1 1 auto; display: flex; align-items: center; gap: 10px; padding-inline-start: 14px; border-inline-start: 1px solid var(--line); min-width: 0; }
+.wo-bar__who { display: grid; gap: 3px; min-width: 0; line-height: 1.3; }
+.wo-bar__model { font-weight: 800; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wo-bar__model:hover { text-decoration: underline; }
+.wo-bar__cust { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-sm); white-space: nowrap; }
+.wo-bar__cust .link { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wo-bar__cust .num { flex: none; font: 500 var(--fs-xs) var(--font-lat); color: var(--text-muted); direction: ltr; unicode-bidi: isolate; }
+.wo-status { flex: none; background: var(--surface); }
+.wo-status button { flex: none; height: 36px; padding-inline: 10px; gap: 6px; font-size: var(--fs-xs); }
+.wo-status button svg { width: 14px; height: 14px; }
+.wo-status button[aria-checked="true"] { font-weight: 800; }
+.wo-status button[data-s="open"][aria-checked="true"] { background: var(--work-bg); color: var(--work); box-shadow: inset 0 -2px 0 var(--jc-yellow); }
+.wo-status button[data-s="ready"][aria-checked="true"] { background: var(--ok-bg); color: var(--ok); box-shadow: inset 0 -2px 0 var(--ok); }
+.wo-bar__actions { flex: none; display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+/* Visit facts: a quiet two-column list under the totals, so the header stays one strip. */
+.wo-facts { display: grid; gap: 4px; padding: 12px 16px 14px; border: 1px solid var(--line); background: var(--surface); }
+.wo-facts__title { margin: 0 0 4px; font-size: var(--fs-sm); font-weight: 800; }
+.wo-meta { display: grid; margin: 0; font-size: var(--fs-sm); }
+.wo-meta > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; padding: 7px 0; border-top: 1px solid var(--line); }
+.wo-meta dt { flex: none; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.wo-meta dd { min-width: 0; margin: 0; font-weight: 700; text-align: end; }
+.wo-meta dd .link { margin-inline-start: 8px; padding: 0; border: 0; background: none; font-size: var(--fs-xs); }
+.wo-meta dd.num { font-family: var(--font-lat); direction: ltr; unicode-bidi: isolate; text-align: start; }
+.wo-meta__vin { font-size: var(--fs-xs); letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.wo-facts > .btn { margin-top: 8px; justify-content: center; }
+.wo-facts > .hint-line { margin: 4px 0 0; }
+@media (max-width: 760px) {
+  .wo-bar__row { padding: 12px; gap: 10px; }
+  .wo-bar h1 { white-space: normal; flex-wrap: wrap; font-size: 1.2rem; }
+  .wo-bar__car { flex-basis: 100%; padding-inline-start: 0; border-inline-start: 0; }
+  .wo-status { order: 0; width: 100%; }
+  .wo-status button { flex: 1 1 0; padding-inline: 6px; }
+  .wo-bar__actions { width: 100%; margin-inline-start: 0; }
+  .wo-bar__actions > .btn--primary { flex: 1; }
+}
+.wo-quick { padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.wo-quick { gap: 6px; }
+.wo-quick .btn { flex: none; height: 32px; padding-inline: 10px; font-size: var(--fs-sm); }
+.wo-page .lines tfoot td { font-weight: 700; background: var(--surface-raised); }
+.wo-page .lines tfoot .money { font-size: 1.125rem; font-weight: 800; }
+@media (min-width: 761px) {
+  .wo-page .lines th, .wo-page .lines td { padding-inline: 10px; }
+  .wo-page .lines th:first-child, .wo-page .lines td:first-child { padding-inline-start: 20px; min-width: 200px; }
+  .wo-page .lines th:last-child, .wo-page .lines td:last-child { padding-inline-end: 16px; }
+  /* Every column but the name shrinks to its content, so the name gets the width (header widths are inline in lines.tsx, shared with the statement). */
+  .wo-page .lines th:not(:first-child), .wo-page .lines td:not(:first-child) { width: 1% !important; white-space: nowrap; }
+  .wo-page .lines .qty-input { width: 64px; }
+  .wo-page .lines .tech-select { width: 128px; }
+  .wo-page .lines .cell-main { font-weight: 600; }
+}
+@media (max-width: 760px) {
+  .wo-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 16px; }
+  .wo-quick::-webkit-scrollbar { display: none; }
+  .wo-quick .quick__label { white-space: nowrap; }
+  /* Footer labels come from the header by column index and the colSpan shifts them; the row says what it is. */
+  .wo-page .lines tfoot tr { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .wo-page .lines tfoot td::before { display: none !important; }
+  .wo-page .lines .row-del { opacity: 1; }
+}
+
+/* ---------- Work order: one card per job (labor + its parts), state on the start edge, job total at the foot; side panel is one summary ---------- */
+.wo-jobs__done { font-size: var(--fs-sm); color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+.wo-jobs__done b { color: var(--text); font: 800 1rem/1 var(--font-lat); }
+.jobs { display: grid; gap: 10px; padding: 12px 16px; background: var(--surface-sunken); }
+.wo-jobs .panel__head { min-height: 48px; padding-block: 6px; }
+.wo-jobs .panel__title { font-size: 1.05rem; }
+.job { --job-edge: var(--jc-yellow); background: var(--surface); border: 1px solid var(--line); border-inline-start: 4px solid var(--job-edge); }
+.job--done { --job-edge: var(--ok); }
+.job--loose, .job--empty { --job-edge: var(--line-input); }
+/* Empty order: the job's frame is drawn but stays quiet (grey number, muted name and zeros) until a line lands in it. */
+.job--empty .job__n { background: var(--surface-sunken); color: var(--text-muted); border: 1px solid var(--line-input); }
+.job--empty .job__title b { color: var(--text-muted); font-weight: 700; }
+.job--empty .job__sums dd, .job--empty .job__sums dd .money__cur { color: var(--text-subtle); }
+.job__hint { font-size: var(--fs-sm); color: var(--text-muted); }
+.job__head { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 6px 16px; background: var(--surface-raised); border-bottom: 1px solid var(--line); cursor: pointer; list-style: none; }
+.job__head::-webkit-details-marker { display: none; }
+.job--done .job__head { background: color-mix(in srgb, var(--ok-bg) 60%, var(--surface-raised)); }
+.job:not([open]) .job__head { border-bottom: 0; }
+.job__head:focus-visible { outline: 2px solid var(--jc-black); outline-offset: -2px; }
+.job__n { flex: none; width: 26px; height: 26px; display: grid; place-items: center; background: var(--jc-black); color: var(--jc-yellow); font: 700 var(--fs-sm)/1 var(--font-lat); }
+.job__title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.job__title b { font-size: 1.05rem; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job__title .lat { font-size: var(--fs-xs); color: var(--text-muted); }
+.job__tech { font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
+.job__tech b { color: var(--text); font-weight: 700; margin-inline-start: 4px; }
+.job__sum { display: none; font: 800 1.05rem/1 var(--font-lat); }
+.job:not([open]) .job__sum { display: block; }
+.job__chev { flex: none; width: 18px; height: 18px; color: var(--text-muted); transition: transform var(--t-fast); }
+.job:not([open]) .job__chev { transform: rotate(90deg); }
+.job__table th { height: 34px; font-size: var(--fs-xs); }
+/* Same column widths in every card, so prices and totals line up down the whole order. */
+@media (min-width: 761px) {
+  .wo-page .job__table { table-layout: fixed; }
+  .wo-page .job__table th:first-child { width: auto !important; }
+  .wo-page .job__table th:nth-child(2) { width: 132px !important; }
+  .wo-page .job__table th:nth-child(3) { width: 76px !important; }
+  .wo-page .job__table th:nth-child(4) { width: 84px !important; }
+  .wo-page .job__table th:nth-child(5) { width: 96px !important; }
+  .wo-page .job__table th:nth-child(6) { width: 40px !important; }
+  .wo-page .job__table .tech-select, .wo-page .job__table .qty-input { width: 100%; }
+  .wo-page .job__table .job__sec th:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wo-page .job__table td:first-child { min-width: 0; }
+  .wo-page .job__sums > div { min-width: 124px; }
+}
+.job__table td { height: 42px; padding-block: 4px; }
+.job__table .qty-input, .job__table .tech-select { height: 32px; }
+/* Each section opens with its own header row: the section name at the start (strong), its column names quiet, numbers' names on the end edge. */
+.job__table .job__sec th { height: 30px; padding-block: 0; background: var(--surface-raised); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.job__table .job__sec th:first-child { color: var(--text); font-size: var(--fs-sm); font-weight: 800; }
+.job__table tbody:first-of-type .job__sec th { border-top: 0; }
+.job__sec th span { font-weight: 500; color: var(--text-muted); }
+.job__table tbody tr.job__sec:hover th { background: var(--surface-raised); }
+/* An empty section keeps its place with one short quiet row. */
+.job__table tr.job__none td { height: 32px; padding-block: 0; color: var(--text-muted); font-size: var(--fs-xs); }
+.job__table tbody tr.job__none:hover td { background: none; }
+/* Numbers sit flush on the end (left) edge in every numeric column: header, digits and the qty box alike (phone keeps its label-start layout). */
+@media (min-width: 761px) { .job__table .input.qty-input { text-align: left; direction: ltr; font-variant-numeric: tabular-nums; } }
+.job__amt { font-weight: 700 !important; }
+.job__unit { color: var(--text-muted); font: 500 12px var(--font-ar); }
+.job .cell-sub .grade, .job .cell-sub .badge { margin-inline-start: 8px; }
+/* Issue-parts box reads as the card's own add row: quiet rule, no grey band. */
+.job .add-line { padding: 8px 16px; border-top: 1px solid var(--line); background: var(--surface); }
+.job .add-line .input { height: 38px; }
+.job__foot { display: flex; align-items: stretch; justify-content: space-between; border-top: 1px solid var(--line); }
+.job__act { display: flex; align-items: center; padding: 8px 16px; }
+.job__done { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 700; font-size: var(--fs-sm); }
+.job__done svg { width: 16px; height: 16px; }
+.job__sums { display: flex; margin: 0; }
+.job__sums > div { display: grid; align-content: center; gap: 2px; min-width: 112px; padding: 6px 16px; border-inline-start: 1px solid var(--line); text-align: left; }
+.job__sums dt { font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }
+.job__sums dd { margin: 0; font: 700 1rem/1.2 var(--font-lat); font-variant-numeric: tabular-nums; }
+.job__sums .job__total { background: var(--surface-raised); min-width: 140px; }
+.job__sums .job__total dt { color: var(--text); font-weight: 800; }
+.job__sums .job__total dt span { color: var(--text-muted); font-weight: 500; }
+.job__sums .job__total dd { font-size: 1.3rem; font-weight: 800; }
+/* New job: one compact row under the last card (name search, quick job, ready package), sitting on the same sunken ground as the cards. */
+.wo-jobs .panel__body { background: var(--surface-sunken); }
+.wo-jobs .jobs { padding-bottom: 10px; }
+.job-add { display: grid; gap: 8px; margin: 0 16px 14px; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); }
+/* Empty order: the add field sits right under the empty job frame, a touch larger, as the one thing to do next. */
+.job-add--first { padding: 14px 16px; gap: 10px; border-color: var(--line-input); }
+.job-add--first .add-line .input { height: 44px; font-size: 1rem; }
+.job-add .seg { flex: none; }
+.job-add__row { display: flex; align-items: center; gap: 12px; }
+.job-add .add-line { flex: 1; min-width: 0; padding: 0; border: 0; background: none; }
+.job-add .add-line .input { height: 38px; }
+.job-add__title { display: flex; align-items: center; gap: 6px; font-weight: 800; white-space: nowrap; }
+.job-add__title svg { width: 18px; height: 18px; }
+.job-add .wo-quick { padding: 0; border: 0; background: none; }
+.job-add .wo-quick .btn { height: 30px; font-size: var(--fs-xs); }
+/* Order total: a compact light summary (the job feet carry the working totals), with the same yellow edge as an open job; grey when nothing is on the order yet. */
+.wo-sum .totals__due { gap: 2px; padding: 10px 16px 12px; background: var(--surface); color: var(--text); border-inline-start: 4px solid var(--jc-yellow); }
+.wo-sum .totals__due-label { color: var(--text-muted); font-size: var(--fs-xs); }
+.wo-sum .totals__due-label span:first-child { color: var(--text); font-weight: 800; }
+.wo-sum .totals__due-value { font-size: 1.6rem; color: var(--text); }
+.wo-sum .totals__due-value .money__cur { color: var(--text-muted); }
+.wo-sum--zero .totals__due { border-inline-start-color: var(--line-input); }
+.wo-sum--zero .totals__due-value { color: var(--text-muted); }
+/* Breakdown under the total, like a receipt: label start, amount end; zero rows stay but go quiet. */
+.wo-sum__rows { display: grid; margin: 4px 0 0; padding-top: 4px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.wo-sum__rows > div { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 0; }
+.wo-sum__rows dt { color: var(--text-muted); font-weight: 600; }
+.wo-sum__rows dd { margin: 0; color: var(--text); font: 700 0.95rem/1.3 var(--font-lat); font-variant-numeric: tabular-nums; }
+.wo-sum__rows .is-zero dd { color: var(--text-muted); font-weight: 500; }
+@media (max-width: 760px) {
+  .jobs { padding: 12px; gap: 10px; }
+  .job__head { flex-wrap: wrap; gap: 6px 10px; padding: 10px 12px; }
+  .job__title { flex: 1 1 60%; }
+  .job__title b { white-space: normal; }
+  .job__table tr.job__sec { padding: 6px 16px; background: var(--surface-raised); }
+  .job__table tr.job__sec th { height: auto; padding: 0; border: 0; background: none; }
+  .job__table tr.job__sec th:not(:first-child) { display: none; }
+  .job__table tr.job__none { padding: 8px 16px; }
+  .job__table tr.job__none td { height: auto; }
+  .job__foot { flex-direction: column; }
+  .job__act:empty { display: none; }
+  .job__act .btn { width: 100%; justify-content: center; }
+  .job__act { border-bottom: 1px solid var(--line); }
+  .job__sums > div { flex: 1; min-width: 0; padding: 8px 12px; }
+  .job__sums > div:first-child { border-inline-start: 0; }
+  .job .add-line { padding: 8px 12px; }
+  /* Delete sits beside the item name instead of taking a row of its own. */
+  .job__table tbody tr { position: relative; }
+  .job__table td:has(> .row-del) { position: absolute; top: 10px; inset-inline-end: 10px; }
+  .job__table td:has(> .row-del)::before { display: none !important; }
+  .job__table tr:not(.job__sec) td:first-child { padding-inline-end: 40px; }
+  .job-add { margin: 0 12px 12px; }
+  .job-add--first { padding: 12px; }
+  .job-add__row { flex-wrap: wrap; gap: 8px; }
+  .job-add .add-line { flex-basis: 100%; }
+  .job-add .wo-quick { padding: 0; }
+}
+
+/* ==========================================================================
+   Finance: daily report + income statement (StatementView in Reports.tsx)
+   ========================================================================== */
+.fin-cols { columns: 2 380px; column-gap: var(--s-4); }
+.fin-card { break-inside: avoid; margin-bottom: var(--s-4); }
+.fin-card .panel__head { min-height: 0; padding-block: 10px; background: var(--surface-raised); }
+.fin-card .panel__title { font-size: var(--fs-md); }
+.fin-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.fin-table th, .fin-table td { padding: 9px 20px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
+.fin-table tr:last-child > * { border-bottom: 0; }
+.fin-table th { font-weight: 500; }
+.fin-table td.num { text-align: left; white-space: nowrap; font: 600 1.02rem var(--font-lat); color: var(--text); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
+.fin-table thead th { padding-block: 7px; background: var(--surface); border-bottom: 1px solid var(--line-strong); font-size: var(--fs-xs); font-weight: 700; color: var(--text-muted); }
+.fin-table thead th.num { text-align: left; }
+.fin-count { display: inline-block; margin-inline-start: 8px; min-width: 22px; padding: 0 6px; border: 1px solid var(--line); font: 600 var(--fs-xs)/20px var(--font-lat); text-align: center; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.fin-table td.fin-bad, .strip__value.fin-bad { color: var(--bad); }
+.fin-table td.fin-bad .money__cur, .fin-row--net .money__cur, .fin-row--loss .money__cur { color: inherit; opacity: .75; }
+.strip__value.fin-ok { color: var(--ok); }
+.fin-row--sub > * { background: var(--surface-sunken); font-weight: 700; border-top: 1px solid var(--line-strong); }
+.fin-row--sub td.num { font-weight: 800; font-size: 1.08rem; }
+.fin-row--child th { padding-inline-start: 36px; font-size: 0.9rem; color: var(--text-muted); }
+.fin-row--child td.num { font-weight: 500; font-size: 0.95rem; }
+.fin-row--net > *, .fin-row--loss > * { font-weight: 800; font-size: 1.05rem; }
+.fin-row--net > * { background: var(--jc-yellow); color: var(--on-yellow); }
+.fin-row--loss > * { background: var(--bad-bg); color: var(--bad); }
+.fin-row--net td.num, .fin-row--loss td.num { font-weight: 700; font-size: 1.15rem; }
+.strip__cell.fin-kpi--net { background: var(--surface-raised); }
+.fin-row--zero:not(.fin-row--sub):not(.fin-row--net) th { color: var(--text-muted); font-weight: 400; }
+@media (max-width: 760px) {
+  .fin-cols { columns: 1; }
+  .fin-table th, .fin-table td { padding: 9px 14px; }
+  .fin-row--child th { padding-inline-start: 26px; }
+  .fin-table th { white-space: normal; }
+}
+
+/* ==========================================================================
+   All reports screen (Reports.tsx: the report tables and the sales view).
+   Scoped to .rpt / .rpt-kpis, so printed reports and the finance statements stay as they are.
+   ========================================================================== */
+/* Item names lead the row; codes are quiet Latin; empty and zero cells step back so real figures stand out. */
+.rpt .table td.cell-main { font-weight: 600; }
+.rpt .table td.rpt-code { font: 500 var(--fs-sm) var(--font-lat); color: var(--text-muted); }
+.rpt .table td.rpt-lead { font-weight: 700; color: var(--text); }
+.rpt .table th.rpt-lead { color: var(--text); font-weight: 700; }
+.rpt .table td.rpt-quiet { color: var(--text-subtle); font-weight: 400; }
+.rpt .table td.rpt-bad { color: var(--bad); font-weight: 600; }
+.rpt .table td.rpt-ok { color: var(--ok); font-weight: 600; }
+@media (min-width: 761px) {
+  /* The report's own figure gets a faint yellow band down its column. */
+  .rpt .table td.rpt-lead { background: rgb(245 197 24 / 0.09); }
+  .rpt .table tbody tr:hover td.rpt-lead { background: var(--surface-hover); }
+  .rpt .table th.rpt-lead { background: linear-gradient(rgb(245 197 24 / 0.14), rgb(245 197 24 / 0.14)) var(--surface-raised); } /* opaque: the header is sticky */
+  /* The total row is tinted yellow and pinned to the bottom of the scroll box, so it stays in view however long the report. */
+  .rpt .table tfoot td { position: sticky; bottom: 0; z-index: 1; height: 48px; background: var(--jc-yellow-tint); border-top: 2px solid var(--jc-yellow); border-bottom: 0; font-size: 1.02rem; }
+  .rpt .table tfoot td.rpt-lead { background: linear-gradient(rgb(245 197 24 / 0.3), rgb(245 197 24 / 0.3)) var(--jc-yellow-tint); }
+}
+
+/* Figure strip: total sales leads (yellow start edge, larger), profit carries its colour, an empty period goes grey. */
+.rpt-kpis .rpt-kpi--lead { position: relative; }
+.rpt-kpis .rpt-kpi--lead::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 4px; background: var(--jc-yellow); }
+.rpt-kpis .rpt-kpi--lead .strip__value { font-size: 1.9rem; font-weight: 700; }
+.rpt-kpis .strip__value.rpt-ok { color: var(--ok); }
+.rpt-kpis .strip__value.rpt-bad { color: var(--bad); }
+.rpt-kpis--empty .strip__value { color: var(--text-subtle); }
+/* Change against the previous period sits beside each big figure: a tinted arrow chip (green up, red down, grey "—" with no baseline), then the previous figure small under it. */
+.rpt-kpis .strip__cell { align-content: start; gap: 4px; }
+.rpt-fig { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; }
+.rpt-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 8px 2px 7px; font: 700 0.86rem/1.4 var(--font-lat); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rpt-chip svg { stroke-width: 2.6; flex: none; }
+.rpt-chip--up { color: var(--ok); background: var(--ok-bg); }
+.rpt-chip--down { color: var(--bad); background: var(--bad-bg); }
+.rpt-chip--flat { color: var(--text-muted); background: var(--surface-sunken); min-width: 34px; justify-content: center; }
+.rpt-was { min-height: 18px; font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.rpt-was .money { color: var(--text); font-weight: 600; }
+.rpt-kpis .strip__note { padding-top: 6px; margin-top: 2px; border-top: 1px dashed var(--line); }
+/* One day only: its row already is the total, so the total row would just repeat it. */
+.rpt--one tfoot { display: none; }
+/* One line under the strip naming the window the arrows compare with. */
+.rpt-vs { margin: -6px 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
+.rpt-vs .num { font-family: var(--font-lat); color: var(--text); font-weight: 600; }
+/* The opening month was empty, so the screen shows the last month with sales: a slim notice with a way back. */
+.rpt-fellback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 8px 14px; font-size: var(--fs-sm); background: var(--jc-yellow-tint); border-inline-start: 4px solid var(--jc-yellow); color: var(--text); }
+.rpt-fellback button { all: unset; cursor: pointer; font-weight: 700; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+.rpt-fellback button:focus-visible { outline: 2px solid var(--jc-black); outline-offset: 2px; }
+/* An empty period: one quiet line with the wider period a tap away, not a big blank card. */
+.rpt-none { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 40px; color: var(--text-muted); font-size: var(--fs-sm); }
+.rpt-none svg { color: var(--text-subtle); flex: none; }
+.panel .panel__body--flush > .rpt-none { padding: 12px 20px; }
+@media (max-width: 760px) {
+  .rpt-kpis .rpt-kpi--lead { grid-column: 1 / -1; }
+}

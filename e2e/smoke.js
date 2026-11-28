@@ -66,12 +66,12 @@ async function resetKarim() {
     await resetKarim(); // start from the engineer defaults even if a previous run stopped half way
     /* ---------- Admin ---------- */
     const a = await session(browser, "ahmed");
-    check(same(await tiles(a.page), ["الاستقبال", "المخزن", "الحسابات والتقارير", "المستخدمين"]), "admin sees the 4 tiles in order");
+    check(same(await tiles(a.page), ["الاستقبال", "المخزن", "المالية", "الموظفين", "المستخدمين"]), "admin sees the 5 tiles in order");
     check(await a.page.getByRole("link", { name: "الإعدادات" }).isVisible(), "admin sees the settings gear");
 
     const sections = {
       "/board": "الاستقبال", "/reception": "الاستقبال", "/statements": "الاستقبال", "/customers": "الاستقبال", "/alerts": "الاستقبال",
-      "/items": "المخزن", "/stock-counts": "المخزن", "/labels": "المخزن", "/suppliers": "المخزن", "/cash": "الحسابات والتقارير", "/reports": "الحسابات والتقارير", "/partners": "الحسابات والتقارير", "/users": "المستخدمين",
+      "/items": "المخزن", "/stock-counts": "المخزن", "/labels": "المخزن", "/suppliers": "المخزن", "/cash": "المالية", "/reports": "المالية", "/partners": "المالية", "/users": "المستخدمين",
     };
     for (const [hash, sec] of Object.entries(sections)) {
       await open(a.page, hash);
@@ -92,7 +92,7 @@ async function resetKarim() {
     await open(a.page, "/users");
     await a.page.getByRole("row", { name: /كريم/ }).getByRole("button", { name: "الصلاحيات" }).click();
     const dlg = a.page.locator("dialog[open]");
-    check((await dlg.locator("input[role=switch]").count()) === 28, "permission dialog shows 28 switches");
+    check((await dlg.locator("input[role=switch]").count()) === 30, "permission dialog shows 30 switches");
     await dlg.locator("label.switch", { hasText: "التقارير ومبيعات اليوم" }).click();
     await dlg.getByRole("button", { name: "حفظ" }).click();
     await a.page.getByRole("row", { name: /كريم/ }).getByText("صلاحيات مخصصة").waitFor();
@@ -157,7 +157,7 @@ async function resetKarim() {
 
     /* ---------- Engineer (with the extra reports switch) ---------- */
     const e = await session(browser, "karim");
-    check(same(await tiles(e.page), ["الاستقبال", "المخزن", "الحسابات والتقارير"]), "engineer + reports sees 3 tiles");
+    check(same(await tiles(e.page), ["الاستقبال", "المخزن", "المالية"]), "engineer + reports sees 3 tiles");
     check(!(await e.page.getByRole("link", { name: "الإعدادات" }).isVisible()), "engineer has no settings gear");
     await open(e.page, "/reports");
     check(!(await blocked(e.page)), "engineer opens reports");
