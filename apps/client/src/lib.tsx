@@ -76,13 +76,60 @@ export const useCan = (action: Action) => can(useSession().user, action);
 export function useHotkey(key: string, fn: (e: KeyboardEvent) => void, deps: unknown[] = []) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === key) { e.preventDefault(); fn(e); }
+      // e.code, not only e.key: on an Arabic keyboard layout Ctrl+K reports e.key "ن".
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === key || e.code === `Key${key.toUpperCase()}`)) { e.preventDefault(); fn(e); }
     };
     addEventListener("keydown", h);
     return () => removeEventListener("keydown", h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
+
+/* ---------- Small per-user memory on this device (filters, recent pages, form drafts) ---------- */
+const memKey = (userId: string | undefined, name: string) => `jc.${name}.${userId ?? "anon"}`;
+export function readMem<T>(userId: string | undefined, name: string, fallback: T): T {
+  try { const v = localStorage.getItem(memKey(userId, name)); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
+}
+export function writeMem(userId: string | undefined, name: string, value: unknown) {
+  try { if (value === undefined) localStorage.removeItem(memKey(userId, name)); else localStorage.setItem(memKey(userId, name), JSON.stringify(value)); } catch { /* private mode or full */ }
+}
+/** useState that this user's next visit to the screen starts from (tabs and filters, never dates). */
+export function useRemembered<T>(name: string, initial: T) {
+  const userId = useSession().user?.id;
+  const [v, setV] = useState<T>(() => readMem(userId, `filter.${name}`, initial));
+  const set = (next: T) => { setV(next); writeMem(userId, `filter.${name}`, next); };
+  return [v, set] as const;
+}
+
+export type Recent = { to: string; title: string; sub?: string };
+/** Remember a page this user opened, newest first, for the search palette. */
+export function useRecordRecent(entry: Recent | null) {
+  const userId = useSession().user?.id;
+  useEffect(() => {
+    if (!entry) return;
+    const list = readMem<Recent[]>(userId, "recent", []).filter((r) => r.to !== entry.to);
+    writeMem(userId, "recent", [entry, ...list].slice(0, 8));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, entry?.to, entry?.title, entry?.sub]);
+}
+
+/** Copy text. navigator.clipboard needs https or localhost; the shop PCs use plain http, so fall back to execCommand. */
+export async function copyText(text: string): Promise<boolean> {
+  try { if (navigator.clipboard && isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall back */ }
+  const t = document.createElement("textarea");
+  t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+  document.body.appendChild(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  t.remove();
+  return ok;
+}
+
+/** True while focus is in a text field or a dialog is open: single-key shortcuts must not fire then. */
+export const typingOrDialog = (e: KeyboardEvent) => {
+  const el = e.target as HTMLElement | null;
+  return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) || !!document.querySelector("dialog[open]");
+};
 
 export function since(iso: string, now = Date.now()) {
   const h = Math.round((now - Date.parse(iso)) / 36e5);

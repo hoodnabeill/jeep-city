@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, CarFront, Gauge, Plus, Printer, Search, Trash2, TriangleAlert, UserPlus } from "lucide-react";
 import {
-  Badge, Button, Chip, Field, IconButton, Input, Panel, Segmented, Select, Switch, Textarea, useFmt, useToast,
+  Badge, Button, Chip, Field, IconButton, Input, Panel, Segmented, Select, Switch, Textarea, useFmt, useToast, When,
 } from "@jc/ui";
 import { uuidv7, toPt } from "@jc/core";
 import { PageHead } from "../shell/Shell";
-import { go, useCan, useSession } from "../lib";
+import { go, readMem, useCan, useSession, writeMem } from "../lib";
 import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
@@ -53,6 +53,22 @@ export function Intake() {
   const [estimate, setEstimate] = useState("");
   const [busy, setBusy] = useState(false);
   const odoRef = useRef<HTMLInputElement>(null);
+
+  // Draft: an unfinished intake is kept on this device for this user for a day, so a reload or a closed app loses nothing.
+  // The signature is not kept (it is an image and the customer signs again).
+  type Draft = { at: number; car: Picked | null; newCar: boolean; nc: typeof nc; odo: string; type: typeof type; engineerId: string; repairType: string; booking: typeof booking; expDate: string; expHour: string; techs: string[]; marks: Mark[]; fuel: number; bel: string[]; complaint: string; comeback: boolean; estimate: string };
+  const [draft, setDraft] = useState<Draft | null>(() => { const d = readMem<Draft | null>(user?.id, "intake", null); return d && Date.now() - d.at < 864e5 ? d : null; });
+  const restore = (d: Draft) => {
+    setCar(d.car); setNewCar(d.newCar); setNc(d.nc); setOdo(d.odo); setType(d.type); setEngineerId(d.engineerId); setRepairType(d.repairType);
+    setBooking(d.booking); setExpDate(d.expDate); setExpHour(d.expHour); setTechs(d.techs); setMarks(d.marks); setFuel(d.fuel); setBel(d.bel);
+    setComplaint(d.complaint); setComeback(d.comeback); setEstimate(d.estimate); setDraft(null);
+  };
+  const discard = () => { writeMem(user?.id, "intake", undefined); setDraft(null); };
+  useEffect(() => {
+    if (draft) return; // the offer to bring back the old draft is still open: do not overwrite it
+    if (!car && !newCar && !complaint && !odo) return;
+    writeMem(user?.id, "intake", { at: Date.now(), car, newCar, nc, odo, type, engineerId, repairType, booking, expDate, expHour, techs, marks, fuel, bel, complaint, comeback, estimate } satisfies Draft);
+  }, [draft, car, newCar, nc, odo, type, engineerId, repairType, booking, expDate, expHour, techs, marks, fuel, bel, complaint, comeback, estimate, user?.id]);
 
   useEffect(() => {
     const text = q.trim();
@@ -106,6 +122,7 @@ export function Intake() {
       } });
       // The signature needs the connection; without it the customer can sign later from the work order.
       if (signed) await api(`/work-orders/${wo.id}/signature`, { method: "POST", body: { dataUrl: signed } }).catch(() => toast("لم يُحفظ التوقيع (لا يوجد اتصال). وقّع من صفحة أمر الشغل لاحقًا.", "bad"));
+      writeMem(user?.id, "intake", undefined);
       toast(<>تم فتح أمر الشغل <b className="num">{f.s(wo.number)}</b>.</>);
       go(print ? `/print/job-card/${wo.id}` : `/work-orders/${wo.id}`);
     } catch (e) {
@@ -119,6 +136,15 @@ export function Intake() {
     <div className="stack">
       <PageHead back={{ to: "/reception", label: "الاستقبال وأوامر الشغل" }} title="استقبال سيارة"
         sub="ابحث عن السيارة أولًا. لو زارتنا قبل كده، بياناتها وعدادها السابق يظهروا تلقائيًا." />
+      {draft && (
+        <div className="draft-note" role="status">
+          <p><b>فيه استلام ماخلصش</b> من <When iso={new Date(draft.at).toISOString()} />{draft.car ? <> لعربية {carName(draft.car.vehicle)} · {draft.car.customer.name}</> : draft.nc.name ? <> للعميل {draft.nc.name}</> : null}. التوقيع مش بيتحفظ.</p>
+          <div className="draft-note__actions">
+            <Button variant="primary" size="sm" onClick={() => restore(draft)}>كمّل الاستلام ده</Button>
+            <Button size="sm" onClick={discard}>امسحه وابدأ جديد</Button>
+          </div>
+        </div>
+      )}
 
       <div className="intake">
         <div className="stack">
@@ -170,7 +196,7 @@ export function Intake() {
                   <Field label="سنة الصنع"><Input num value={nc.year} onChange={set("year")} placeholder="2018" /></Field>
                   <Field label="رقم الرخصة"><Input num value={nc.licenseNo} onChange={set("licenseNo")} /></Field>
                   <Field label="اسم العميل" required error={ncErr.name}><Input value={nc.name} onChange={set("name")} /></Field>
-                  <Field label="الموبايل" required hint="يُستخدم للواتساب" error={ncErr.mobile}><Input num value={nc.mobile} onChange={set("mobile")} placeholder="010xxxxxxxx" /></Field>
+                  <Field label="الموبايل" required hint="يُستخدم للواتساب" error={ncErr.mobile}><Input num inputMode="tel" value={nc.mobile} onChange={set("mobile")} placeholder="010xxxxxxxx" /></Field>
                   <div style={{ alignSelf: "end" }}><Button variant="ghost" onClick={() => setNewCar(false)}>إلغاء</Button></div>
                 </div>
               )}

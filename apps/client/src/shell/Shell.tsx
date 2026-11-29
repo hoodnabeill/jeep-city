@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight, Bell, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
-  Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt,
+  Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard,
 } from "lucide-react";
-import { Avatar, GRADE_LABEL, Kbd, useDigits, useFmt } from "@jc/ui";
+import { Avatar, Dialog, GRADE_LABEL, Kbd, useDigits, useFmt } from "@jc/ui";
 import { api } from "../data/api";
 import { useApi, useLongStayDays, useSetting, qs } from "../data/hooks";
 import { dismissFailure } from "../data/local";
 import { useSyncState } from "../data/sync";
 import type { Customer, Item, LookupHit, StatementRow, Supplier, WorkOrderRow } from "../data/types";
 import { CarPlate } from "../screens/common";
-import { daysIn, go, Link, useHotkey, useCan, useSession } from "../lib";
+import { daysIn, go, Link, readMem, typingOrDialog, useHotkey, useCan, useSession, type Recent } from "../lib";
 import { can } from "@jc/core";
 import { activeNav, isNavRoot, navLabel, sectionOf, visibleNav, visibleSections, type NavItem } from "./sections";
 import { SearchTools } from "../screens/SearchTools";
@@ -36,6 +36,19 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   useHotkey("k", () => setPaletteOpen(true));
+  const [keysOpen, setKeysOpen] = useState(false);
+  const canIntake = useCan("workOrder.create");
+  // Single keys when not typing (e.code, so they work on an Arabic keyboard layout too): / search, N receive a car, ? this list.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || typingOrDialog(e)) return;
+      if (e.code === "Slash" && e.shiftKey) { e.preventDefault(); setKeysOpen(true); }
+      else if (e.code === "Slash") { e.preventDefault(); setPaletteOpen(true); }
+      else if (e.code === "KeyN" && !e.shiftKey && canIntake) { e.preventDefault(); go("/intake"); }
+    };
+    addEventListener("keydown", h);
+    return () => removeEventListener("keydown", h);
+  }, [canIntake]);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = mainRef.current;
@@ -97,6 +110,13 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
         ))}
       </nav>
       <CommandPalette open={paletteOpen} listening={voiceOpen} onClose={() => { setPaletteOpen(false); setVoiceOpen(false); }} />
+      <Dialog open={keysOpen} onClose={() => setKeysOpen(false)} title={<><Keyboard size={20} aria-hidden /> اختصارات الكيبورد</>}>
+        <dl className="keys">
+          {([["/", "بحث شامل"], ["Ctrl K", "بحث شامل من أي مكان"], ["N", "استقبال سيارة جديدة"], ["Ctrl S", "حفظ البيان"], ["Ctrl P", "طباعة البيان أو كارت الإصلاح"], ["Esc", "قفل أي نافذة"], ["?", "القايمة دي"]] as const).map(([k, label]) => (
+            <div key={k}><dt><Kbd>{k}</Kbd></dt><dd>{label}</dd></div>
+          ))}
+        </dl>
+      </Dialog>
     </div>
   );
 }
@@ -227,6 +247,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   const [hits, setHits] = useState<Hit[]>([]);
   const f = useFmt();
   const seeSuppliers = useCan("supplier.manage");
+  const userId = useSession().user?.id;
   useEffect(() => {
     const d = ref.current!;
     if (open && !d.open) { d.showModal(); setQ(""); setSel(0); }
@@ -270,7 +291,9 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
     return () => { alive = false; clearTimeout(t); };
   }, [q, seeSuppliers]);
 
-  const shown = q.trim().length < 2 ? actions : hits;
+  // Empty search: the pages this user opened last, then the quick actions.
+  const recent: Hit[] = open ? readMem<Recent[]>(userId, "recent", []).map((r) => ({ key: "r" + r.to, group: "فتحتها مؤخرًا", title: r.title, sub: r.sub, to: r.to, lead: <History /> })) : [];
+  const shown = q.trim().length < 2 ? [...recent, ...actions] : hits;
   const pick = (h?: Hit) => { if (!h) return; onClose(); go(h.to); };
   const groups = [...new Set(shown.map((h) => h.group))];
   let idx = -1;

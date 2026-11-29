@@ -3,7 +3,7 @@ import { AlarmClock, CalendarClock, CalendarPlus, Phone, Plus, ReceiptText, Sear
 import type { ReactNode } from "react";
 import { Avatar, Badge, Button, EmptyState, Input, Segmented, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
-import { daysIn, go, since, useCan } from "../lib";
+import { daysIn, go, since, useCan, useRemembered } from "../lib";
 import { qs, useApi, useLongStayDays } from "../data/hooks";
 import type { User, WOStatus, WorkOrderRow } from "../data/types";
 import { carName, CarPlate, StatusBadge, WO_TYPE } from "./common";
@@ -39,8 +39,8 @@ export function Reception() {
   const f = useFmt();
   const canBill = useCan("statement.create");
   const longDays = useLongStayDays();
-  const [status, setStatus] = useState<"in_shop" | "all" | WOStatus>("in_shop");
-  const [eng, setEng] = useState("");
+  const [status, setStatus] = useRemembered<"in_shop" | "all" | WOStatus>("reception.status", "in_shop");
+  const [eng, setEng] = useRemembered("reception.engineer", "");
   const [q, setQ] = useState("");
   const users = useApi<User[]>("/users");
   const filters = { engineerId: eng, q: q.trim().length >= 2 ? q.trim() : undefined };

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Eraser, MessageCircle } from "lucide-react";
-import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt } from "@jc/ui";
+import { Copy, Eraser, MessageCircle, Phone } from "lucide-react";
+import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt, useToast } from "@jc/ui";
 import { normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
-import { daysIn, Link, since } from "../lib";
+import { copyText, daysIn, Link, since } from "../lib";
 import { usePlateTypes } from "../data/plates";
 import { useApi } from "../data/hooks";
 import type { PlateType, WOStatus, WOType, WorkOrderRow } from "../data/types";
@@ -149,4 +149,25 @@ export function SignaturePad({ onSigned }: { onSigned: (png: string | null) => v
       </div>
     </div>
   );
+}
+
+/** A small button that copies a number, plate or chassis, with a toast. */
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const toast = useToast();
+  return (
+    <button type="button" className="copy-btn" aria-label={`انسخ ${label}`} title={`انسخ ${label}`}
+      onClick={async (e) => { e.stopPropagation(); const ok = await copyText(text); toast(ok ? <>اتنسخ {label}.</> : "مقدرناش ننسخ. علّم الرقم وانسخه بالإيد.", ok ? "ok" : "bad"); }}>
+      <Copy aria-hidden />
+    </button>
+  );
+}
+
+/** A phone number: on a phone it is a call link; on a computer it can be copied. */
+export function PhoneNumber({ phone }: { phone?: string | null }) {
+  const f = useFmt();
+  if (!phone) return <span className="num">—</span>;
+  const onPhone = typeof matchMedia !== "undefined" && matchMedia("(max-width: 760px)").matches;
+  return onPhone
+    ? <a className="num link" href={`tel:${phone.replace(/[^d+]/g, "")}`}><Phone size={14} aria-hidden /> {f.s(phone)}</a>
+    : <span className="num">{f.s(phone)}<CopyButton text={phone} label="الرقم" /></span>;
 }

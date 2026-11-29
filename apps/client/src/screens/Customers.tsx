@@ -3,11 +3,11 @@ import { firstName, toPt } from "@jc/core";
 import { Banknote, CarFront, Gauge, History as HistoryIcon, Plus, Search, UserPlus } from "lucide-react";
 import { Button, Chip, DL, Dialog, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
-import { go, Link, queryParam, useCan } from "../lib";
+import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Customer, History, LedgerRow, PaymentMethod } from "../data/types";
-import { carName, CarPlate, EMPTY_PLATE, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
+import { carName, CarPlate, EMPTY_PLATE, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -83,6 +83,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const [carId, setCarId] = useState<string | undefined>(vehicleId);
   const c = cq.data;
   const activeCar = carId ?? c?.vehicles[0]?.id;
+  useRecordRecent(c ? { to: vehicleId ? `/cars/${vehicleId}` : `/customers/${c.id}`, title: c.name, sub: carName(c.vehicles.find((v) => v.id === (vehicleId ?? activeCar))) || undefined } : null);
   const hist = useApi<History>(activeCar ? `/vehicles/${activeCar}/history` : null);
   const ledger = useApi<LedgerRow[]>(seeBalance && customerId ? `/customers/${customerId}/ledger` : null);
   const methods = useApi<PaymentMethod[]>("/payment-methods");
@@ -97,7 +98,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   return (
     <div className="stack">
       <PageHead back={{ to: "/customers", label: "العملاء والسيارات" }} title={c.name}
-        sub={<><span className="num">{f.s(c.mobile ?? "—")}</span>{c.officePhone && <> · مكتب <span className="num">{f.s(c.officePhone)}</span></>}{c.address && <> · {c.address}</>} · عميل منذ <span className="num">{f.date(c.createdAt)}</span></>}
+        sub={<><PhoneNumber phone={c.mobile} />{c.officePhone && <> · مكتب <span className="num">{f.s(c.officePhone)}</span></>}{c.address && <> · {c.address}</>} · عميل منذ <span className="num">{f.date(c.createdAt)}</span></>}
         actions={<>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="واتساب" />
           {canCollect && (c.balancePt ?? 0) > 0 && <Button icon={<Banknote />} onClick={() => setCollect({ methodId: "cash", amount: String((c.balancePt ?? 0) / 100), reference: "" })}>تحصيل مديونية</Button>}

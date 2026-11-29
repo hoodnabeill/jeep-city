@@ -4,14 +4,14 @@ import {
 } from "lucide-react";
 import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, When } from "@jc/ui";
 import { PageState } from "../shell/Shell";
-import { go, Link, useCan, useHotkey } from "../lib";
+import { go, Link, useCan, useHotkey, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { useAction, useApi, useSetting } from "../data/hooks";
 import type { CatalogHit, Line, Package, Technician, User, WorkOrder, WOStatus } from "../data/types";
 import { ItemPicker, JobCard, jobsOf, NO_VAT, totalsOf, type Vat } from "./lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "./CarDiagram";
 import { CarPhotos } from "./CarPhotos";
-import { carName, CarPlate, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
+import { carName, CarPlate, CopyButton, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
 import { fillTemplate, firstName, toPt, whatsappLink } from "@jc/core";
 
 
@@ -41,6 +41,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const vat = useSetting<Vat>("vat", NO_VAT);
   const wo = q.data;
   useHotkey("p", () => wo && go(`/print/job-card/${wo.id}`), [wo?.id]);
+  useRecordRecent(wo ? { to: `/work-orders/${wo.id}`, title: `أمر شغل ${wo.number}`, sub: [wo.customer.name, carName(wo.vehicle)].filter(Boolean).join(" · ") } : null);
   if (!wo) return <PageState loading={q.loading} error={q.error} onRetry={q.reload} />;
 
   const v = wo.vehicle, c = wo.customer;
@@ -74,7 +75,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
             <CarPlate v={v} />
             <div className="wo-bar__who">
               {v && <Link to={`/cars/${v.id}`} className="wo-bar__model lat">{car}{v.year ? ` · ${v.year}` : ""}</Link>}
-              <span className="wo-bar__cust"><Link to={`/customers/${c.id}`} className="link">{c.name}</Link><span className="num">{f.s(c.mobile ?? "—")}</span></span>
+              <span className="wo-bar__cust"><Link to={`/customers/${c.id}`} className="link">{c.name}</Link><PhoneNumber phone={c.mobile} /></span>
             </div>
           </div>
           <div className="status-steps wo-status" role="radiogroup" aria-label="حالة السيارة">
@@ -207,7 +208,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
           <div className="wo-facts">
             <h2 className="wo-facts__title">بيانات الزيارة</h2>
             <dl className="wo-meta">
-              {v?.chassis && <div><dt>الشاسيه</dt><dd className="num wo-meta__vin">{v.chassis}</dd></div>}
+              {v?.chassis && <div><dt>الشاسيه</dt><dd className="num wo-meta__vin">{v.chassis}<CopyButton text={v.chassis} label="الشاسيه" /></dd></div>}
               <div><dt>مهندس الاستقبال</dt><dd>{wo.engineer ?? "—"}{editable && <button type="button" className="link" aria-label="تغيير مهندس الاستقبال والفنيين" onClick={() => setStaff({ engineer: wo.receptionUserId ?? "", techs: wo.technicians.map((x) => x.id) })}>تغيير</button>}</dd></div>
               <div><dt>الفنيين</dt><dd>{wo.technicians.map((x) => x.name).join("، ") || <span className="subtle">لم يُحدد</span>}</dd></div>
               <div><dt>الدخول</dt><dd><When iso={wo.enteredAt} /></dd></div>

@@ -4,7 +4,7 @@ import {
   Badge, Button, Chip, DL, Dialog, EmptyState, Field, GradeBadge, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When,
 } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
-import { go, queryParam, useCan } from "../lib";
+import { go, queryParam, useCan, useRemembered } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Grade, Item, Movement, Variant } from "../data/types";
@@ -24,7 +24,7 @@ export function Items() {
   const f = useFmt();
   const canManage = useCan("item.manage");
   const seeCost = useCan("cost.view");
-  const [type, setType] = useState<"all" | ItemType>("all");
+  const [type, setType] = useRemembered<"all" | ItemType>("items.type", "all");
   const [q, setQ] = useState("");
   const [low, setLow] = useState(queryParam("low") === "1");
   const [newOpen, setNewOpen] = useState(false);
