@@ -154,6 +154,8 @@ a.strip__cell:hover { background: var(--surface-hover); }
 .palette__input svg { width: 22px; height: 22px; color: var(--text-muted); flex: none; }
 .palette__input input { flex: 1; border: 0; outline: 0; font-size: var(--fs-lg); background: transparent; min-width: 0; }
 .palette__results { overflow-y: auto; padding: 8px; }
+/* Page change: a quick cross-fade (View Transitions); the rail and top bar stay put */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 160ms; animation-timing-function: ease-out; }
 /* Intake: offer to bring back an unfinished intake */
 .draft-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 14px 18px; background: var(--work-bg); border-inline-start: 4px solid var(--jc-yellow); }
 .draft-note p { margin: 0; }

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { api, ApiError, hasStoredSession, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
 import { startSync, stopSync } from "./data/sync";
 import { onInvalidate } from "./data/hooks";
@@ -8,9 +9,31 @@ import { can, type Action } from "@jc/core";
 export function useHashPath() {
   const [path, setPath] = useState(() => location.hash.slice(1) || "/");
   useEffect(() => {
-    const f = () => { setPath(location.hash.slice(1) || "/"); window.scrollTo(0, 0); };
+    // Each page remembers where it was scrolled, so Back lands on the same row; a new page starts at the top.
+    const scrolls = new Map<string, number>();
+    let current = location.hash.slice(1) || "/";
+    let back = false;
+    const onPop = () => { back = true; };
+    const f = () => {
+      scrolls.set(current, window.scrollY);
+      const next = location.hash.slice(1) || "/";
+      const y = back ? scrolls.get(next) ?? 0 : 0;
+      back = false; current = next;
+      // The list may still be loading: keep trying for up to 1.5 s until the page is tall enough to land on the old spot.
+      const restore = (tries = 0) => {
+        if (current !== next) return;
+        if (document.documentElement.scrollHeight - innerHeight >= y || tries >= 30) window.scrollTo(0, y);
+        else setTimeout(() => restore(tries + 1), 50);
+      };
+      const apply = () => { setPath(next); requestAnimationFrame(() => restore()); };
+      // A short cross-fade between pages where the browser supports it (and the user did not ask for less motion).
+      const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+      if (doc.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) doc.startViewTransition(() => flushSync(apply));
+      else apply();
+    };
+    addEventListener("popstate", onPop);
     addEventListener("hashchange", f);
-    return () => removeEventListener("hashchange", f);
+    return () => { removeEventListener("popstate", onPop); removeEventListener("hashchange", f); };
   }, []);
   return path;
 }

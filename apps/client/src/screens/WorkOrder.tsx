@@ -2,7 +2,7 @@ import { useState } from "react";
 import {
   ArrowRight, BellRing, CircleCheck, ClipboardCheck, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
 } from "lucide-react";
-import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, When } from "@jc/ui";
+import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { PageState } from "../shell/Shell";
 import { go, Link, useCan, useHotkey, useRecordRecent } from "../lib";
 import { api } from "../data/api";
@@ -18,6 +18,7 @@ import { fillTemplate, firstName, toPt, whatsappLink } from "@jc/core";
 export function WorkOrderScreen({ id }: { id: string }) {
   const f = useFmt();
   const run = useAction();
+  const toast = useToast();
   const q = useApi<WorkOrder>(`/work-orders/${id}`);
   const techs = useApi<Technician[]>("/technicians");
   const pkgs = useApi<Package[]>("/packages");
@@ -59,7 +60,14 @@ export function WorkOrderScreen({ id }: { id: string }) {
     return r;
   }).then((r) => { if (r?.lowStock) run(async () => null, <>«{hit.name}» أصبح تحت الحد الأدنى. اطلب من المورد.</>); });
   const changeLine = (l: Line, patch: object) => run(() => api(`/work-orders/${id}/lines/${l.id}`, { method: "PATCH", body: patch }));
-  const removeLine = (l: Line) => run(() => api(`/work-orders/${id}/lines/${l.id}`, { method: "DELETE" }), l.qtyMilli && l.variantId ? "حُذف البند ورجعت الكمية للمخزن." : "حُذف البند.");
+  // Removing a line offers Undo for a few seconds: it adds the same item, quantity and technician back.
+  const removeLine = async (l: Line) => {
+    const ok = await run(() => api(`/work-orders/${id}/lines/${l.id}`, { method: "DELETE" }));
+    if (ok === null) return;
+    const msg = l.qtyMilli && l.variantId ? "حُذف البند ورجعت الكمية للمخزن." : "حُذف البند.";
+    if (!l.variantId) { toast(msg); return; }
+    toast(msg, "ok", { label: "تراجع", onClick: () => void run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { variantId: l.variantId, qtyMilli: l.qtyMilli, technicianId: l.technicianId ?? undefined } }), "رجّعنا البند.") });
+  };
   const setStatus = (s: WOStatus) => run(() => api(`/work-orders/${id}`, { method: "PATCH", body: { status: s } }), s === "ready" ? "السيارة جاهزة للتسليم. ابعت للعميل رسالة «جاهزة للاستلام»." : undefined);
   const patchNotes = (patch: object) => run(() => api(`/work-orders/${id}`, { method: "PATCH", body: patch }), "تم حفظ الملاحظات.");
 

@@ -249,21 +249,25 @@ export function Dialog({ open, onClose, title, children, footer, wide }: {
 
 /* ---------- Toasts ---------- */
 type ToastTone = "ok" | "bad" | "warn" | "info";
-type ToastItem = { id: number; text: ReactNode; tone: ToastTone };
-const ToastCtx = createContext<(text: ReactNode, tone?: ToastTone) => void>(() => {});
+type ToastAction = { label: string; onClick: () => void };
+type ToastItem = { id: number; text: ReactNode; tone: ToastTone; action?: ToastAction };
+const ToastCtx = createContext<(text: ReactNode, tone?: ToastTone, action?: ToastAction) => void>(() => {});
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
-  const push = useCallback((text: ReactNode, tone: ToastTone = "ok") => {
+  const push = useCallback((text: ReactNode, tone: ToastTone = "ok", action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setItems((xs) => [...xs, { id, text, tone }]);
-    setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), 3600);
+    setItems((xs) => [...xs, { id, text, tone, action }]);
+    // A light tick on touch phones so a saved action is felt, not only seen.
+    try { if (matchMedia("(pointer: coarse)").matches) navigator.vibrate?.(tone === "bad" ? [20, 60, 20] : 12); } catch { /* no vibration */ }
+    // A toast with an action (Undo) stays longer so there is time to press it.
+    setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), action ? 7000 : 3600);
   }, []);
   const icon = { ok: <CheckCircle2 />, bad: <AlertCircle />, warn: <TriangleAlert />, info: <Info /> };
   return (
     <ToastCtx.Provider value={push}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
-        {items.map((t) => <div key={t.id} className={cx("toast", `toast--${t.tone}`)}>{icon[t.tone]}{t.text}</div>)}
+        {items.map((t) => <div key={t.id} className={cx("toast", `toast--${t.tone}`)}>{icon[t.tone]}<span className="toast__text">{t.text}</span>{t.action && <button type="button" className="toast__action" onClick={() => { setItems((xs) => xs.filter((x) => x.id !== t.id)); t.action!.onClick(); }}>{t.action.label}</button>}</div>)}
       </div>
     </ToastCtx.Provider>
   );

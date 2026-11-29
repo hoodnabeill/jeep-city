@@ -59,7 +59,7 @@ export function Reception() {
       <div className="toolbar">
         <div className="input-group grow">
           <Search />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="رقم الأمر، اللوحة، الشاسيه أو العميل" aria-label="بحث في أوامر الشغل" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && rows.length === 1) go(`/work-orders/${rows[0].id}`); }} placeholder="رقم الأمر، اللوحة، الشاسيه أو العميل" aria-label="بحث في أوامر الشغل" />
         </div>
         <Segmented label="الحالة" value={status} onChange={setStatus} options={[
           { value: "in_shop", label: <>في الورشة {count()}</> }, { value: "open", label: <>جاري الشغل {count("open")}</> }, { value: "ready", label: <>جاهز للتسليم {count("ready")}</> }, { value: "delivered", label: "تم التسليم" }, { value: "all", label: "الكل" },

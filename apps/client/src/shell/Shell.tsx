@@ -45,6 +45,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
       if (e.code === "Slash" && e.shiftKey) { e.preventDefault(); setKeysOpen(true); }
       else if (e.code === "Slash") { e.preventDefault(); setPaletteOpen(true); }
       else if (e.code === "KeyN" && !e.shiftKey && canIntake) { e.preventDefault(); go("/intake"); }
+      else if (e.key === "Escape" && /^\/(work-orders|customers|cars|items|statements|stock-counts|condition)\/[^/]+/.test(location.hash.slice(1)) && history.length > 1) { e.preventDefault(); history.back(); }
     };
     addEventListener("keydown", h);
     return () => removeEventListener("keydown", h);
@@ -112,7 +113,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
       <CommandPalette open={paletteOpen} listening={voiceOpen} onClose={() => { setPaletteOpen(false); setVoiceOpen(false); }} />
       <Dialog open={keysOpen} onClose={() => setKeysOpen(false)} title={<><Keyboard size={20} aria-hidden /> اختصارات الكيبورد</>}>
         <dl className="keys">
-          {([["/", "بحث شامل"], ["Ctrl K", "بحث شامل من أي مكان"], ["N", "استقبال سيارة جديدة"], ["Ctrl S", "حفظ البيان"], ["Ctrl P", "طباعة البيان أو كارت الإصلاح"], ["Esc", "قفل أي نافذة"], ["?", "القايمة دي"]] as const).map(([k, label]) => (
+          {([["/", "بحث شامل"], ["Ctrl K", "بحث شامل من أي مكان"], ["N", "استقبال سيارة جديدة"], ["Ctrl S", "حفظ البيان"], ["Ctrl P", "طباعة البيان أو كارت الإصلاح"], ["Esc", "قفل أي نافذة، أو رجوع من صفحة تفاصيل"], ["?", "القايمة دي"]] as const).map(([k, label]) => (
             <div key={k}><dt><Kbd>{k}</Kbd></dt><dd>{label}</dd></div>
           ))}
         </dl>
@@ -358,7 +359,8 @@ export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?
 /** Loading / error placeholder for a page fed by useApi. */
 export function PageState({ loading, error, onRetry }: { loading: boolean; error?: { message: string }; onRetry?: () => void }) {
   if (error) return <div className="lock-note" role="alert"><CloudOff /><div><b>{error.message}</b>{onRetry && <><br /><button type="button" className="link" style={{ border: 0, background: "none", padding: 0 }} onClick={onRetry}>حاول مرة أخرى</button></>}</div></div>;
-  if (loading) return <p className="hint-line" aria-busy="true">جاري التحميل…</p>;
+  // The page shape, shimmering, instead of a line of text: the screen does not jump when the data lands.
+  if (loading) return <div className="skeleton" aria-busy="true" aria-label="جاري التحميل"><div className="skeleton__bar skeleton__bar--title" /><div className="skeleton__bar" /><div className="skeleton__bar" style={{ width: "72%" }} /><div className="skeleton__bar skeleton__bar--block" /><div className="skeleton__bar" style={{ width: "54%" }} /></div>;
   return null;
 }
 

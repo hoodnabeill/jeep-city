@@ -279,6 +279,17 @@
 .toast--bad { background: var(--bad); }
 .toast--warn svg { color: var(--jc-yellow); }
 @keyframes toast-in { from { opacity: 0; transform: translateX(-16px); } }
+.toast__text { flex: 1; }
+.toast__action { flex: none; min-height: 36px; padding: 6px 14px; border: 1px solid currentColor; background: none; color: var(--jc-yellow); font: inherit; font-weight: 700; cursor: pointer; }
+.toast__action:hover, .toast__action:focus-visible { background: var(--jc-yellow); color: var(--jc-black); }
+
+/* ---------- Loading skeleton ---------- */
+.skeleton { display: grid; gap: 14px; }
+.skeleton__bar { height: 18px; background: linear-gradient(90deg, var(--surface-raised) 0%, var(--surface-sunken) 50%, var(--surface-raised) 100%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.skeleton__bar--title { height: 34px; width: 38%; }
+.skeleton__bar--block { height: 120px; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton__bar { animation: none; } }
 
 /* ---------- Empty state ---------- */
 .empty { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 48px 24px; }
