@@ -3,6 +3,7 @@
  * Imports customers, cars, work orders with their lines, Byte's closed work orders as read-only statements (D-80), technicians,
  * items with opening stock, and moves the work-order numbering past Byte's last number.
  * Usage: IMPORT_ADMIN_PASSWORD=... PGLITE_DIR=./.data/byte npm run import:byte -w @jc/server -- <export folder>
+ * Add IMPORT_SKIP_ITEMS=1 to leave the inventory empty (items are then entered fresh in the new system).
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +24,8 @@ const password = process.env.IMPORT_ADMIN_PASSWORD;
 if (!dir) { console.error("Usage: npm run import:byte -- <export folder>"); process.exit(1); }
 if (!password || password.length < 8) { console.error("Set IMPORT_ADMIN_PASSWORD (8+ characters) for the admin user."); process.exit(1); }
 const read = (name: string): R[] => JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8"));
-const cars = read("cars"), wos = read("workorders").sort((a, b) => a.no - b.no), lines = read("lines"), itemRows = read("items");
+const cars = read("cars"), wos = read("workorders").sort((a, b) => a.no - b.no), lines = read("lines"), itemRows = process.env.IMPORT_SKIP_ITEMS ? [] : read("items");
+// IMPORT_SKIP_ITEMS=1: start inventory empty. History lines keep their own name, code and price, with no item link.
 
 const cfg = loadConfig();
 if (!cfg.databaseUrl) mkdirSync(cfg.pgliteDir, { recursive: true });
