@@ -148,6 +148,14 @@ export async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
+/* ---------- Screen size (per device) ---------- */
+// The Windows app starts at 110% (its text read small on shop screens); browsers and phones at 100%. Any device can change it.
+export const UI_SCALES = [100, 110, 125, 140] as const;
+const isWindowsApp = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export const uiScale = (): number => { try { const v = Number(localStorage.getItem("jc.uiScale")); if (UI_SCALES.includes(v as never)) return v; } catch { /* default */ } return isWindowsApp() ? 110 : 100; };
+export const applyUiScale = (v = uiScale()) => { document.documentElement.style.zoom = String(v / 100); };
+export const setUiScale = (v: number) => { try { localStorage.setItem("jc.uiScale", String(v)); } catch { /* private mode */ } applyUiScale(v); };
+
 /** True while focus is in a text field or a dialog is open: single-key shortcuts must not fire then. */
 export const typingOrDialog = (e: KeyboardEvent) => {
   const el = e.target as HTMLElement | null;

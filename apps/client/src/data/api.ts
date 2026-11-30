@@ -42,10 +42,12 @@ export const onSessionEnded = (f: () => void) => { sessionListeners.add(f); retu
 // The web app talks to its own origin (/api). The Windows and phone apps have no origin of their own: they try the
 // shop's LAN address first and fall back to the Cloudflare Tunnel address. Set per device, defaults from the build.
 const SERVERS_KEY = "jc.servers";
-const DEFAULT_SERVERS = String(import.meta.env.VITE_SERVER_URLS ?? import.meta.env.VITE_API_URL ?? "/api").split(",").map((s) => s.trim()).filter(Boolean);
+const BUILT_IN = String(import.meta.env.VITE_SERVER_URLS || import.meta.env.VITE_API_URL || "/api").split(",").map((s) => s.trim()).filter(Boolean);
+const DEFAULT_SERVERS = BUILT_IN.length ? BUILT_IN : ["/api"];
 export const isAppShell = !!import.meta.env.VITE_APP_SHELL;
 export function serverList(): string[] {
-  try { const l = JSON.parse(store.get(SERVERS_KEY) ?? "null"); if (Array.isArray(l) && l.length) return l; } catch { /* default */ }
+  // A list saved during testing that only points at temporary trycloudflare.com tunnels is stale: use the built-in addresses.
+  try { const l = JSON.parse(store.get(SERVERS_KEY) ?? "null"); if (Array.isArray(l) && l.length && !l.every((s) => /trycloudflare\.com/.test(String(s)))) return l; } catch { /* default */ }
   return DEFAULT_SERVERS;
 }
 export const setServerList = (l: string[]) => { store.set(SERVERS_KEY, l.length ? JSON.stringify(l.map((s) => s.trim().replace(/\/+$/, ""))) : null); current = 0; };

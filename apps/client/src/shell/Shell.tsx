@@ -10,7 +10,7 @@ import { dismissFailure } from "../data/local";
 import { useSyncState } from "../data/sync";
 import type { Customer, Item, LookupHit, StatementRow, Supplier, WorkOrderRow } from "../data/types";
 import { CarPlate } from "../screens/common";
-import { daysIn, go, Link, readMem, typingOrDialog, useHotkey, useCan, useSession, type Recent } from "../lib";
+import { daysIn, go, Link, readMem, setUiScale, typingOrDialog, UI_SCALES, uiScale, useHotkey, useCan, useSession, type Recent } from "../lib";
 import { can } from "@jc/core";
 import { activeNav, isNavRoot, navLabel, sectionOf, visibleNav, visibleSections, type NavItem } from "./sections";
 import { SearchTools } from "../screens/SearchTools";
@@ -229,6 +229,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
           {menu === "user" && (
             <div className="pop pop--user">
               {can(user, "settings.manage") && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/settings"); }}><Settings />الإعدادات</button>}
+              <UiScalePicker />
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/login?switch=1"); }}><UserRoundCog />تبديل المستخدم</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); signOut().then(() => go("/")); }}><LogOut />تسجيل الخروج</button>
             </div>
@@ -364,3 +365,18 @@ export function PageState({ loading, error, onRetry }: { loading: boolean; error
   return null;
 }
 
+
+/** Screen size for this device: 100 / 110 / 125 / 140 %. */
+function UiScalePicker() {
+  const [v, setV] = useState(uiScale());
+  return (
+    <div className="ui-scale" role="radiogroup" aria-label="حجم الشاشة">
+      <span className="ui-scale__label">حجم الشاشة</span>
+      <div className="ui-scale__opts">
+        {UI_SCALES.map((s) => (
+          <button key={s} type="button" role="radio" aria-checked={v === s} className="ui-scale__opt num" onClick={() => { setUiScale(s); setV(s); }}>{s}%</button>
+        ))}
+      </div>
+    </div>
+  );
+}

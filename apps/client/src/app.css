@@ -160,6 +160,12 @@ a.strip__cell:hover { background: var(--surface-hover); }
 .draft-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 14px 18px; background: var(--work-bg); border-inline-start: 4px solid var(--jc-yellow); }
 .draft-note p { margin: 0; }
 .draft-note__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Screen size picker in the user menu */
+.ui-scale { display: grid; gap: 6px; padding: 8px 12px 10px; border-bottom: 1px solid var(--line); }
+.ui-scale__label { font-size: var(--fs-sm); color: var(--text-muted); }
+.ui-scale__opts { display: flex; gap: 4px; }
+.ui-scale__opt { flex: 1; min-height: 36px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.ui-scale__opt[aria-checked="true"] { background: var(--jc-black); color: var(--jc-white); border-color: var(--jc-black); }
 /* Keyboard shortcuts sheet (? key) */
 .keys { display: grid; gap: 4px; margin: 0; }
 .keys div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 2px; border-bottom: 1px solid var(--line); }

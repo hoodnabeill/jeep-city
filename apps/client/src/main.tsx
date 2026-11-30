@@ -4,10 +4,11 @@ import { DigitsProvider, ToastProvider } from "@jc/ui";
 import "./app.css";
 import "./print/print.css";
 import { App } from "./App";
-import { SessionProvider } from "./lib";
+import { applyUiScale, SessionProvider } from "./lib";
 import { setUpNativeShell } from "./native";
 
 setUpNativeShell();
+applyUiScale();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
