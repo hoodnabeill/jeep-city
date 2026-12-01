@@ -1,6 +1,6 @@
 [package]
 name = "jeep-city"
-version = "0.2.8"
+version = "0.2.9"
 description = "Jeep City shop system (Windows)"
 edition = "2021"
 
@@ -10,6 +10,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-updater = "2"
+serde_json = "1" # the updater settings in tauri.conf.json are compiled in as JSON
 
 [profile.release]
 codegen-units = 1
