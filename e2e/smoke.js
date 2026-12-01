@@ -92,7 +92,7 @@ async function resetKarim() {
     await open(a.page, "/users");
     await a.page.getByRole("row", { name: /كريم/ }).getByRole("button", { name: "الصلاحيات" }).click();
     const dlg = a.page.locator("dialog[open]");
-    check((await dlg.locator("input[role=switch]").count()) === 30, "permission dialog shows 30 switches");
+    check((await dlg.locator("input[role=switch]").count()) === 31, "permission dialog shows 31 switches");
     await dlg.locator("label.switch", { hasText: "التقارير ومبيعات اليوم" }).click();
     await dlg.getByRole("button", { name: "حفظ" }).click();
     await a.page.getByRole("row", { name: /كريم/ }).getByText("صلاحيات مخصصة").waitFor();

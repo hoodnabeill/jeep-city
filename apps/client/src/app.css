@@ -227,6 +227,11 @@ a.strip__cell:hover { background: var(--surface-hover); }
 .picker__row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 14px; align-items: center; width: 100%; padding: 10px 14px; border: 0; background: transparent; text-align: start; border-bottom: 1px solid var(--line); }
 .picker__row[aria-selected="true"], .picker__row:hover { background: var(--surface-raised); }
 .picker__name { font-weight: 600; }
+.picker__free { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 10px; align-items: center; padding: 10px 14px; background: var(--surface-hover); }
+.picker__free .picker__name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.picker__free .input { height: 36px; }
+.picker__none { margin: 0; padding: 12px 14px; color: var(--text-muted); font-size: var(--fs-sm); }
+@media (max-width: 520px) { .picker__free { grid-template-columns: 1fr auto; } .picker__free .picker__name { grid-column: 1 / -1; } }
 .picker__meta { font-size: var(--fs-xs); color: var(--text-muted); }
 .picker__stock { font: 600 var(--fs-sm) var(--font-lat); min-width: 64px; text-align: left; }
 .picker__stock.low { color: var(--warn); }

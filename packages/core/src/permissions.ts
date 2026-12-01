@@ -26,6 +26,7 @@ export const PERMISSIONS = {
   "customer.viewBalance": ADMIN,
   "item.view": BOTH,                   // name, code, sell price, stock
   "item.manage": ADMIN,                // create, edit, prices
+  "labor.free": ADMIN,                 // add a labor line typed by name with its own price
   "cost.view": ADMIN,                  // cost prices, profit
   "stockCount.enter": BOTH,
   "stockCount.approve": ADMIN,
@@ -68,6 +69,7 @@ export const PERMISSION_INFO: Record<Exclude<Action, "session.use">, { section: 
   "odometer.lowerThanPrevious": { section: "reception", label: "قبول قراءة عداد أقل من السابقة" },
   "customer.manage": { section: "reception", label: "بيانات العملاء والسيارات" },
   "statement.create": { section: "reception", label: "عمل بيان أو بيع مباشر وتحصيل قيمته" },
+  "labor.free": { section: "reception", label: "إضافة مصنعية جديدة بالاسم والسعر" },
   "item.view": { section: "inventory", label: "يشوف الأصناف والأرصدة وسعر البيع" },
   "item.manage": { section: "inventory", label: "إضافة وتعديل الأصناف والأسعار" },
   "stock.issue": { section: "inventory", label: "صرف قطع على أمر شغل" },

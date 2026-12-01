@@ -6,7 +6,7 @@ import { makeItem, makeWorkOrder, setup, stockIn } from "./helpers";
 let t: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => { t = await setup(); });
 afterAll(async () => { await t.close(); });
-const call = (method: "GET" | "PATCH", url: string, token: string, payload?: unknown) => t.app.inject({ method, url, headers: t.as(token), payload: payload as object });
+const call = (method: "GET" | "PATCH" | "POST", url: string, token: string, payload?: unknown) => t.app.inject({ method, url, headers: t.as(token), payload: payload as object });
 const setPerms = (permissions: string[] | null) => call("PATCH", `/users/${t.engineerId}`, t.adminToken, { permissions });
 
 describe("per-user permissions", () => {
@@ -25,6 +25,17 @@ describe("per-user permissions", () => {
     expect((await call("PATCH", `/customers/${customerId}`, t.engineerToken, { notes: "x" })).statusCode).toBe(403);
     await setPerms(null);
     expect((await call("PATCH", `/customers/${customerId}`, t.engineerToken, { notes: "x" })).statusCode).toBe(200);
+  });
+
+  it("labor.free lets an engineer add a typed labor line with its price, but not a free part", async () => {
+    const { id } = await makeWorkOrder(t.db, t.engineerId);
+    const labor = { category: "labor", name: "ضبط زوايا", unitPricePt: egp(250), qtyMilli: 1000 };
+    expect((await call("POST", `/work-orders/${id}/lines`, t.engineerToken, labor)).statusCode).toBe(403);
+    await setPerms([...roleDefaults("engineer"), "labor.free"]);
+    expect((await call("POST", `/work-orders/${id}/lines`, t.engineerToken, labor)).statusCode).toBe(201);
+    expect((await call("POST", `/work-orders/${id}/lines`, t.engineerToken, { ...labor, category: "part" })).statusCode).toBe(403);
+    expect((await call("GET", `/work-orders/${id}`, t.engineerToken)).json().lines).toMatchObject([{ category: "labor", name: "ضبط زوايا", unitPricePt: egp(250) }]);
+    await setPerms(null);
   });
 
   it("an admin cannot take user management away from themself", async () => {

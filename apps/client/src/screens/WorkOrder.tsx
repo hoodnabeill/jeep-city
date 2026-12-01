@@ -36,6 +36,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const users = useApi<User[]>(staff ? "/users" : null);
   const [sig, setSig] = useState<string | null>(null);
   const canDelete = useCan("workOrder.delete");
+  const canFreeLabor = useCan("labor.free"), canPrice = useCan("item.manage");
   const [del, setDel] = useState<string | null>(null);
   const [rem, setRem] = useState({ dueDate: "", dueKm: "", note: "" });
   const [approval, setApproval] = useState({ newPt: "", by: "", method: "phone" as "phone" | "whatsapp" | "in_person" });
@@ -59,14 +60,17 @@ export function WorkOrderScreen({ id }: { id: string }) {
     const r = await api<{ lowStock: boolean }>(`/work-orders/${id}/lines`, { method: "POST", body: { variantId: hit.variantId, qtyMilli } });
     return r;
   }).then((r) => { if (r?.lowStock) run(async () => null, <>«{hit.name}» أصبح تحت الحد الأدنى. اطلب من المورد.</>); });
+  const addFree = (name: string, unitPricePt: number) => run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { category: "labor", name, unitPricePt, qtyMilli: 1000 } }), <>أُضيفت مصنعية «{name}».</>);
+  const freeLabor = canFreeLabor || canPrice ? addFree : undefined;
   const changeLine = (l: Line, patch: object) => run(() => api(`/work-orders/${id}/lines/${l.id}`, { method: "PATCH", body: patch }));
   // Removing a line offers Undo for a few seconds: it adds the same item, quantity and technician back.
   const removeLine = async (l: Line) => {
     const ok = await run(() => api(`/work-orders/${id}/lines/${l.id}`, { method: "DELETE" }));
     if (ok === null) return;
     const msg = l.qtyMilli && l.variantId ? "حُذف البند ورجعت الكمية للمخزن." : "حُذف البند.";
-    if (!l.variantId) { toast(msg); return; }
-    toast(msg, "ok", { label: "تراجع", onClick: () => void run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { variantId: l.variantId, qtyMilli: l.qtyMilli, technicianId: l.technicianId ?? undefined } }), "رجّعنا البند.") });
+    // A free line (typed name and price) comes back the same way it was added.
+    const again = l.variantId ? { variantId: l.variantId } : { category: l.category, name: l.name, unitPricePt: l.unitPricePt };
+    toast(msg, "ok", { label: "تراجع", onClick: () => void run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { ...again, qtyMilli: l.qtyMilli, technicianId: l.technicianId ?? undefined } }), "رجّعنا البند.") });
   };
   const setStatus = (s: WOStatus) => run(() => api(`/work-orders/${id}`, { method: "PATCH", body: { status: s } }), s === "ready" ? "السيارة جاهزة للتسليم. ابعت للعميل رسالة «جاهزة للاستلام»." : undefined);
   const patchNotes = (patch: object) => run(() => api(`/work-orders/${id}`, { method: "PATCH", body: patch }), "تم حفظ الملاحظات.");
@@ -136,7 +140,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                       {jobs.length
                         ? <div className="job-add__title"><Plus aria-hidden />عملية جديدة</div>
                         : <Segmented size="sm" label="أول بند على أمر الشغل" value={firstAdd} onChange={setFirstAdd} options={[{ value: "labor", label: "عملية" }, { value: "parts", label: "صرف قطعة" }]} />}
-                      {jobs.length || firstAdd === "labor" ? <ItemPicker key="labor" kind="labor" onPick={addLine} /> : <ItemPicker key="parts" kind="parts" issueMode onPick={addLine} />}
+                      {jobs.length || firstAdd === "labor" ? <ItemPicker key="labor" kind="labor" onPick={addLine} onFree={freeLabor} /> : <ItemPicker key="parts" kind="parts" issueMode onPick={addLine} />}
                     </div>
                     {(!!quick.data?.length || !!pkgs.data?.length) && (
                       <div className="quick wo-quick">

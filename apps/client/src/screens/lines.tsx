@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CircleCheck, ScanLine, Search, Trash2 } from "lucide-react";
+import { ChevronDown, CircleCheck, Plus, ScanLine, Search, Trash2 } from "lucide-react";
 import { Badge, Button, GradeBadge, IconButton, Kbd, Money, Select, useFmt } from "@jc/ui";
-import { computeTotals, toMilli, type Category, type Discount } from "@jc/core";
+import { computeTotals, toMilli, westernDigits, type Category, type Discount } from "@jc/core";
 import { api } from "../data/api";
 import { qs } from "../data/hooks";
 import type { CatalogHit, Line, Technician } from "../data/types";
@@ -196,20 +196,39 @@ export function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: 
   );
 }
 
-/** Catalog search from the server; Enter adds the highlighted item (scanner-friendly). */
-export function ItemPicker({ kind, onPick, issueMode }: { kind: "labor" | "parts"; onPick: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>; issueMode?: boolean }) {
+/** Catalog search from the server; Enter adds the highlighted item (scanner-friendly).
+ *  Labor not in the list: with `onFree` the typed name is added with a price typed next to it (Enter, price, Enter). */
+export function ItemPicker({ kind, onPick, issueMode, onFree }: {
+  kind: "labor" | "parts"; onPick: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>; issueMode?: boolean;
+  onFree?: (name: string, unitPricePt: number) => Promise<unknown>;
+}) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [opts, setOpts] = useState<CatalogHit[]>([]);
+  const [searched, setSearched] = useState("");
+  const [price, setPrice] = useState("");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
+  const priceRef = useRef<HTMLInputElement>(null);
   const f = useFmt();
   useEffect(() => {
-    if (!q.trim()) { setOpts([]); return; }
+    if (!q.trim()) { setOpts([]); setSearched(""); return; }
     let alive = true;
-    const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim(), kind })}`).then((r) => { if (alive) { setOpts(r); setSel(0); } }).catch(() => {}), 150);
+    const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim(), kind })}`).then((r) => { if (alive) { setOpts(r); setSel(0); setSearched(q.trim()); } }).catch(() => {}), 150);
     return () => { alive = false; clearTimeout(t); };
   }, [q, kind]);
+  const name = q.trim().replace(/\s+/g, " ");
+  // Offered once the search for this text has answered and no labor has exactly this name.
+  const showNew = kind === "labor" && name.length >= 2 && searched === q.trim() && !opts.some((o) => o.name.trim() === name);
+  const addFree = async () => {
+    const egp = Number(westernDigits(price).replace(/[٫,]/g, ".").trim());
+    if (!onFree || busy || !price.trim() || !Number.isFinite(egp) || egp < 0) { priceRef.current?.focus(); return; }
+    setBusy(true);
+    await onFree(name, Math.round(egp * 100));
+    setBusy(false);
+    setQ(""); setOpts([]); setPrice("");
+    ref.current?.focus();
+  };
 
   const add = async (o?: CatalogHit) => {
     if (!o || busy) return;
@@ -232,12 +251,12 @@ export function ItemPicker({ kind, onPick, issueMode }: { kind: "labor" | "parts
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, opts.length - 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
-              if (e.key === "Enter") { e.preventDefault(); add(opts[sel]); }
+              if (e.key === "Enter") { e.preventDefault(); if (opts.length) add(opts[sel]); else if (showNew && onFree) priceRef.current?.focus(); }
               if (e.key === "Escape") setQ("");
             }} />
           <span className="input-group__end">{kind === "parts" && <SearchTools onText={setQ} voice={false} />}<Kbd>Enter</Kbd></span>
         </div>
-        {opts.length > 0 && (
+        {(opts.length > 0 || showNew) && (
           <div className="picker" role="listbox">
             {opts.map((o, i) => {
               const out = o.trackStock && o.qtyMilli <= 0;
@@ -257,6 +276,15 @@ export function ItemPicker({ kind, onPick, issueMode }: { kind: "labor" | "parts
                 </button>
               );
             })}
+            {showNew && (onFree ? (
+              <div className="picker__free">
+                <span className="picker__name"><Plus aria-hidden size={15} /> مصنعية جديدة: «{name}»</span>
+                <input ref={priceRef} className="input num" inputMode="decimal" placeholder="السعر بالجنيه" aria-label={`سعر مصنعية «${name}» بالجنيه`} value={price} disabled={busy}
+                  onChange={(e) => setPrice(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addFree(); } if (e.key === "Escape") ref.current?.focus(); }} />
+                <Button size="sm" variant="primary" onClick={addFree} disabled={busy}>أضف</Button>
+              </div>
+            ) : !opts.length && <p className="picker__none">لا توجد مصنعية بهذا الاسم. الإدارة تضيفها من الأصناف، أو تعطيك صلاحية «إضافة مصنعية جديدة بالاسم والسعر».</p>)}
           </div>
         )}
       </div>

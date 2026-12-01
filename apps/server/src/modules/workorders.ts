@@ -192,7 +192,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     qtyMilli: int.positive(),
     reason: z.string().max(300).optional(),
     technicianId: z.uuid().optional(),
-    // free line (no catalog item): Admin only, because it sets a price
+    // free line (no catalog item): Admin only, because it sets a price; a labor line also with labor.free
     category: z.enum(["labor", "part", "oil", "material", "paint"]).optional(),
     name: z.string().trim().min(2).max(120).optional(),
     unitPricePt: int.nonnegative().optional(),
@@ -203,7 +203,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     const actor = actorOf(req);
     reply.status(201);
     if (l.variantId) return issueToWorkOrder(db, actor, { workOrderId: id, variantId: l.variantId, qtyMilli: l.qtyMilli, reason: l.reason, lineId: l.id, technicianId: l.technicianId });
-    if (!can(actor, "item.manage")) throw new AppError(403, "forbidden", "إضافة بند بسعر حر من صلاحية الإدارة. اختر الصنف من القائمة.");
+    if (!can(actor, "item.manage") && !(l.category === "labor" && can(actor, "labor.free"))) throw new AppError(403, "forbidden", "إضافة بند بسعر حر من صلاحية الإدارة. اختر الصنف من القائمة.");
     if (!l.category || !l.name || l.unitPricePt === undefined) throw new AppError(422, "bad_line", "البند يحتاج نوعًا واسمًا وسعرًا.");
     return db.transaction(async (tx) => {
       await lockOpen(tx, id);

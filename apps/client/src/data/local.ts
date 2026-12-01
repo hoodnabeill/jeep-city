@@ -254,6 +254,11 @@ export async function localWrite(method: string, path: string, body: any, userId
   }
   if ((m = path.match(/^\/work-orders\/([0-9a-f-]{36})\/lines$/)) && method === "POST") {
     body.id ??= uuidv7();
+    if (!body.variantId && body.name) { // free line (typed name and price)
+      T("docLines").push({ id: body.id, workOrderId: m[1], category: body.category, itemId: null, variantId: null, code: null, name: body.name, grade: null, unit: null, qtyMilli: body.qtyMilli, unitPricePt: body.unitPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
+      await kvSet("mirror", mirror); changed();
+      return { body, result: { lineId: body.id, lowStock: false, queued: true } };
+    }
     const v = T("itemVariants").find((x) => x.id === body.variantId);
     const it = v && T("items").find((x) => x.id === v.itemId);
     if (!v || !it) throw new Error("الصنف غير موجود في النسخة المحلية على هذا الجهاز.");

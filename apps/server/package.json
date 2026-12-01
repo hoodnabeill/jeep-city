@@ -11,7 +11,8 @@
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "demo": "tsx src/demo.ts",
-    "import:byte": "tsx src/import/byte.ts"
+    "import:byte": "tsx src/import/byte.ts",
+    "import:labor": "tsx src/import/labor.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.13",
