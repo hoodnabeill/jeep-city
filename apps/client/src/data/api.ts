@@ -50,34 +50,53 @@ export function serverList(): string[] {
   try { const l = JSON.parse(store.get(SERVERS_KEY) ?? "null"); if (Array.isArray(l) && l.length && !l.every((s) => /trycloudflare\.com/.test(String(s)))) return l; } catch { /* default */ }
   return DEFAULT_SERVERS;
 }
-export const setServerList = (l: string[]) => { store.set(SERVERS_KEY, l.length ? JSON.stringify(l.map((s) => s.trim().replace(/\/+$/, ""))) : null); current = 0; };
-let current = 0, lanRetryAt = 0;
-export const apiBase = () => { const l = serverList(); return l[Math.min(current, l.length - 1)]; };
+export const setServerList = (l: string[]) => { store.set(SERVERS_KEY, l.length ? JSON.stringify(l.map((s) => s.trim().replace(/\/+$/, ""))) : null); base = null; checkedAt = 0; };
+
+// Which address to use is decided by a quick /health check (1.5 s), never by cutting off a real request: a change the
+// server takes 4 s to save must not be aborted and sent again through the other address. The check repeats in the
+// background every minute, so walking into or out of the shop switches address without making anyone wait.
+let base: string | null = null, checkedAt = 0, checking: Promise<string | null> | null = null;
+const answers = async (url: string) => {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 1500);
+  try { return (await fetch(`${url}/health`, { signal: ctl.signal, cache: "no-store" })).ok; } catch { return false; } finally { clearTimeout(t); }
+};
+/** Check every address at once; the first in the list that answers wins (the shop LAN comes first). */
+function recheck(): Promise<string | null> {
+  checking ??= (async () => {
+    const list = serverList();
+    const ok = list.length === 1 ? [true] : await Promise.all(list.map(answers));
+    const i = ok.findIndex(Boolean);
+    base = i >= 0 ? list[i] : null; checkedAt = Date.now();
+    return base;
+  })().finally(() => { checking = null; });
+  return checking;
+}
+async function pickBase(): Promise<string | null> {
+  const list = serverList();
+  if (list.length === 1) return list[0];
+  if (base && list.includes(base)) { if (Date.now() - checkedAt > 60_000) void recheck(); return base; }
+  return recheck();
+}
+export const apiBase = () => base ?? serverList()[0];
+export const resolveApiBase = async () => (await pickBase()) ?? serverList()[0];
+/** The live stream lost its address: check again before the next connect. */
+export const forgetApiBase = () => { base = null; };
 
 const OFFLINE = () => new ApiError(0, "offline", "لا يوجد اتصال بالخادم. هذا الإجراء يحتاج اتصالًا؛ حاول بعد عودة الإنترنت.");
 async function rawFetch(path: string, init: RequestInit) {
-  const list = serverList();
-  // Back in the shop: try the LAN address again, at most once a minute.
-  if (current > 0 && Date.now() >= lanRetryAt) current = 0;
-  for (let i = current; i < list.length; i++) {
-    const hasNext = i < list.length - 1;
-    // An address with a fallback after it gets 3 s to answer (an unreachable LAN IP would otherwise hang for long).
-    const ctl = new AbortController();
-    const timer = hasNext ? setTimeout(() => ctl.abort(), 3000) : undefined;
-    init.signal?.addEventListener("abort", () => ctl.abort());
-    let res: Response;
+  // One try on the chosen address. If the network fails (no answer at all), check again and try once on whatever
+  // answers now. A slow answer is waited for, not cut off.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const b = attempt === 0 ? await pickBase() : await recheck();
+    if (!b) break;
     try {
-      res = await fetch(list[i] + path, { ...init, signal: ctl.signal });
+      const res = await fetch(b + path, init);
+      // A gateway answers 502–504 when the API behind it is down: check again and try the other address.
+      if (res.status >= 502 && res.status <= 504 && attempt === 0) { base = null; continue; }
+      return res;
     } catch {
-      if (i === 0 && hasNext) lanRetryAt = Date.now() + 60_000;
-      continue;
-    } finally {
-      clearTimeout(timer);
+      base = null;
     }
-    // A gateway in front of the API answers 502–504 when the API itself is unreachable: try the next address.
-    if (res.status >= 502 && res.status <= 504) continue;
-    current = i;
-    return res;
   }
   setConn("offline");
   throw OFFLINE();

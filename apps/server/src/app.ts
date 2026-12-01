@@ -18,6 +18,9 @@ const APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tau
 export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } = {}) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 2 * 1024 * 1024 });
   await app.register(rateLimit, { global: false });
+  // Newer Chromium (Windows WebView2, Android WebView) asks before an app reaches a private address like 192.168.1.24:
+  // say yes, so the shop LAN works and the apps need not fall back to the tunnel.
+  app.addHook("onRequest", async (req, reply) => { if (req.headers["access-control-request-private-network"]) reply.header("access-control-allow-private-network", "true"); });
   await app.register(cors, { origin: APP_ORIGINS, allowedHeaders: ["authorization", "content-type", "x-device-id"], maxAge: 86400 });
   app.setErrorHandler(errorHandler);
   /** Health check for Docker and the README: database reachable, age of the last good backup. */

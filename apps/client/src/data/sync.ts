@@ -3,7 +3,7 @@
  * keep a reserve of work-order numbers. Started after login, stopped at logout.
  */
 import { useEffect, useState } from "react";
-import { api, apiBase, authHeaders, isOnline, onConn, refreshSession } from "./api";
+import { api, authHeaders, forgetApiBase, isOnline, onConn, refreshSession, resolveApiBase } from "./api";
 import { invalidateAll } from "./hooks";
 import { adoptDb, blockLeft, failures, getCursor, loadLocal, mergePull, onLocalChange, pending, setBlock, settle, type Failed } from "./local";
 
@@ -63,7 +63,7 @@ async function listen() {
   while (running) {
     stream = new AbortController();
     try {
-      const res = await fetch(`${apiBase()}/sync/events`, { headers: authHeaders(), signal: stream.signal });
+      const res = await fetch(`${await resolveApiBase()}/sync/events`, { headers: authHeaders(), signal: stream.signal });
       if (res.status === 401) { await refreshSession().catch(() => false); throw new Error("auth"); }
       if (!res.ok || !res.body) throw new Error(String(res.status));
       const reader = res.body.getReader();
@@ -80,6 +80,7 @@ async function listen() {
       }
     } catch (e) {
       if (!running || (e as Error).name === "AbortError") return;
+      forgetApiBase();
     }
     await new Promise((r) => setTimeout(r, 4000));
   }
