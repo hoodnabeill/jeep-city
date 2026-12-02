@@ -48,13 +48,14 @@ export type Action = keyof typeof PERMISSIONS;
 export const ACTIONS = Object.keys(PERMISSIONS) as Action[];
 
 /** A user's own list overrides the role; null means "the role's defaults" (so new defaults reach untouched users). */
-export type PermissionHolder = { role: Role; permissions?: readonly string[] | null };
+/** owner: one of the shop's owners (set only by a command on the server); holds every permission, always. */
+export type PermissionHolder = { role: Role; permissions?: readonly string[] | null; owner?: boolean };
 
 export const roleDefaults = (role: Role): Action[] => ACTIONS.filter((a) => (PERMISSIONS[a] as readonly Role[]).includes(role));
 
 export function can(who: PermissionHolder | undefined | null, action: Action): boolean {
   if (!who) return false;
-  if (action === "session.use") return true;
+  if (action === "session.use" || who.owner) return true;
   return who.permissions ? who.permissions.includes(action) : (PERMISSIONS[action] as readonly Role[]).includes(who.role);
 }
 

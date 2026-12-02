@@ -77,17 +77,25 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     /** null = the role's defaults. */
     permissions: z.array(z.enum(ACTIONS as [Action, ...Action[]])).max(ACTIONS.length).nullable().optional(),
   });
+  // Owners (set only on the server, src/tools/set-owners.ts): nobody else can change an owner's account, and once owners
+  // exist only an owner can create or change an admin account. Before any owner is set, admins manage admins as before.
+  const ownersExist = async () => (await db.select({ id: users.id }).from(users).where(eq(users.isOwner, true)).limit(1)).length > 0;
+  const OWNER_LOCKED = () => new AppError(403, "owner_locked", "حساب المالك مقفول: محدش يقدر يغيّره غير صاحبه.");
+  const ADMIN_OWNERS_ONLY = () => new AppError(403, "owners_only", "حسابات الإدارة يضيفها ويعدّلها المالك بس.");
+
   app.get("/users", { preHandler: auth }, async (req) => {
-    const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
+    const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active, owner: users.isOwner }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
     // Everyone else needs the list to pick a reception engineer, nothing more.
     return can(actorOf(req), "settings.manage") ? all : all.filter((u) => u.active).map(({ id, displayName, role }) => ({ id, displayName, role }));
   });
   app.post("/users", { preHandler: admin }, async (req, reply) => {
     const u = UserIn.parse(req.body);
+    if (u.role === "admin" && !actorOf(req).owner && (await ownersExist())) throw ADMIN_OWNERS_ONLY();
     const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, u.username));
     if (exists) throw new AppError(409, "username_taken", "اسم الدخول مستخدم من قبل.");
     const id = uuidv7();
-    await db.insert(users).values({ id, username: u.username, displayName: u.displayName, role: u.role, permissions: u.permissions ?? null, passwordHash: await hashPassword(u.password), createdBy: actorOf(req).id });
+    // The admin typed this password, so the new user replaces it at the first login.
+    await db.insert(users).values({ id, username: u.username, displayName: u.displayName, role: u.role, permissions: u.permissions ?? null, passwordHash: await hashPassword(u.password), mustChangePassword: true, createdBy: actorOf(req).id });
     await audit(db, actorOf(req), "user.create", "user", id, null, { username: u.username, role: u.role, permissions: u.permissions ?? null });
     reply.status(201);
     return { id };
@@ -97,12 +105,19 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const p = UserIn.omit({ username: true }).partial().extend({ active: z.boolean().optional() }).parse(req.body);
     const [u] = await db.select().from(users).where(eq(users.id, id));
     if (!u) throw notFound("المستخدم");
+    const me = actorOf(req);
+    if (u.isOwner && u.id !== me.id) throw OWNER_LOCKED();
+    // An owner keeps every permission: on their own account only the name and password change.
+    if (u.isOwner && (p.role !== undefined || p.permissions !== undefined || p.active !== undefined)) throw new AppError(422, "owner_fixed", "صلاحيات المالك ثابتة ومش بتتغير.");
+    if ((u.role === "admin" || p.role === "admin") && !u.isOwner && !me.owner && (await ownersExist())) throw ADMIN_OWNERS_ONLY();
     const next = { role: p.role ?? u.role, permissions: p.permissions === undefined ? u.permissions : p.permissions, active: p.active ?? u.active };
     // Only a user manager can get here, so refusing to lock yourself out keeps at least one manager forever.
     if (id === actorOf(req).id && !(next.active && can(next, "settings.manage"))) throw new AppError(422, "self_lockout", "لا يمكنك إيقاف حسابك أو سحب صلاحية إدارة المستخدمين من نفسك.");
     await db.update(users).set({
       displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active,
       passwordHash: p.password ? await hashPassword(p.password) : u.passwordHash, updatedAt: new Date(),
+      // A password typed by someone else is temporary; your own is not.
+      mustChangePassword: p.password ? id !== me.id : u.mustChangePassword,
     }).where(eq(users.id, id));
     // The user's file follows its on/off switch, like a technician's (GET /staff and the salary sheet read the file).
     if (p.active !== undefined) await db.update(employees).set({ active: p.active, updatedAt: new Date() }).where(eq(employees.userId, id));

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowRight, Bell, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
+  ArrowRight, Bell, KeyRound, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
   Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard,
 } from "lucide-react";
 import { Avatar, Dialog, GRADE_LABEL, Kbd, useDigits, useFmt } from "@jc/ui";
@@ -223,13 +223,14 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
         <div className="pop-anchor">
           <button type="button" className="user-btn" aria-expanded={menu === "user"} onClick={() => setMenu(menu === "user" ? "" : "user")}>
             <Avatar name={user!.name} dark={user!.role === "admin"} />
-            <span className="user-btn__text"><b>{user!.name}</b><span>{user!.role === "admin" ? "إدارة" : "مهندس"}</span></span>
+            <span className="user-btn__text"><b>{user!.name}</b><span>{user!.owner ? "مالك" : user!.role === "admin" ? "إدارة" : "مهندس"}</span></span>
             <ChevronDown aria-hidden />
           </button>
           {menu === "user" && (
             <div className="pop pop--user">
               {can(user, "settings.manage") && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/settings"); }}><Settings />الإعدادات</button>}
               <UiScalePicker />
+              <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/change-password"); }}><KeyRound />تغيير كلمة المرور</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/login?switch=1"); }}><UserRoundCog />تبديل المستخدم</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); signOut().then(() => go("/")); }}><LogOut />تسجيل الخروج</button>
             </div>

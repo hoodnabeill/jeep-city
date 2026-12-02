@@ -1,12 +1,13 @@
 import { useState } from "react";
 import {
-  Building2, Cpu, DatabaseBackup, Hash, IdCard, MessageCircle, Percent, Printer, Receipt, ScanLine, Settings2, Wallet, ArrowUp, ArrowDown,
+  Lock, Building2, Cpu, DatabaseBackup, Hash, IdCard, MessageCircle, Percent, Printer, Receipt, ScanLine, Settings2, Wallet, ArrowUp, ArrowDown,
 } from "lucide-react";
 import { Badge, Button, Dialog, Field, Input, Panel, Segmented, Select, Switch, Textarea, useDigits, useFmt } from "@jc/ui";
 import { PERMISSION_INFO, roleDefaults, SECTION_LABEL, type Action, type Category, type Role, type Section } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
+import { useSession } from "../lib";
 import type { PaymentMethod, PlateType, User } from "../data/types";
 import { loadPlateTypes } from "../data/plates";
 import { CarPlate } from "./common";
@@ -286,6 +287,7 @@ export function UsersScreen() {
 function UsersSec() {
   const run = useAction();
   const users = useApi<User[]>("/users");
+  const me = useSession().user;
   const [nu, setNu] = useState<UserDraft | null>(null);
   const [pw, setPw] = useState<{ id: string; name: string; password: string } | null>(null);
   return (
@@ -297,9 +299,11 @@ function UsersSec() {
             {(users.data ?? []).map((u) => (
               <tr key={u.id}>
                 <td className="cell-main">{u.displayName}</td><td className="lat">{u.username}</td>
-                <td>{u.role === "admin" ? <Badge tone="ink">إدارة</Badge> : <Badge>مهندس</Badge>}{u.permissions && <> <Badge tone="outline">صلاحيات مخصصة</Badge></>}</td>
+                <td>{u.owner ? <Badge tone="ink"><Lock size={12} aria-hidden /> مالك</Badge> : u.role === "admin" ? <Badge tone="ink">إدارة</Badge> : <Badge>مهندس</Badge>}{u.permissions && !u.owner && <> <Badge tone="outline">صلاحيات مخصصة</Badge></>}</td>
+                {u.owner ? <td colSpan={2} className="subtle">حساب مالك مقفول: كل الصلاحيات، ومحدش يغيّره غير صاحبه{u.id === me?.id ? " (غيّر كلمة مرورك من قايمة اسمك)" : ""}.</td> : <>
                 <td><Switch checked={!!u.active} onChange={(v) => run(() => api(`/users/${u.id}`, { method: "PATCH", body: { active: v } }), v ? "تم تفعيل الحساب." : "تم إيقاف الحساب.")}>{u.active ? "نشط" : "موقوف"}</Switch></td>
                 <td><Button size="sm" variant="ghost" onClick={() => setNu({ id: u.id, displayName: u.displayName, role: u.role, perms: (u.permissions as Action[] | null | undefined) ?? roleDefaults(u.role) })}>الصلاحيات</Button><Button size="sm" variant="ghost" onClick={() => setPw({ id: u.id, name: u.displayName, password: "" })}>تغيير كلمة المرور</Button></td>
+                </>}
               </tr>
             ))}
           </tbody>

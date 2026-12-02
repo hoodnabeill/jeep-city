@@ -46,6 +46,10 @@ export const users = pgTable("users", {
   active: boolean("active").notNull().default(true),
   /** The user's own switches; null = the role's defaults (packages/core permissions.ts). */
   permissions: jsonb("permissions").$type<string[]>(),
+  /** One of the shop's owners: every permission, and nobody else can change the account. Set only by src/tools/set-owners.ts. */
+  isOwner: boolean("is_owner").notNull().default(false),
+  /** Next login goes to the change-password page first; set for every account by migration 0013 and by any password an admin types. */
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
 }, (t) => [uniqueIndex("users_username_uq").on(t.username)]);
 
 export const sessions = pgTable("sessions", {

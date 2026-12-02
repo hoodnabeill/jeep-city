@@ -56,8 +56,8 @@ export function Link({ to, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & 
   return <a href={`#${to}`} {...rest} />;
 }
 
-export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null };
-type Session = { user: SessionUser | null; ready: boolean; sync: Conn; signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void> };
+export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean };
+type Session = { user: SessionUser | null; ready: boolean; sync: Conn; signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void>; reload: () => Promise<void> };
 const SessionCtx = createContext<Session>(null!);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -82,15 +82,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const billPrice = seesBillPrice(user);
   useEffect(() => {
     setApiUser(user?.id ?? "");
-    if (user) { saveLastUser(user); void startSync(user.id, billPrice); } else stopSync();
-  }, [user?.id, billPrice]);
+    // Nothing syncs until a temporary password is replaced (the server refuses it anyway).
+    if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice); } else stopSync();
+  }, [user?.id, billPrice, user?.mustChangePassword]);
   const signIn = async (u: string, p: string) => {
     const r = await login(u, p);
     rememberUser({ username: r.user.username, name: r.user.name, role: r.user.role });
     setUser(r.user);
   };
   const signOut = async () => { await logout(); localStorage.removeItem(LAST_USER); setUser(null); };
-  return <SessionCtx.Provider value={{ user, ready, sync, signIn, signOut }}>{children}</SessionCtx.Provider>;
+  const reload = async () => { setUser(await api<SessionUser>("/auth/me")); };
+  return <SessionCtx.Provider value={{ user, ready, sync, signIn, signOut, reload }}>{children}</SessionCtx.Provider>;
 }
 const LAST_USER = "jc.lastUser";
 const saveLastUser = (u: SessionUser) => { try { localStorage.setItem(LAST_USER, JSON.stringify(u)); } catch { /* private mode */ } };

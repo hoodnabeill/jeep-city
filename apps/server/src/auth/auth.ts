@@ -32,6 +32,9 @@ async function issueTokens(db: Db, cfg: Config, user: { id: string; role: Role }
   return { accessToken, refreshToken, expiresIn: cfg.accessTtlSec };
 }
 
+/** The only routes a user who must change their password can reach. */
+const PASSWORD_FREE = new Set(["/auth/me", "/auth/change-password"]);
+
 const SESSION_ENDED = () => new AppError(401, "session_ended", "انتهت الجلسة. سجّل الدخول مرة أخرى.");
 
 declare module "fastify" {
@@ -55,9 +58,11 @@ export function authenticate(db: Db, cfg: Config) {
       throw SESSION_ENDED();
     }
     // Role, permissions and active flag come from the database, never only from the token.
-    const [u] = await db.select({ id: users.id, role: users.role, permissions: users.permissions, active: users.active }).from(users).where(eq(users.id, sub));
+    const [u] = await db.select({ id: users.id, role: users.role, permissions: users.permissions, active: users.active, isOwner: users.isOwner, mustChangePassword: users.mustChangePassword }).from(users).where(eq(users.id, sub));
     if (!u || !u.active) throw SESSION_ENDED();
-    req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
+    // A password an admin typed (or one from before the owners release) must be replaced before anything else works.
+    if (u.mustChangePassword && !PASSWORD_FREE.has(req.routeOptions.url ?? "")) throw new AppError(403, "password_change_required", "غيّر كلمة المرور الأول عشان تكمل.");
+    req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, owner: u.isOwner, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
   };
 }
 
@@ -92,7 +97,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     }
     const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null);
     await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id);
-    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions } };
+    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword } };
   });
 
   app.post("/auth/refresh", async (req) => {
@@ -121,7 +126,22 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   app.get("/auth/me", { preHandler: auth }, async (req) => {
     const a = actorOf(req);
-    const [u] = await db.select({ id: users.id, name: users.displayName, username: users.username, role: users.role, permissions: users.permissions }).from(users).where(eq(users.id, a.id));
+    const [u] = await db.select({ id: users.id, name: users.displayName, username: users.username, role: users.role, permissions: users.permissions, owner: users.isOwner, mustChangePassword: users.mustChangePassword }).from(users).where(eq(users.id, a.id));
     return u;
+  });
+
+  /** Every user changes their own password here (forced after an admin typed it, or by choice). */
+  app.post("/auth/change-password", { preHandler: auth, config: { rateLimit: { max: cfg.loginPerMin, timeWindow: "1 minute" } } }, async (req) => {
+    const a = actorOf(req);
+    const p = z.object({ currentPassword: z.string().min(1).max(256), newPassword: z.string().min(8, "كلمة المرور الجديدة 8 حروف على الأقل.").max(128) }).parse(req.body);
+    const [u] = await db.select().from(users).where(eq(users.id, a.id));
+    if (!u || !(await verifyPassword(u.passwordHash, p.currentPassword))) {
+      await audit(db, a, "auth.password_change_failed", "user", a.id);
+      throw new AppError(422, "bad_password", "كلمة المرور الحالية مش صح.");
+    }
+    if (p.newPassword === p.currentPassword) throw new AppError(422, "same_password", "اختار كلمة مرور جديدة غير القديمة.");
+    await db.update(users).set({ passwordHash: await hashPassword(p.newPassword), mustChangePassword: false, updatedAt: new Date() }).where(eq(users.id, a.id));
+    await audit(db, a, "auth.password_change", "user", a.id);
+    return { ok: true };
   });
 }

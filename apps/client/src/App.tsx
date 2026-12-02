@@ -3,6 +3,7 @@ import { match, useHashPath, useSession } from "./lib";
 import { can, type Action } from "@jc/core";
 import { Shell } from "./shell/Shell";
 import { Login } from "./screens/Login";
+import { ChangePassword } from "./screens/ChangePassword";
 import { Dashboard } from "./screens/Dashboard";
 import { Home } from "./screens/Home";
 import { PartnersScreen } from "./screens/Partners";
@@ -83,6 +84,8 @@ export function App() {
   if (pub) return <PublicStatus token={pub.token} />;
   if (!ready) return null;
   if (!user || path.startsWith("/login")) return <Login switching={!!user && path.includes("switch=1")} />;
+  if (user.mustChangePassword) return <ChangePassword forced />;
+  if (path === "/change-password") return <ChangePassword />;
   for (const r of routes) {
     const params = match(r.path, path);
     if (!params) continue;
