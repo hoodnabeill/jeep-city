@@ -9,6 +9,10 @@ import { setUpNativeShell } from "./native";
 
 setUpNativeShell();
 applyUiScale();
+// Web version only (the Windows and phone apps carry their own files): installable on a phone, opens offline.
+if (import.meta.env.PROD && !import.meta.env.VITE_APP_SHELL && "serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
