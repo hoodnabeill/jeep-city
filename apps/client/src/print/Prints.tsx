@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import QRCode from "qrcode";
 import { ArrowRight, Printer } from "lucide-react";
 import { Button, GRADE_LABEL, Segmented, useFmt } from "@jc/ui";
@@ -33,9 +33,55 @@ function Stage({ page, back, children, receipt, mode, setMode }: {
         {setMode && <Segmented label="نوع النسخة" value={mode!} onChange={setMode} options={[{ value: "original", label: "أصل" }, { value: "preview", label: "معاينة" }]} />}
         <Button variant="primary" icon={<Printer />} onClick={() => print()}>طباعة</Button>
       </div>
-      {children}
+      <div className="print-scroll">{children}</div>
     </div>
   );
+}
+
+/**
+ * Shrink-to-fit for an A4 sheet. The screen sheet has the printed content box (padding = @page margin), so its natural
+ * content height (min-height dropped) is what prints. Steps data-fit 0..3 (CSS vars lower type, row padding and gaps down
+ * to the 8pt table / 7pt label floor) until it fits, else "flow" (clean continuation on page 2). Re-fits on any DOM change
+ * (QR arrives, mode switch) and on image load; sets data-fit-settled once fonts, images and any [data-pending] are done.
+ * Returns the level it settled on, so the page CSS can add what only a continued document needs.
+ */
+function useFitSheet(ref: RefObject<HTMLElement | null>, printableMm: number, deps: unknown[]) {
+  const [level, setLevel] = useState<string>();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let fontsDone = false;
+    const naturalMm = () => {
+      const cs = getComputedStyle(el);
+      const prev = el.style.minHeight;
+      el.style.minHeight = "0";
+      const px = el.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      el.style.minHeight = prev;
+      return (px * 25.4) / 96;
+    };
+    const setFit = (v: string) => { if (el.dataset.fit !== v) el.dataset.fit = v; };
+    const fit = () => {
+      // shortcut: 2mm under the printable height absorbs screen-vs-print rounding; measure in print media if it ever misses
+      let lvl = "flow";
+      for (const l of ["0", "1", "2", "3"]) { setFit(l); if (naturalMm() <= printableMm - 2) { lvl = l; break; } }
+      setFit(lvl);
+      setLevel(lvl);
+    };
+    const settle = () => {
+      fit();
+      const done = fontsDone && !el.querySelector("[data-pending]") && [...el.querySelectorAll("img")].every((i) => i.complete);
+      if (done) el.setAttribute("data-fit-settled", ""); else el.removeAttribute("data-fit-settled");
+    };
+    settle();
+    const mo = new MutationObserver(settle);
+    mo.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-pending", "src"] });
+    el.addEventListener("load", settle, true); // img load does not bubble; capture it
+    el.addEventListener("error", settle, true);
+    document.fonts.ready.then(() => { fontsDone = true; settle(); });
+    return () => { mo.disconnect(); el.removeEventListener("load", settle, true); el.removeEventListener("error", settle, true); fontsDone = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return level;
 }
 
 function DocHeader({ shop, title, no, noLabel, en }: { shop: Shop; title: string; no: ReactNode; noLabel: string; en?: string }) {
@@ -86,16 +132,20 @@ export function PrintStatement({ id }: { id: string }) {
   const d = useStatementPrint(id);
   const f = useFmt();
   const [mode, setMode] = useState<"original" | "preview">("original");
+  const sheet = useRef<HTMLElement>(null);
+  const fit = useFitSheet(sheet, 277, [d.ready]);
   if (!d.ready) return <div className="print-stage"><PageState loading={!d.error} error={d.error} /></div>;
   const { s, wo, shop } = d;
   const v = wo?.vehicle;
   const t = s.totals;
   const T = ({ l, pt, b }: { l: string; pt: number; b?: boolean }) => <tr className={b ? "b" : ""}><th>{l}</th><td className="lat">{f.pt(pt)}</td></tr>;
   const label = (mid: string) => d.methods.find((m) => m.id === mid)?.label ?? mid;
+  // A continued statement names itself on every page, so a loose page 2 (totals, amount due) still matches its statement.
+  const counter = `@page { @bottom-center { content: "بيان رقم ${f.s(s.number)} · صفحة " counter(page) " من " counter(pages); font: 700 7pt "Cairo Variable", "Cairo", "Segoe UI", sans-serif; color: #5C5A55; direction: rtl; } }`;
   return (
-    <Stage page="@page { size: A4; margin: 10mm; }" back="رجوع للبيان" mode={mode} setMode={setMode}>
-      <article className="sheet">
-        {(mode === "preview" || s.status === "cancelled") && <div className="p-watermark" aria-hidden>{s.status === "cancelled" ? "ملغي" : "معاينة"}</div>}
+    <Stage page={`@page { size: A4; margin: 10mm; }${fit === "flow" ? counter : ""}`} back="رجوع للبيان" mode={mode} setMode={setMode}>
+      <article className="sheet" ref={sheet}>
+        {(mode === "preview" || s.status === "cancelled") && <div className="p-watermark" aria-hidden><span>{s.status === "cancelled" ? "ملغي" : "معاينة"}</span></div>}
         <DocHeader shop={shop} title={STATEMENT_KIND[s.kind]} no={f.s(s.number)} noLabel="رقم البيان" />
         <section className="p-grid p-grid--4">
           <Cell l="رقم أمر الشغل" v={<span className="lat">{wo ? f.s(wo.number) : "—"}</span>} />
@@ -177,9 +227,10 @@ function PTable({ rows, kind }: { rows: Line[]; kind: "labor" | "parts" }) {
             {kind === "labor" && <td>{l.finishedAt ? f.time(l.finishedAt) : ""}</td>}
           </tr>
         ))}
-        {rows.length === 0 && <tr><td colSpan={8} className="c">—</td></tr>}
+        {rows.length === 0 && <tr><td colSpan={6} className="c">—</td></tr>}
       </tbody>
-      <tfoot><tr><td colSpan={kind === "parts" ? 5 : 4}>الإجمالي</td><td className="lat c">{f.pt(sum)}</td><td colSpan={2} /></tr></tfoot>
+      {/* both tables have 6 columns: labor has «انتهاء العمل» after the value, parts has «الجودة» before the quantity */}
+      <tfoot><tr><td colSpan={kind === "parts" ? 5 : 4}>الإجمالي</td><td className="lat c">{f.pt(sum)}</td>{kind === "labor" && <td />}</tr></tfoot>
     </table>
   );
 }
@@ -190,13 +241,15 @@ export function PrintJobCard({ id }: { id: string }) {
   const sig = useApi<{ dataUrl: string | null }>(`/work-orders/${id}/signature`);
   const shop = useShop();
   const f = useFmt();
+  const sheet = useRef<HTMLElement>(null);
+  useFitSheet(sheet, 279, [!!q.data && !!shop]);
   if (!q.data || !shop) return <div className="print-stage"><PageState loading={!q.error} error={q.error} /></div>;
   const wo = q.data, v = wo.vehicle, c = cust.data;
   const box = (on: boolean) => <span className={`p-check${on ? " on" : ""}`} aria-hidden />;
   const lastApproval = wo.approvals.length > 1 ? wo.approvals[wo.approvals.length - 1] : null;
   return (
     <Stage page="@page { size: A4; margin: 9mm; }" back="رجوع لأمر الشغل">
-      <article className="sheet sheet--dense">
+      <article className="sheet sheet--dense" ref={sheet}>
         <DocHeader shop={shop} title="كارت إصلاح" en="JOB CARD" no={f.s(wo.number)} noLabel="رقم الكارت" />
         <section className="p-grid p-grid--4">
           <Cell l="التاريخ" en="Date" v={<span className="lat">{f.date(wo.enteredAt)}</span>} />
@@ -240,6 +293,9 @@ export function PrintJobCard({ id }: { id: string }) {
         </section>
         <p className="p-terms">{box(true)} أوافق على استكمال الإصلاح إذا زادت التكلفة عن التقدير، بحد أقصى ________<span className="p-en">Authority to continue if the estimate is exceeded</span></p>
         {shop.terms ? <p className="p-terms">{shop.terms}</p> : <p className="p-terms p-placeholder">[شروط كارت الإصلاح: يُكتب هنا النص المعتمد من الورشة في الإعدادات ← النصوص]</p>}
+        {/* the customer details and the signature arrive after the card: the fit waits for them (and for the image to load) */}
+        {cust.data === undefined && !cust.error && <span data-pending hidden />}
+        {sig.data === undefined && !sig.error && <span data-pending hidden />}
         <div className="p-signs">
           <div><span><span className="p-ar">أعده</span><span className="p-en">Prepared by</span></span><b /></div>
           <div><span><span className="p-ar">توقيع العميل</span><span className="p-en">Customer signature</span></span>{sig.data?.dataUrl && <img src={sig.data.dataUrl} alt="توقيع العميل" className="p-sig" />}</div>
@@ -256,6 +312,8 @@ export function PrintCondition({ id }: { id: string }) {
   const f = useFmt();
   const shop = useShop();
   const wo = woq.data;
+  const sheet = useRef<HTMLElement>(null);
+  useFitSheet(sheet, 277, [!!wo && !!cq.data?.saved && !!shop]);
   if (!wo || !cq.data || !shop) return <div className="print-stage"><PageState loading={!woq.error && !cq.error} error={woq.error ?? cq.error} /></div>;
   if (!cq.data.saved) return <div className="print-stage"><PageState loading={false} error={{ message: "احفظ تقرير الحالة أولًا ثم اطبعه." }} /></div>;
   const v = wo.vehicle, c = wo.customer;
@@ -265,7 +323,7 @@ export function PrintCondition({ id }: { id: string }) {
   const n = (s: string) => report.filter((x) => x.status === s).length;
   return (
     <Stage page="@page { size: A4; margin: 10mm; }" back="رجوع لتقرير الحالة">
-      <article className="sheet">
+      <article className="sheet" ref={sheet}>
         <DocHeader shop={shop} title="تقرير حالة السيارة" no={f.s(wo.number)} noLabel="أمر شغل" />
         <section className="p-grid p-grid--4">
           <Cell l="العميل" v={c.name} span={2} />
@@ -282,17 +340,20 @@ export function PrintCondition({ id }: { id: string }) {
         </div>
         <table className="p-table">
           <thead><tr><th style={{ width: "14%" }}>النظام</th><th style={{ width: "22%" }}>البند</th><th style={{ width: "17%" }}>الحالة</th><th>ملاحظات الفني</th></tr></thead>
-          <tbody>
-            {systems.flatMap((s) => {
-              const rows = report.filter((x) => x.system === s);
-              return rows.map((x, i) => (
-                <tr key={s + x.item}>
-                  {i === 0 && <td rowSpan={rows.length} className="p-sys">{s}</td>}
-                  <td>{x.item}</td><td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.note ?? ""}</td>
-                </tr>
-              ));
-            })}
-          </tbody>
+          {/* one tbody per system: in flow mode a system (its rowSpan cell) moves to the next page whole */}
+          {systems.map((s) => {
+            const rows = report.filter((x) => x.system === s);
+            return (
+              <tbody key={s} className="p-sysgroup">
+                {rows.map((x, i) => (
+                  <tr key={s + x.item}>
+                    {i === 0 && <td rowSpan={rows.length} className="p-sys">{s}</td>}
+                    <td>{x.item}</td><td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.note ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            );
+          })}
         </table>
         <h2 className="p-h2">الأعمال المقترحة والتكلفة التقديرية</h2>
         <table className="p-table">
@@ -300,7 +361,7 @@ export function PrintCondition({ id }: { id: string }) {
           <tbody>{recs.map((r) => <tr key={r.id ?? r.item}><td>{r.recommendedText}</td><td><span className={`p-st p-st--${r.status}`}>{CHECK_LABEL[r.status]}</span></td><td className="lat c">{r.recommendedPricePt != null ? f.pt(r.recommendedPricePt) : "—"}</td></tr>)}</tbody>
           <tfoot><tr><td colSpan={2}>الإجمالي التقديري</td><td className="lat c">{f.pt(recs.reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0))}</td></tr></tfoot>
         </table>
-        <footer className="p-foot"><span>هذا التقرير يعبر عن حالة السيارة وقت الفحص. الأسعار تقديرية.<br /><span className="lat">EL REHAB · NEW CAIRO</span></span><StatusQr workOrderId={wo.id} /><span className="p-foot__mode">الفاحص: {wo.engineer ?? ""}</span></footer>
+        <footer className="p-foot"><span>هذا التقرير يعبر عن حالة السيارة وقت الفحص. الأسعار تقديرية.</span><StatusQr workOrderId={wo.id} /><span className="p-foot__mode lat">EL REHAB · NEW CAIRO</span></footer>
       </article>
     </Stage>
   );
@@ -371,7 +432,7 @@ export function PrintReport({ id }: { id: string }) {
 
 /** Small QR to the customer's status page. A new link per print; nothing shows when offline. */
 function StatusQr({ workOrderId }: { workOrderId: string }) {
-  const [svg, setSvg] = useState("");
+  const [svg, setSvg] = useState<string>(); // undefined while loading: the sheet waits for it before it settles
   useEffect(() => {
     let alive = true;
     api<{ token: string; baseUrl: string | null }>("/share", { method: "POST", body: { workOrderId } })
@@ -380,9 +441,10 @@ function StatusQr({ workOrderId }: { workOrderId: string }) {
         const s = await QRCode.toString(`${base}#/s/${r.token}`, { type: "svg", margin: 0, errorCorrectionLevel: "M" });
         if (alive) setSvg(s);
       })
-      .catch(() => { /* offline: the print goes out without the QR */ });
+      .catch(() => { if (alive) setSvg(""); /* offline: the print goes out without the QR */ });
     return () => { alive = false; };
   }, [workOrderId]);
+  if (svg === undefined) return <span data-pending hidden />;
   if (!svg) return null;
   return <span className="p-qr"><span className="p-qr__code" dangerouslySetInnerHTML={{ __html: svg }} /><span>امسح لمتابعة حالة سيارتك</span></span>;
 }

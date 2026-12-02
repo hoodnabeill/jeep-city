@@ -27,8 +27,11 @@ export function useHashPath() {
       };
       const apply = () => { setPath(next); requestAnimationFrame(() => restore()); };
       // A short cross-fade between pages where the browser supports it (and the user did not ask for less motion).
-      const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-      if (doc.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) doc.startViewTransition(() => flushSync(apply));
+      const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready?: Promise<void>; finished?: Promise<void> } | undefined };
+      if (doc.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const vt = doc.startViewTransition(() => flushSync(apply));
+        vt?.ready?.catch(() => {}); vt?.finished?.catch(() => {}); // a newer navigation skips the older transition: benign
+      }
       else apply();
     };
     addEventListener("popstate", onPop);
