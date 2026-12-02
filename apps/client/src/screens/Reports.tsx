@@ -95,7 +95,7 @@ export function ReportTable({ r, sticky }: { r: ReportData; sticky?: boolean }) 
 }
 
 /** Excel opens UTF-8 CSV with a BOM correctly, Arabic included. */
-function downloadCsv(r: ReportData, from: string, to: string) {
+export function downloadCsv(r: ReportData, from: string, to: string) {
   const val = (c: ReportCol, v: unknown) => v === null || v === undefined ? "" : c.type === "money" ? (Number(v) / 100).toFixed(2) : c.type === "qty" ? String(Number(v) / 1000) : String(v);
   const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
   const lines = [r.columns.map((c) => q(c.label)).join(","), ...r.rows.map((row) => r.columns.map((c) => q(val(c, row[c.key]))).join(","))];

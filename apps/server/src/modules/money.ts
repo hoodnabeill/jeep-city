@@ -7,10 +7,11 @@ import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
-  bonuses, cashMovements, cashSessions, customerLedger, expenseCategories, expenses, itemVariants, items, statements, stockLevels, technicians, users, workOrders,
+  bonuses, cashMovements, cashSessions, customerLedger, employees, expenseCategories, expenses, itemVariants, items, statements, stockLevels, technicians, users, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { int } from "../http";
+import { findEmployee, oneOf } from "./employees";
 
 
 async function openSession(db: Db) {
@@ -102,16 +103,17 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/bonuses", { preHandler: [auth, requirePerm("bonus.manage")] }, async (req) => {
     const q = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() }).parse(req.query);
     const where = and(q.from ? gte(bonuses.givenAt, new Date(q.from)) : undefined, q.to ? lte(bonuses.givenAt, new Date(`${q.to}T23:59:59Z`)) : undefined);
-    const rows = await db.select({ b: bonuses, user: users.displayName, tech: technicians.name }).from(bonuses).leftJoin(users, eq(users.id, bonuses.userId)).leftJoin(technicians, eq(technicians.id, bonuses.technicianId)).where(where).orderBy(desc(bonuses.givenAt));
+    const rows = await db.select({ b: bonuses, emp: employees.name, user: users.displayName, tech: technicians.name }).from(bonuses).leftJoin(employees, eq(employees.id, bonuses.employeeId)).leftJoin(users, eq(users.id, bonuses.userId)).leftJoin(technicians, eq(technicians.id, bonuses.technicianId)).where(where).orderBy(desc(bonuses.givenAt));
     const totals = new Map<string, number>();
-    for (const r of rows) { const name = r.user ?? r.tech ?? "—"; totals.set(name, (totals.get(name) ?? 0) + r.b.amountPt); }
-    return { rows: rows.map((r) => ({ ...r.b, person: r.user ?? r.tech })), totals: [...totals].map(([person, amountPt]) => ({ person, amountPt })) };
+    for (const r of rows) { const name = r.emp ?? r.user ?? r.tech ?? "—"; totals.set(name, (totals.get(name) ?? 0) + r.b.amountPt); }
+    return { rows: rows.map((r) => ({ ...r.b, person: r.emp ?? r.user ?? r.tech })), totals: [...totals].map(([person, amountPt]) => ({ person, amountPt })) };
   });
   app.post("/bonuses", { preHandler: [auth, requirePerm("bonus.manage")] }, async (req, reply) => {
-    const b = z.object({ userId: z.uuid().optional(), technicianId: z.uuid().optional(), amountPt: int.positive(), givenAt: z.iso.date().optional(), reason: z.string().trim().min(2).max(200), statementId: z.uuid().optional() })
-      .refine((x) => !!x.userId !== !!x.technicianId, "اختر مهندسًا أو فنيًا واحدًا.").parse(req.body);
+    const b = z.object({ employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), amountPt: int.positive(), givenAt: z.iso.date().optional(), reason: z.string().trim().min(2).max(200), statementId: z.uuid().optional() })
+      .refine(oneOf, "اختر موظفًا واحدًا.").parse(req.body);
     const id = uuidv7();
-    await db.insert(bonuses).values({ id, userId: b.userId ?? null, technicianId: b.technicianId ?? null, amountPt: b.amountPt, givenAt: b.givenAt ? new Date(b.givenAt) : new Date(), reason: b.reason, statementId: b.statementId ?? null, createdBy: actorOf(req).id });
+    const f = await findEmployee(db, b);
+    await db.insert(bonuses).values({ id, employeeId: f.id, userId: f.userId, technicianId: f.technicianId, amountPt: b.amountPt, givenAt: b.givenAt ? new Date(b.givenAt) : new Date(), reason: b.reason, statementId: b.statementId ?? null, createdBy: actorOf(req).id });
     await audit(db, actorOf(req), "bonus.create", "bonus", id, null, b);
     reply.status(201);
     return { id };

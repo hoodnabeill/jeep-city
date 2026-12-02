@@ -29,6 +29,8 @@ describe("finance", () => {
     const { customerId } = await makeWorkOrder(t.db, t.engineerId);
     expect((await call("POST", "/direct-sales", t.adminToken, { id: uuidv7(), customerId, lines: [{ variantId: part.variantId, qtyMilli: qty(1) }], payments: [{ methodId: "cash", amountPt: egp(100) }] })).statusCode).toBe(201);
     expect((await call("POST", "/staff/entries", t.adminToken, { userId: t.engineerId, kind: "expense", amountPt: egp(15), fromCash: true })).statusCode).toBe(201);
+    // A deduction (خصم) only lowers a salary: it is no outflow, moves no cash and no profit.
+    expect((await call("POST", "/staff/entries", t.adminToken, { userId: t.engineerId, kind: "deduction", amountPt: egp(7) })).statusCode).toBe(201);
 
     const q = `from=${today}&to=${today}`;
     const sales = (await call("GET", `/reports/sales?${q}`, t.adminToken)).json();
@@ -38,6 +40,7 @@ describe("finance", () => {
     expect(find(income.rows, "النتيجة", "صافي الربح")?.amount).toBe(sales.summary.profitPt);
     expect(find(daily.rows, "التحصيل", "إجمالي اللي اتحصّل فعلًا")?.amount).toBe(egp(100));
     expect(find(daily.rows, "المصروفات والمدفوعات", "مصروفات الموظفين")).toMatchObject({ count: 1, amount: egp(15) });
+    expect(daily.rows.filter((r) => r.section === "المصروفات والمدفوعات" && /deduction|خصم/.test(r.item))).toEqual([]);
     expect(find(daily.rows, "الخزنة", "صافي حركة الخزنة")?.amount).toBe(egp(85));
     expect(find(income.rows, "المصروفات", "مصروفات الموظفين")?.amount).toBe(-egp(15));
     // The income statement adds up: revenue − cost − expenses = net profit.

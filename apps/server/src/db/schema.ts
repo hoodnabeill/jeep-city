@@ -6,7 +6,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, index, integer, jsonb, pgEnum, pgSequence, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, boolean, index, integer, jsonb, pgEnum, pgSequence, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
 export const changeSeq = pgSequence("change_seq");
@@ -477,8 +477,46 @@ export const partnerWithdrawals = pgTable("partner_withdrawals", {
   note: text("note"),
 }, (t) => [index("partner_withdrawals_partner_ix").on(t.partnerId, t.takenAt)]);
 
+/**
+ * Employee file (ملف الموظف): one per person who works at the shop, linked to at most one technician and one user.
+ * A trigger makes one for every new user and technician (0012). Not a ledger: edits are audited.
+ */
+export const employees = pgTable("employees", {
+  ...base(), ...archived(),
+  name: text("name").notNull(),
+  job: text("job"),
+  phone: text("phone"),
+  hireDate: text("hire_date"), // YYYY-MM-DD
+  baseSalaryPt: money("base_salary_pt").notNull().default(0),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  technicianId: uuid("technician_id").references(() => technicians.id),
+  userId: uuid("user_id").references(() => users.id),
+}, (t) => [uniqueIndex("employees_technician_uq").on(t.technicianId), uniqueIndex("employees_user_uq").on(t.userId)]);
+
+/** One salary paid for one employee and month, with every amount saved. Append-only: a cancel is a negated row with reversal_of. */
+export const salaryPayments = pgTable("salary_payments", {
+  ...base(),
+  employeeId: uuid("employee_id").notNull().references(() => employees.id),
+  month: text("month").notNull(), // YYYY-MM
+  basePt: money("base_pt").notNull(),
+  bonusPt: money("bonus_pt").notNull(),
+  deductionPt: money("deduction_pt").notNull(),
+  advancePt: money("advance_pt").notNull(),
+  debtPt: money("debt_pt").notNull(),
+  netPt: money("net_pt").notNull(),
+  paidAt: ts("paid_at").notNull(),
+  fromCash: boolean("from_cash").notNull(),
+  note: text("note"),
+  reversalOf: uuid("reversal_of").references((): AnyPgColumn => salaryPayments.id),
+}, (t) => [
+  index("salary_payments_employee_month_ix").on(t.employeeId, t.month),
+  uniqueIndex("salary_payments_reversal_uq").on(t.reversalOf).where(sql`reversal_of is not null`),
+]);
+
 export const bonuses = pgTable("bonuses", {
   ...base(),
+  employeeId: uuid("employee_id").references(() => employees.id),
   userId: uuid("user_id").references(() => users.id),
   technicianId: uuid("technician_id").references(() => technicians.id),
   amountPt: money("amount_pt").notNull(),
@@ -493,14 +531,17 @@ export const bonuses = pgTable("bonuses", {
  */
 export const staffEntries = pgTable("staff_entries", {
   ...base(),
+  employeeId: uuid("employee_id").references(() => employees.id),
   userId: uuid("user_id").references(() => users.id),
   technicianId: uuid("technician_id").references(() => technicians.id),
-  kind: text("kind").notNull(), // advance | debt | repayment | expense
+  kind: text("kind").notNull(), // advance | debt | repayment | expense | deduction
   amountPt: money("amount_pt").notNull(),
   at: ts("at").notNull(),
   fromCash: boolean("from_cash").notNull().default(false),
   note: text("note"),
-}, (t) => [index("staff_entries_at_ix").on(t.at)]);
+  /** The salary payment (or its cancel) that wrote this repayment or debt. */
+  salaryId: uuid("salary_id").references(() => salaryPayments.id),
+}, (t) => [index("staff_entries_at_ix").on(t.at), index("staff_entries_employee_ix").on(t.employeeId, t.at)]);
 
 export const reminders = pgTable("reminders", {
   ...base(), ...archived(),

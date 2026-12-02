@@ -232,6 +232,10 @@ async function resetKarim() {
     await a.page.getByRole("columnheader", { name: "عربيات استلمها" }).first().waitFor({ timeout: 10000 });
     check((await a.page.locator("main tbody tr").count()) > 0, "staff performance report lists people for 12 months");
     await a.page.screenshot({ path: path.join(SHOTS, "staff-report.png"), fullPage: true });
+    await open(a.page, "/staff/salaries");
+    check((await mainText(a.page)).includes("المرتبات") && !/NaN|undefined/.test(await mainText(a.page)), "salary sheet renders for the admin");
+    await open(a.page, "/staff");
+    check((await a.page.getByRole("button", { name: "إضافة موظف" }).count()) === 1 && (await a.page.locator("main tbody tr").count()) > 0, "employee list renders for the admin");
 
     /* ---------- Phone layout ---------- */
     await a.page.setViewportSize({ width: 390, height: 844 });

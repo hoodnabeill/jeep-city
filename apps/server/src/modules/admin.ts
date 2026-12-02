@@ -6,7 +6,7 @@ import { ACTIONS, can, uuidv7, type Action } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, hashPassword, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { auditLog, numberSeries, paymentMethods, plateTypes, purchases, settings, statements, technicians, users, workOrders } from "../db/schema";
+import { auditLog, employees, numberSeries, paymentMethods, plateTypes, purchases, settings, statements, technicians, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { Id } from "../http";
 
@@ -104,6 +104,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active,
       passwordHash: p.password ? await hashPassword(p.password) : u.passwordHash, updatedAt: new Date(),
     }).where(eq(users.id, id));
+    // The user's file follows its on/off switch, like a technician's (GET /staff and the salary sheet read the file).
+    if (p.active !== undefined) await db.update(employees).set({ active: p.active, updatedAt: new Date() }).where(eq(employees.userId, id));
     await audit(db, actorOf(req), "user.update", "user", id, { displayName: u.displayName, role: u.role, permissions: u.permissions, active: u.active }, { ...p, password: p.password ? "(changed)" : undefined });
     return { id };
   });
@@ -122,6 +124,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const { id } = Id.parse(req.params);
     const t = TechIn.partial().parse(req.body);
     await db.update(technicians).set({ ...t, updatedAt: new Date() }).where(eq(technicians.id, id));
+    // The technician's file follows its on/off switch (and PATCH /employees sets it back the other way).
+    if (t.active !== undefined) await db.update(employees).set({ active: t.active, updatedAt: new Date() }).where(eq(employees.technicianId, id));
     return { id };
   });
 

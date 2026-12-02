@@ -10,6 +10,7 @@ import type { Action } from "@jc/core";
 import { requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { AppError } from "../errors";
+import { payrollSheet } from "./staff";
 
 export type Col = { key: string; label: string; type: "text" | "date" | "int" | "money" | "qty" };
 export type Report = { title: string; columns: Col[]; rows: Record<string, unknown>[]; totals?: Record<string, number>; summary?: Record<string, number>; note?: string };
@@ -43,7 +44,8 @@ export async function profitSummary(db: Db, from: string, to: string) {
          join statements s2 on s2.id = coalesce(l.statement_id, case when m.ref_type = 'statement' then m.ref_id end)
          where s2.status = 'final' and s2.kind <> 'byte' and s2.statement_date between ${from} and ${to}) as "cogsPt",
       (select coalesce(sum(e.amount_pt), 0) from expenses e where ${day(sql`e.spent_at`)} between ${from}::date and ${to}::date)
-        + (select coalesce(sum(se.amount_pt), 0) from staff_entries se where se.kind = 'expense' and ${day(sql`se.at`)} between ${from}::date and ${to}::date) as "expensesPt",
+        + (select coalesce(sum(se.amount_pt), 0) from staff_entries se where se.kind = 'expense' and ${day(sql`se.at`)} between ${from}::date and ${to}::date)
+        + (select coalesce(sum(sp.base_pt - sp.deduction_pt), 0) from salary_payments sp where ${day(sql`sp.paid_at`)} between ${from}::date and ${to}::date) as "expensesPt",
       (select coalesce(sum(b.amount_pt), 0) from bonuses b where ${day(sql`b.given_at`)} between ${from}::date and ${to}::date) as "bonusesPt",
       (select coalesce(sum(r.total_pt), 0) from sales_returns r join statements s3 on s3.id = r.statement_id
          where s3.kind <> 'byte' and ${day(sql`r.created_at`)} between ${from}::date and ${to}::date) as "returnsPt",
@@ -112,9 +114,15 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       const OUT = "المصروفات والمدفوعات";
       for (const e of await rows(db, sql`select ec.name, count(*)::int as n, sum(e.amount_pt) as total from expenses e join expense_categories ec on ec.id = e.category_id
           where ${inRange(sql`e.spent_at`)} group by ec.name order by total desc`)) add(OUT, `مصروفات · ${e.name}`, Number(e.total), Number(e.n));
+      // A deduction (خصم) never leaves the drawer: it only lowers a salary, so it is not an outflow.
+      // The repayment or debt a salary wrote (salary_id) is part of «المرتبات» below, not a separate staff line.
       const STAFF: Record<string, string> = { expense: "مصروفات الموظفين", advance: "سلف الموظفين", debt: "مديونيات على الموظفين", repayment: "سداد من الموظفين" };
-      for (const e of await rows(db, sql`select se.kind, count(*)::int as n, sum(se.amount_pt) as total from staff_entries se where ${inRange(sql`se.at`)} group by se.kind`))
+      for (const e of await rows(db, sql`select se.kind, count(*)::int as n, sum(se.amount_pt) as total from staff_entries se where se.kind <> 'deduction' and se.salary_id is null and ${inRange(sql`se.at`)} group by se.kind`))
         add(OUT, STAFF[String(e.kind)] ?? String(e.kind), Number(e.total), Number(e.n));
+      // Net salaries paid (a cancel counts minus one, with its negative net).
+      const sal = await one(sql`select count(*) filter (where sp.reversal_of is null) - count(*) filter (where sp.reversal_of is not null) as n, sum(sp.net_pt) as total
+        from salary_payments sp where ${inRange(sql`sp.paid_at`)}`);
+      if (sal.n || sal.total) add(OUT, "المرتبات", sal.total, sal.n);
       const b = await one(sql`select count(*) as n, sum(b.amount_pt) as total from bonuses b where ${inRange(sql`b.given_at`)}`);
       if (b.n) add(OUT, "حوافز", b.total, b.n);
       const pw = await one(sql`select count(*) as n, sum(w.amount_pt) as total from partner_withdrawals w where ${inRange(sql`w.taken_at`)}`);
@@ -126,7 +134,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
 
       const CASH: Record<string, string> = {
         statement_payment: "تحصيل بيانات", debt_payment: "تحصيل مديونيات", refund: "رد فلوس لعملاء", expense: "مصروفات", supplier_payment: "مدفوعات موردين",
-        supplier_refund: "مرتجع من مورد", deposit: "إيداع", withdrawal: "سحب ومسحوبات",
+        supplier_refund: "مرتجع من مورد", deposit: "إيداع", withdrawal: "سحب ومسحوبات", salary: "مرتبات",
       };
       let cashNet = 0;
       for (const m of await rows(db, sql`select m.kind, count(*)::int as n, sum(m.amount_pt) as total from cash_movements m where ${inRange(sql`m.moved_at`)} group by m.kind order by sum(m.amount_pt) desc`)) {
@@ -170,7 +178,9 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       const p = await profitSummary(db, from, to);
       const exp = await rows(db, sql`select ec.name, sum(e.amount_pt) as total from expenses e join expense_categories ec on ec.id = e.category_id
         where ${day(sql`e.spent_at`)} between ${from}::date and ${to}::date group by ec.name order by total desc`);
-      const staffExp = exp.reduce((a, e) => a - n(e.total), p.expensesPt);
+      const [sal] = await rows(db, sql`select coalesce(sum(sp.base_pt - sp.deduction_pt), 0) as total from salary_payments sp where ${day(sql`sp.paid_at`)} between ${from}::date and ${to}::date`);
+      const salaries = n(sal.total);
+      const staffExp = exp.reduce((a, e) => a - n(e.total), p.expensesPt) - salaries;
       const out: { section: string; item: string; amount: number }[] = [];
       const add = (section: string, item: string, amount: number) => out.push({ section, item, amount });
       add("الإيرادات", "المصنعيات", n(r?.labor)); add("الإيرادات", "قطع الغيار", n(r?.part)); add("الإيرادات", "الزيوت", n(r?.oil)); add("الإيرادات", "الخامات والدهان", n(r?.material));
@@ -182,6 +192,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       add("تكلفة المبيعات", "مجمل الربح", revenue - cost);
       for (const e of exp) add("المصروفات", e.name as string, -n(e.total));
       if (staffExp) add("المصروفات", "مصروفات الموظفين", -staffExp);
+      if (salaries) add("المصروفات", "المرتبات", -salaries);
       if (p.bonusesPt) add("المصروفات", "الحوافز", -p.bonusesPt);
       add("المصروفات", "إجمالي المصروفات", -(p.expensesPt + p.bonusesPt));
       add("النتيجة", "صافي الربح", p.profitPt);
@@ -269,6 +280,8 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
         group by ec.name
         union all select 'مصروفات الموظفين', count(*)::int, sum(se.amount_pt) from staff_entries se
           where se.kind = 'expense' and ${day(sql`se.at`)} between ${from}::date and ${to}::date having count(*) > 0
+        union all select 'المرتبات', (count(*) filter (where sp.reversal_of is null) - count(*) filter (where sp.reversal_of is not null))::int, sum(sp.base_pt - sp.deduction_pt) from salary_payments sp
+          where ${day(sql`sp.paid_at`)} between ${from}::date and ${to}::date having sum(sp.base_pt - sp.deduction_pt) <> 0
         order by amount desc`);
       return { rows: rs, totals: sum(rs, ["count", "amount"]), columns: [
         { key: "category", label: "البند", type: "text" }, { key: "count", label: "عدد", type: "int" }, { key: "amount", label: "المبلغ", type: "money" }] };
@@ -317,6 +330,26 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
           { key: "cars", label: "عربيات استلمها", type: "int" }, { key: "delivered", label: "عربيات اتسلمت", type: "int" },
           { key: "comebacks", label: "رجعت تاني", type: "int" }, { key: "days", label: "متوسط أيام في الورشة", type: "int" },
           { key: "labor", label: "المصنعيات", type: "money" }, { key: "parts", label: "قطع الغيار والزيوت", type: "money" }, { key: "bonuses", label: "المكافآت", type: "money" },
+        ],
+      };
+    },
+  },
+  payroll: {
+    title: "كشف المرتبات", ranged: true, perm: "staff.manage",
+    /** The salary sheet of the month of `from`, for print and Excel. The extra keys (ids, owed, flags) are for the salary screen. */
+    async run(db, from) {
+      const rs = (await payrollSheet(db, from.slice(0, 7))).map((r) => ({
+        ...r, changedAfterPay: r.changedAfterPay ? 1 : 0, owedAfterPt: r.paymentId ? r.owedPt : r.owedPt - r.advancePt - r.debtPt,
+        status: r.paymentId ? `اتقبض ${new Date(r.paidAt as string).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }).replaceAll("-", "/")}` : "لسه",
+      }));
+      return {
+        rows: rs, totals: sum(rs, ["basePt", "bonusPt", "deductionPt", "advancePt", "debtPt", "netPt", "owedAfterPt"]),
+        note: "الصافي = الأساسي + الحوافز − الخصومات − خصم السلف − قسط المديونية. اللي لسه ما اتقبضش بيظهر بالأرقام الحالية.",
+        columns: [
+          { key: "name", label: "الاسم", type: "text" }, { key: "job", label: "الوظيفة", type: "text" },
+          { key: "basePt", label: "الأساسي", type: "money" }, { key: "bonusPt", label: "الحوافز", type: "money" }, { key: "deductionPt", label: "الخصومات", type: "money" },
+          { key: "advancePt", label: "خصم السلف", type: "money" }, { key: "debtPt", label: "قسط المديونية", type: "money" }, { key: "netPt", label: "الصافي", type: "money" },
+          { key: "status", label: "الحالة", type: "text" }, { key: "owedAfterPt", label: "عليه بعد المرتب", type: "money" },
         ],
       };
     },

@@ -417,7 +417,7 @@ export function PrintReport({ id }: { id: string }) {
   if (!q.data || !shop) return <div className="print-stage"><PageState loading={!q.error} error={q.error} /></div>;
   const r = q.data;
   return (
-    <Stage page="@page { size: A4 landscape; margin: 10mm; }" back="رجوع للتقرير">
+    <Stage page="@page { size: A4 landscape; margin: 10mm; }" back={id === "payroll" ? "رجوع للمرتبات" : "رجوع للتقرير"}>
       <article className="sheet sheet--landscape">
         <DocHeader shop={shop} title={r.title} no={from === to ? f.date(from) : `${f.date(from)} – ${f.date(to)}`} noLabel="الفترة" />
         {r.summary?.profitPt !== undefined && (

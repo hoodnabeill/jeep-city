@@ -589,12 +589,15 @@ a.strip__cell:hover { background: var(--surface-hover); }
     border-bottom: 1px solid var(--line);
   }
   .table td { display: block; padding: 0; border: 0; height: auto; min-height: 0; text-align: start; white-space: normal; min-width: 0; }
-  .table td:empty { display: none; }
+  .table td:empty, .table td.hide-sm { display: none; }
   .table td:first-child { grid-column: 1 / -1; font-size: 1rem; }
   .table td[data-label]:not(:first-child)::before {
     content: attr(data-label); display: block; margin-bottom: 2px; color: var(--text-muted); font: 600 0.74rem/1.3 var(--font-ar, inherit);
   }
   .table td.num { text-align: start; }
+  /* A secondary fact (an employee's job) sits as a muted line under the card title, with no label. */
+  .table td.sub-sm { grid-column: 1 / -1; margin-top: -6px; color: var(--text-muted); }
+  .table td.sub-sm[data-label]::before { content: none; }
   .table td[style] { max-width: none !important; white-space: normal !important; overflow: visible !important; }
   .table .badge { white-space: normal; height: auto; min-height: 24px; padding-block: 3px; line-height: 1.35; }
 
@@ -607,8 +610,17 @@ a.strip__cell:hover { background: var(--surface-hover); }
 
   /* Figure strips: two to a row on a phone */
   .strip { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  /* Employee file: the three figures stay on one row, the facts list two to a row (notes span when alone) */
+  .emp-file .strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .emp-file .strip__cell { padding: 12px; }
+  .emp-file .strip__value { font-size: 1.1rem; }
+  .emp-file .dl { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .emp-file .dl > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .table tfoot tr { background: var(--surface-raised); }
   .table--compact tr { padding: 10px 16px; }
+  /* Ledgers: every card keeps date|type and amount|balance in the same slots; the note (often empty) goes last, full width */
+  .table--ledger td:first-child { grid-column: auto; font-size: inherit; }
+  .table--ledger td.note { grid-column: 1 / -1; order: 9; }
 
   /* Dialogs are bottom sheets */
   .dialog, .dialog--wide {
@@ -1025,4 +1037,15 @@ a.strip__cell:hover { background: var(--surface-hover); }
 .panel .panel__body--flush > .rpt-none { padding: 12px 20px; }
 @media (max-width: 760px) {
   .rpt-kpis .rpt-kpi--lead { grid-column: 1 / -1; }
+}
+
+/* A quiet destructive action inside a table row (إلغاء القبض): ghost, red text, red tint on hover. */
+.btn--ghost.btn--bad { color: var(--bad); }
+.btn--ghost.btn--bad:hover:not([disabled]) { background: var(--bad-bg); }
+
+/* المرتبات header: the month picker, then Excel and print. On a phone the month takes its own row and the two buttons split the next one. */
+.sal__month { width: 170px; }
+@media (max-width: 760px) {
+  .sal .page-head__actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; overflow: visible; }
+  .sal .page-head__actions .sal__month { grid-column: 1 / -1; width: 100%; }
 }

@@ -6,7 +6,9 @@ import { Login } from "./screens/Login";
 import { Dashboard } from "./screens/Dashboard";
 import { Home } from "./screens/Home";
 import { PartnersScreen } from "./screens/Partners";
-import { StaffAttendance, StaffMoney, StaffPerformance, StaffTeam } from "./screens/Staff";
+import { StaffAttendance, StaffMoney, StaffPerformance } from "./screens/Staff";
+import { EmployeeFile, StaffEmployees } from "./screens/Employees";
+import { StaffSalaries } from "./screens/Salaries";
 import { ActivityLog } from "./screens/ActivityLog";
 import { StockCountDetail, StockCounts } from "./screens/Counts";
 import { Reception } from "./screens/Reception";
@@ -57,7 +59,9 @@ const routes: Route[] = [
   { path: "/partners", render: () => <PartnersScreen />, perm: "partners.manage" },
   { path: "/finance/daily", render: () => <Reports key="daily" fixed="daily" preset="day" />, perm: "report.view" },
   { path: "/finance/income", render: () => <Reports key="income" fixed="income" />, perm: "report.view" },
-  { path: "/staff", render: () => <StaffTeam />, perm: "staff.manage" },
+  { path: "/staff", render: () => <StaffEmployees />, perm: "staff.manage" },
+  { path: "/staff/employee/:id", render: (p) => <EmployeeFile id={p.id} />, perm: "staff.manage" },
+  { path: "/staff/salaries", render: () => <StaffSalaries />, perm: "staff.manage" },
   { path: "/staff/performance", render: () => <StaffPerformance />, perm: "staff.manage" },
   { path: "/staff/money", render: () => <StaffMoney />, perm: "staff.manage" },
   { path: "/staff/attendance", render: () => <StaffAttendance />, perm: "staff.manage" },
@@ -67,7 +71,8 @@ const routes: Route[] = [
   { path: "/print/job-card/:id", render: (p) => <PrintJobCard id={p.id} />, bare: true },
   { path: "/print/condition/:id", render: (p) => <PrintCondition id={p.id} />, bare: true },
   { path: "/print/labels", render: () => <PrintLabels />, bare: true },
-  { path: "/print/report/:id", render: (p) => <PrintReport id={p.id} />, bare: true, perm: "report.view" },
+  // No client gate: the server checks each report's own perm (payroll needs staff.manage, not report.view).
+  { path: "/print/report/:id", render: (p) => <PrintReport id={p.id} />, bare: true },
 ];
 
 export function App() {

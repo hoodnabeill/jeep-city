@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords,
+  amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords, salaryLine, suggestedAdvance,
   fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, seesBillPrice, seesShelfPrice, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
 } from "./index";
 
@@ -261,5 +261,37 @@ describe("makeRanker", () => {
       const rank = makeRanker(q);
       cars.forEach((c, i) => expect(rank(c, owners[i]), `${q} / ${c.plateLetters} ${c.plateDigits}`).toBe(before(q, c, owners[i])));
     }
+  });
+});
+
+describe("salary line", () => {
+  const base = { basePt: egp(6000), bonusPt: egp(500), deductionPt: egp(200), advancePt: egp(1000), debtPt: egp(300), owedPt: egp(2500) };
+  it("nets base + bonuses - deductions - advance - installment", () => {
+    expect(salaryLine(base)).toEqual({ netPt: egp(5000) });
+  });
+  it("allows a net of exactly 0", () => {
+    expect(salaryLine({ ...base, basePt: egp(1000), bonusPt: 0, deductionPt: 0, advancePt: egp(1000), debtPt: 0 })).toEqual({ netPt: 0 });
+  });
+  it("rejects a negative net", () => {
+    const r = salaryLine({ ...base, basePt: egp(100), bonusPt: 0, deductionPt: 0 });
+    expect(r.netPt).toBeLessThan(0);
+    expect(r.error).toContain("الخصومات أكبر من المرتب");
+  });
+  it("rejects advance + installment above what is owed", () => {
+    expect(salaryLine({ ...base, advancePt: egp(2000), debtPt: egp(600) }).error).toContain("أكبر من اللي عليه");
+  });
+  it("pays an employee whose «عليه» is below 0 when nothing is deducted", () => {
+    expect(salaryLine({ basePt: egp(6000), bonusPt: 0, deductionPt: 0, advancePt: 0, debtPt: 0, owedPt: -egp(50) })).toEqual({ netPt: egp(6000) });
+    expect(salaryLine({ basePt: egp(6000), bonusPt: 0, deductionPt: 0, advancePt: 1, debtPt: 0, owedPt: -egp(50) }).error).toContain("أكبر من اللي عليه");
+  });
+  it("rejects negative amounts", () => {
+    expect(salaryLine({ ...base, advancePt: -1 }).error).toBeTruthy();
+    expect(salaryLine({ ...base, debtPt: -1 }).error).toBeTruthy();
+  });
+  it("suggests the month's advances, capped at «عليه» and never below 0", () => {
+    expect(suggestedAdvance(egp(1000), egp(1500))).toBe(egp(1000));
+    expect(suggestedAdvance(egp(1000), egp(400))).toBe(egp(400));
+    expect(suggestedAdvance(egp(1000), -egp(50))).toBe(0);
+    expect(suggestedAdvance(0, egp(400))).toBe(0);
   });
 });

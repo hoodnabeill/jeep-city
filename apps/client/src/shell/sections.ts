@@ -1,4 +1,4 @@
-import { BarChart3, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Banknote, BarChart3, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
 import { can, type Action, type PermissionHolder, type Section } from "@jc/core";
 
 export type NavItem = { to: string; label: string; icon: LucideIcon; perm?: Action; count?: true };
@@ -37,12 +37,13 @@ export const SECTIONS: AppSection[] = [
   },
   {
     // /staff last: a nav entry matches every path that starts with its own.
-    id: "staff", label: "الموظفين", short: "الموظفين", sub: "أداء المهندسين والفنيين، السلف والمصروفات والمديونيات، الحضور والانصراف", icon: HardHat,
+    id: "staff", label: "الموظفين", short: "الموظفين", sub: "ملفات الموظفين، أداء المهندسين والفنيين، المرتبات، السلف والمصروفات والمديونيات، الحضور والانصراف", icon: HardHat,
     nav: [
       { to: "/staff/performance", label: "الأداء", icon: TrendingUp, perm: "staff.manage" },
+      { to: "/staff/salaries", label: "المرتبات", icon: Banknote, perm: "staff.manage" },
       { to: "/staff/money", label: "السلف والمصروفات", icon: HandCoins, perm: "staff.manage" },
       { to: "/staff/attendance", label: "الحضور والانصراف", icon: Fingerprint, perm: "staff.manage" },
-      { to: "/staff", label: "الفريق", icon: Users, perm: "staff.manage" },
+      { to: "/staff", label: "الموظفين", icon: Users, perm: "staff.manage" },
     ],
   },
   {

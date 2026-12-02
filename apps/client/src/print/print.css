@@ -171,6 +171,16 @@
 .p-report .table thead th { background: #F5C518; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .p-report .table tfoot td { font-weight: 700; }
 .p-report .table thead { display: table-header-group; }
+/* Phones: the printed report keeps its table (app.css turns .table into cards at 760px); the sheet scrolls sideways in .print-scroll. */
+@media (max-width: 760px) {
+  .p-report .table { display: table; }
+  .p-report .table tbody { display: table-row-group; }
+  .p-report .table tfoot { display: table-footer-group; }
+  .p-report .table tr { display: table-row; padding: 0; border: 0; }
+  .p-report .table td, .p-report .table td:empty { display: table-cell; }
+  .p-report .table td:first-child { font-size: inherit; }
+  .p-report .table td.num { text-align: left; }
+}
 
 /* QR to the customer's status page */
 .p-qr { display: inline-flex; align-items: center; gap: 2mm; font-size: 7.5pt; color: #333; }

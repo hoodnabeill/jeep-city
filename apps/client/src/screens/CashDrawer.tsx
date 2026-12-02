@@ -9,7 +9,7 @@ import { toPt } from "@jc/core";
 
 const KIND: Record<string, string> = {
   statement_payment: "دفعة بيان", debt_payment: "تحصيل مديونية", refund: "رد مبلغ لعميل", expense: "مصروف", supplier_payment: "دفعة لمورد",
-  supplier_refund: "رد من مورد", deposit: "إيداع", withdrawal: "سحب",
+  supplier_refund: "رد من مورد", deposit: "إيداع", withdrawal: "سحب", salary: "مرتب",
 };
 type Session = { id: string; openedAt: string; closedAt: string | null; openingPt: number; expectedPt: number | null; countedPt: number | null; differencePt: number | null; note: string | null };
 
