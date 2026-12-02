@@ -52,7 +52,7 @@ export const STATEMENT_KIND: Record<"statement" | "direct_sale" | "byte", string
 export type PlateType = { id: string; label: string; barColor: string | null; textColor: string; digitsOnly: boolean; small: boolean; toConfirm: boolean; sort: number; active: boolean };
 export type PaymentMethod = { id: string; label: string; needsReference: boolean; isCredit: boolean; isCash: boolean; sort: number; active: boolean };
 
-export type Variant = { id: string; itemId: string; grade: Grade | null; sellPricePt: number; barcode: string | null; minQtyMilli: number; active: boolean; qtyMilli: number; avgCostPt?: number };
+export type Variant = { id: string; itemId: string; grade: Grade | null; sellPricePt?: number; barcode: string | null; minQtyMilli: number; active: boolean; qtyMilli: number; avgCostPt?: number };
 export type Item = {
   id: string; code: string; nameAr: string; nameEn: string | null; type: Category; unit: string; location: string | null; notes: string | null; trackStock: boolean; active: boolean;
   variants: Variant[];
@@ -60,7 +60,7 @@ export type Item = {
 export type Movement = { id: string; at: string; variantId: string; kind: string; qtyMilli: number; refType: string | null; reason: string | null; by: string | null; unitCostPt?: number };
 export type CatalogHit = {
   variantId: string; itemId: string; code: string; name: string; nameEn: string | null; type: Category; unit: string; location: string | null; grade: Grade | null;
-  sellPricePt: number; trackStock: boolean; qtyMilli: number; minQtyMilli: number; barcode: string | null;
+  sellPricePt?: number; trackStock: boolean; qtyMilli: number; minQtyMilli: number; barcode: string | null;
 };
 export type Package = { id: string; name: string; lines: { variantId: string; qtyMilli: number }[] };
 

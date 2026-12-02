@@ -1,6 +1,7 @@
 /**
  * Sync (PLAN §5). The server is the source of truth.
- *  - pull:   rows changed after a cursor (`server_seq`), filtered for what a PC may keep (never cost, cash or ledgers, D-20).
+ *  - pull:   rows changed after a cursor (`server_seq`), filtered for what a PC may keep (never cost, cash or ledgers, D-20;
+ *            item selling prices only for a user who may bill, seesBillPrice).
  *  - push:   writes queued on a PC while offline, replayed IN ORDER through the normal API (same validation,
  *            permissions and audit), each exactly once thanks to its mutation id.
  *  - events: Server-Sent Events: "something changed up to seq N"; the PC then pulls and refreshes its screens.
@@ -9,6 +10,7 @@ import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
+import { seesBillPrice, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
@@ -46,7 +48,7 @@ export async function currentSeq(db: Db): Promise<number> {
 }
 
 /** Rows changed after `since`, at most `limit` per table; the cursor never skips a row of a table that hit its limit. */
-export async function pull(db: Db, since: number, limit = 2000) {
+export async function pull(db: Db, who: PermissionHolder, since: number, limit = 2000) {
   const raw: Record<string, Row[]> = {};
   let cursor = Infinity, more = false;
   for (const t of PULL) {
@@ -57,6 +59,7 @@ export async function pull(db: Db, since: number, limit = 2000) {
   if (!more) cursor = Math.max(since, await currentSeq(db));
   const out: Record<string, Row[]> = {};
   for (const t of PULL) out[t.name] = raw[t.name].filter((r) => Number(r.serverSeq) <= cursor).map((r) => (t.map ? t.map(r) : r));
+  if (!seesBillPrice(who)) out.itemVariants = out.itemVariants.map((r) => omit(r, "sellPricePt"));
   // Technicians of a work order live in a link table; send them on the work order row.
   const woIds = out.workOrders.map((w) => w.id as string);
   const links = woIds.length ? await db.select().from(workOrderTechnicians).where(inArray(workOrderTechnicians.workOrderId, woIds)) : [];
@@ -94,7 +97,7 @@ function announce(db: Db) {
 export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
   app.get("/sync/pull", { preHandler: auth }, async (req) => {
     const q = z.object({ since: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(5000).default(2000) }).parse(req.query);
-    return pull(db, q.since, q.limit);
+    return pull(db, actorOf(req), q.since, q.limit);
   });
 
   app.post("/sync/push", { preHandler: auth }, async (req) => {

@@ -2,7 +2,7 @@
 import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { can, searchKey, uuidv7, type PermissionHolder } from "@jc/core";
+import { can, searchKey, seesShelfPrice, uuidv7, type PermissionHolder } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -39,21 +39,22 @@ const ItemIn = z.object({
   variants: z.array(VariantIn).min(1).max(5),
 });
 
-type VariantRow = typeof itemVariants.$inferSelect & { qtyMilli: number; avgCostPt?: number };
+type VariantRow = Omit<typeof itemVariants.$inferSelect, "sellPricePt"> & { sellPricePt?: number; qtyMilli: number; avgCostPt?: number };
 
-/** Items + their variants + on-hand; cost only when the caller may see it. */
+/** Items + their variants + on-hand; cost and selling price only when the caller may see them. */
 export async function loadItems(db: Db, who: PermissionHolder, where?: ReturnType<typeof and>) {
   const its = await db.select().from(items).where(and(isNull(items.archivedAt), where)).orderBy(items.code).limit(500);
   if (!its.length) return [];
   const vs = await db.select({ v: itemVariants, qtyMilli: stockLevels.qtyMilli, avgCostPt: stockLevels.avgCostPt })
     .from(itemVariants).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
     .where(and(inArray(itemVariants.itemId, its.map((i) => i.id)), isNull(itemVariants.archivedAt)));
-  const showCost = can(who, "cost.view");
+  const showCost = can(who, "cost.view"), showPrice = seesShelfPrice(who);
   return its.map((i) => ({
     ...i,
-    variants: vs.filter((r) => r.v.itemId === i.id).map((r): VariantRow => ({
-      ...r.v, qtyMilli: r.qtyMilli ?? 0, ...(showCost ? { avgCostPt: r.avgCostPt ?? 0 } : {}),
-    })),
+    variants: vs.filter((r) => r.v.itemId === i.id).map((r): VariantRow => {
+      const { sellPricePt, ...v } = r.v;
+      return { ...v, ...(showPrice ? { sellPricePt } : {}), qtyMilli: r.qtyMilli ?? 0, ...(showCost ? { avgCostPt: r.avgCostPt ?? 0 } : {}) };
+    }),
   }));
 }
 

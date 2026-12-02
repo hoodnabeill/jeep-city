@@ -4,12 +4,12 @@ import {
   Badge, Button, Chip, DL, Dialog, EmptyState, Field, GradeBadge, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When,
 } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
-import { go, queryParam, useCan, useRemembered } from "../lib";
+import { go, queryParam, useCan, useRemembered, useSession } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Grade, Item, Movement, Variant } from "../data/types";
 import { QrLabel, useLabelSize } from "./Labels";
-import { toPt, toMilli } from "@jc/core";
+import { seesShelfPrice, toPt, toMilli } from "@jc/core";
 import { SearchTools } from "./SearchTools";
 
 type ItemType = Item["type"];
@@ -24,6 +24,7 @@ export function Items() {
   const f = useFmt();
   const canManage = useCan("item.manage");
   const seeCost = useCan("cost.view");
+  const seePrice = seesShelfPrice(useSession().user);
   const [type, setType] = useRemembered<"all" | ItemType>("items.type", "all");
   const [q, setQ] = useState("");
   const [low, setLow] = useState(queryParam("low") === "1");
@@ -49,7 +50,7 @@ export function Items() {
       <div className="panel">
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>الصنف</th><th>النوع</th><th>الجودات والرصيد</th><th className="num">سعر البيع</th>{seeCost && <th className="num">التكلفة (متوسط)</th>}<th>المكان</th></tr></thead>
+            <thead><tr><th>الصنف</th><th>النوع</th><th>الجودات والرصيد</th>{seePrice && <th className="num">سعر البيع</th>}{seeCost && <th className="num">التكلفة (متوسط)</th>}<th>المكان</th></tr></thead>
             <tbody>
               {rows.map((i) => (
                 <tr key={i.id} className="is-clickable" tabIndex={0} onClick={() => go(`/items/${i.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/items/${i.id}`)}>
@@ -68,7 +69,7 @@ export function Items() {
                       </span>
                     )}
                   </td>
-                  <td className="num">{i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.sellPricePt} cur={false} />{i.type === "oil" && <span className="money__cur">/لتر</span>}</span>)}</td>
+                  {seePrice && <td className="num">{i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.sellPricePt ?? 0} cur={false} />{i.type === "oil" && <span className="money__cur">/لتر</span>}</span>)}</td>}
                   {seeCost && <td className="num muted">{i.trackStock ? i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.avgCostPt ?? 0} cur={false} /></span>) : "—"}</td>}
                   <td className="lat muted">{i.location ?? "—"}</td>
                 </tr>
@@ -87,7 +88,7 @@ type VariantDraft = { id?: string; grade: Grade | ""; price: string; min: string
 function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const run = useAction();
   const [d, setD] = useState({ code: item?.code ?? "", nameAr: item?.nameAr ?? "", nameEn: item?.nameEn ?? "", type: item?.type ?? "part" as ItemType, unit: item?.unit ?? "قطعة", location: item?.location ?? "" });
-  const [vs, setVs] = useState<VariantDraft[]>(item?.variants.map((v) => ({ id: v.id, grade: v.grade ?? "", price: String(v.sellPricePt / 100), min: String(v.minQtyMilli / 1000), barcode: v.barcode ?? "", opening: "", cost: "" })) ?? [{ grade: "original", price: "", min: "0", barcode: "", opening: "", cost: "" }]);
+  const [vs, setVs] = useState<VariantDraft[]>(item?.variants.map((v) => ({ id: v.id, grade: v.grade ?? "", price: String((v.sellPricePt ?? 0) / 100), min: String(v.minQtyMilli / 1000), barcode: v.barcode ?? "", opening: "", cost: "" })) ?? [{ grade: "original", price: "", min: "0", barcode: "", opening: "", cost: "" }]);
   const setV = (i: number, p: Partial<VariantDraft>) => setVs(vs.map((v, k) => (k === i ? { ...v, ...p } : v)));
   const save = async () => {
     const body = {
@@ -140,6 +141,7 @@ export function ItemDetail({ id }: { id: string }) {
   const canManage = useCan("item.manage");
   const canAdjust = useCan("stock.adjust");
   const seeCost = useCan("cost.view");
+  const seePrice = seesShelfPrice(useSession().user);
   const run = useAction();
   const q = useApi<Item & { movements: Movement[]; stats: { variantId: string; used30Milli: number; used90Milli: number; lastUsedAt: string | null }[] }>(`/items/${id}`);
   const labelSize = useLabelSize();
@@ -166,18 +168,18 @@ export function ItemDetail({ id }: { id: string }) {
         </>} />
       <div className="grid-main-side">
         <div className="stack">
-          <Panel title="الجودات والأسعار" sub="كل جودة لها سعرها ورصيدها." flush>
+          <Panel title={seePrice ? "الجودات والأسعار" : "الجودات"} sub={seePrice ? "كل جودة لها سعرها ورصيدها." : "كل جودة لها رصيدها."} flush>
             <table className="table">
-              <thead><tr><th>الجودة</th><th className="num">الرصيد</th><th className="num">الحد الأدنى</th><th className="num">سعر البيع</th>{seeCost && <th className="num">متوسط التكلفة</th>}{seeCost && <th className="num">هامش الربح</th>}<th>الباركود</th></tr></thead>
+              <thead><tr><th>الجودة</th><th className="num">الرصيد</th><th className="num">الحد الأدنى</th>{seePrice && <th className="num">سعر البيع</th>}{seeCost && <th className="num">متوسط التكلفة</th>}{seeCost && seePrice && <th className="num">هامش الربح</th>}<th>الباركود</th></tr></thead>
               <tbody>
                 {it.variants.map((x, k) => (
                   <tr key={x.id} className={`is-clickable${x.id === v.id ? " is-selected" : ""}`} onClick={() => setG(k)}>
                     <td>{x.grade ? <GradeBadge grade={x.grade} size="lg" /> : "—"}</td>
                     <td className="num" style={{ color: x.qtyMilli <= 0 ? "var(--bad)" : isLow(x) ? "var(--warn)" : undefined, fontWeight: 700 }}>{it.trackStock ? f.n(x.qtyMilli / 1000) : "—"} <span style={{ fontFamily: "var(--font-ar)", fontSize: 12 }}>{it.unit}</span></td>
                     <td className="num">{f.n(x.minQtyMilli / 1000)}</td>
-                    <td className="num"><Money pt={x.sellPricePt} cur={false} /></td>
+                    {seePrice && <td className="num"><Money pt={x.sellPricePt ?? 0} cur={false} /></td>}
                     {seeCost && <td className="num muted"><Money pt={x.avgCostPt ?? 0} cur={false} /></td>}
-                    {seeCost && <td className="num" style={{ color: "var(--ok)" }}>{x.sellPricePt && x.avgCostPt ? `${f.n(Math.round(((x.sellPricePt - x.avgCostPt) / x.sellPricePt) * 100))}%` : "—"}</td>}
+                    {seeCost && seePrice && <td className="num" style={{ color: "var(--ok)" }}>{x.sellPricePt && x.avgCostPt ? `${f.n(Math.round(((x.sellPricePt - x.avgCostPt) / x.sellPricePt) * 100))}%` : "—"}</td>}
                     <td className="lat muted">{x.barcode ?? "—"}</td>
                   </tr>
                 ))}
@@ -220,7 +222,7 @@ export function ItemDetail({ id }: { id: string }) {
           )}
           <Panel title="الملصق" icon={<QrCode />} sub="معاينة 40 × 30 مم. الطباعة على الطابعة الحرارية في المرحلة القادمة.">
             <div className="stack" style={{ gap: 14, justifyItems: "center" }}>
-              <QrLabel r={{ qr: v.barcode ?? it.code, name: it.nameAr, sub: `${it.code}${v.grade ? ` · ${GRADE_LABEL[v.grade]}` : ""}`, pricePt: v.sellPricePt }} size={labelSize} price />
+              <QrLabel r={{ qr: v.barcode ?? it.code, name: it.nameAr, sub: `${it.code}${v.grade ? ` · ${GRADE_LABEL[v.grade]}` : ""}`, pricePt: v.sellPricePt ?? 0 }} size={labelSize} price={seePrice} />
             </div>
           </Panel>
           <Panel title="بيانات الصنف" raised>

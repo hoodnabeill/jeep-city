@@ -52,9 +52,11 @@ export async function adoptDb(dbId: string | undefined) {
   const reset = !!known || cursor > 0;
   if (reset) {
     failed = [...failed, ...outbox.map((m) => ({ ...m, message: "تغيّرت قاعدة بيانات الخادم، فلم يُرسل هذا التغيير." }))];
+    const scope = await kvGet<boolean>("priceScope");
     await kvClear();
     mirror = {}; cursor = 0; outbox = []; block = null;
     await kvSet("failed", failed);
+    if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
   }
   await kvSet("dbId", dbId);
   changed();
@@ -72,6 +74,24 @@ export async function mergePull(rows: Record<string, Row[]>, nextCursor: number)
   await kvSet("mirror", mirror);
   await kvSet("cursor", cursor);
   changed();
+}
+
+/**
+ * The copy on a shared PC follows who logs in (Phase C, assumption 8): a user without the bill price wipes the selling
+ * prices already on disk; the next user allowed to see them pulls everything again from 0 (mergePull upserts).
+ */
+export async function setPriceScope(canSee: boolean) {
+  await loadLocal();
+  const was = await kvGet<boolean>("priceScope");
+  if (!canSee) {
+    for (const v of T("itemVariants")) delete v.sellPricePt;
+    await kvSet("mirror", mirror);
+    changed();
+  } else if (was === false) {
+    cursor = 0;
+    await kvSet("cursor", cursor);
+  }
+  await kvSet("priceScope", canSee);
 }
 
 export const pending = () => outbox;
@@ -262,6 +282,7 @@ export async function localWrite(method: string, path: string, body: any, userId
     const v = T("itemVariants").find((x) => x.id === body.variantId);
     const it = v && T("items").find((x) => x.id === v.itemId);
     if (!v || !it) throw new Error("الصنف غير موجود في النسخة المحلية على هذا الجهاز.");
+    if (v.sellPricePt == null) throw new Error("سعر الصنف مش موجود في نسخة الجهاز.");
     T("docLines").push({ id: body.id, workOrderId: m[1], category: it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr, grade: v.grade, unit: it.unit, qtyMilli: body.qtyMilli, unitPricePt: v.sellPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
     const lvl = T("stockLevels").find((s) => s.variantId === v.id);
     if (lvl && it.trackStock) lvl.qtyMilli -= body.qtyMilli;

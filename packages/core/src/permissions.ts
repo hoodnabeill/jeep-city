@@ -24,7 +24,8 @@ export const PERMISSIONS = {
   "payment.collectDebt": ADMIN,
   "customer.manage": BOTH,             // contact data, vehicles
   "customer.viewBalance": ADMIN,
-  "item.view": BOTH,                   // name, code, sell price, stock
+  "item.view": BOTH,                   // name, code, stock
+  "price.view": BOTH,                  // selling price on items, stock and labels
   "item.manage": ADMIN,                // create, edit, prices
   "labor.free": ADMIN,                 // add a labor line typed by name with its own price
   "cost.view": ADMIN,                  // cost prices, profit
@@ -57,6 +58,11 @@ export function can(who: PermissionHolder | undefined | null, action: Action): b
   return who.permissions ? who.permissions.includes(action) : (PERMISSIONS[action] as readonly Role[]).includes(who.role);
 }
 
+/** Shelf price (items, stock, labels) and bill price (also what billers need): one rule for server and screens.
+ *  stock.issue counts as billing: adding a part line stores the item price on the work order. */
+export const seesShelfPrice = (who: PermissionHolder | undefined | null) => can(who, "price.view") || can(who, "item.manage");
+export const seesBillPrice = (who: PermissionHolder | undefined | null) => seesShelfPrice(who) || can(who, "statement.create") || can(who, "workOrder.edit") || can(who, "stock.issue");
+
 /** The switches on the user screen: section (home tile) and Arabic label. session.use is implied by an active account. */
 export type Section = "reception" | "inventory" | "accounts" | "staff" | "users";
 export const SECTION_LABEL: Record<Section, string> = { reception: "الاستقبال", inventory: "المخزن", accounts: "المالية", staff: "الموظفين", users: "المستخدمين والإعدادات" };
@@ -70,7 +76,8 @@ export const PERMISSION_INFO: Record<Exclude<Action, "session.use">, { section: 
   "customer.manage": { section: "reception", label: "بيانات العملاء والسيارات" },
   "statement.create": { section: "reception", label: "عمل بيان أو بيع مباشر وتحصيل قيمته" },
   "labor.free": { section: "reception", label: "إضافة مصنعية جديدة بالاسم والسعر" },
-  "item.view": { section: "inventory", label: "يشوف الأصناف والأرصدة وسعر البيع" },
+  "item.view": { section: "inventory", label: "يشوف الأصناف والأرصدة" },
+  "price.view": { section: "inventory", label: "يشوف سعر البيع في الأصناف والمخزن" },
   "item.manage": { section: "inventory", label: "إضافة وتعديل الأصناف والأسعار" },
   "stock.issue": { section: "inventory", label: "صرف قطع على أمر شغل" },
   "stock.issueOverAvailable": { section: "inventory", label: "الصرف بأكبر من الرصيد المتاح" },
@@ -101,5 +108,6 @@ export const DENIED_MESSAGE: Partial<Record<Action, string>> = {
   "stock.issueOverAvailable": "الكمية المطلوبة أكبر من المتاح في المخزن. الصرف بالسالب من صلاحية الإدارة فقط.",
   "odometer.lowerThanPrevious": "قراءة العداد أقل من آخر قراءة. الإدارة فقط تقدر تكمل مع ذكر السبب.",
   "cost.view": "أسعار التكلفة للإدارة فقط.",
+  "price.view": "سعر البيع مش ظاهر لحسابك. اطلب من الإدارة تفعيله.",
 };
 export const deniedMessage = (a: Action) => DENIED_MESSAGE[a] ?? "ليس لديك صلاحية لهذا الإجراء. اطلب من الإدارة تفعيلها.";

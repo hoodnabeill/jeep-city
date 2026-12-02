@@ -5,9 +5,9 @@
 import { useEffect, useState } from "react";
 import { api, authHeaders, forgetApiBase, isOnline, onConn, refreshSession, resolveApiBase } from "./api";
 import { invalidateAll } from "./hooks";
-import { adoptDb, blockLeft, failures, getCursor, loadLocal, mergePull, onLocalChange, pending, setBlock, settle, type Failed } from "./local";
+import { adoptDb, blockLeft, failures, getCursor, loadLocal, mergePull, onLocalChange, pending, setBlock, setPriceScope, settle, type Failed } from "./local";
 
-let running = false, userId = "";
+let running = false, userId = "", billPrice = true;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let stream: AbortController | null = null;
 let offConn: (() => void) | null = null, offLocal: (() => void) | null = null;
@@ -86,11 +86,13 @@ async function listen() {
   }
 }
 
-export async function startSync(id: string) {
-  if (running && userId === id) return;
+export async function startSync(id: string, seesBillPrice: boolean) {
+  if (running && userId === id && billPrice === seesBillPrice) return;
   stopSync();
-  running = true; userId = id;
+  running = true; userId = id; billPrice = seesBillPrice;
   await loadLocal();
+  await pulling; // a pull of the previous user must not land after the price cleanup
+  await setPriceScope(seesBillPrice);
   offConn = onConn((c) => { if (c === "online") { void flush(); void ensureNumbers(); } });
   offLocal = onLocalChange(() => { if (isOnline()) void flush(); });
   flushTimer = setInterval(() => { void flush(); if (!isOnline()) void pullNow(); }, 15_000);

@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, max, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { can, deniedMessage, searchKey, uuidv7 } from "@jc/core";
+import { can, deniedMessage, searchKey, seesBillPrice, uuidv7 } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -297,8 +297,9 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     return res;
   });
 
-  /** Catalog for the line picker: active variants with stock and price; no cost. */
+  /** Catalog for the line picker: active variants with stock and price (only for whoever may bill); no cost. */
   app.get("/catalog", { preHandler: [auth, requirePerm("item.view")] }, async (req) => {
+    const showPrice = seesBillPrice(actorOf(req));
     const q = z.object({ q: z.string().max(80), kind: z.enum(["labor", "parts"]).optional() }).parse(req.query);
     const text = q.q.trim(), key = searchKey(text);
     if (!key) return [];
@@ -310,7 +311,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
       .orderBy(items.code).limit(20);
     return rows.map(({ i, v, qtyMilli }) => ({
       variantId: v.id, itemId: i.id, code: i.code, name: i.nameAr, nameEn: i.nameEn, type: i.type, unit: i.unit, location: i.location, grade: v.grade,
-      sellPricePt: v.sellPricePt, trackStock: i.trackStock, qtyMilli: qtyMilli ?? 0, minQtyMilli: v.minQtyMilli, barcode: v.barcode,
+      ...(showPrice ? { sellPricePt: v.sellPricePt } : {}), trackStock: i.trackStock, qtyMilli: qtyMilli ?? 0, minQtyMilli: v.minQtyMilli, barcode: v.barcode,
     }));
   });
 }

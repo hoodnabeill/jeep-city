@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { api, ApiError, hasStoredSession, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
 import { startSync, stopSync } from "./data/sync";
 import { onInvalidate } from "./data/hooks";
-import { can, type Action } from "@jc/core";
+import { can, seesBillPrice, type Action } from "@jc/core";
 
 /* ---------- Hash router (the app runs from a file in Tauri, so hash URLs) ---------- */
 export function useHashPath() {
@@ -79,10 +79,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .catch((e) => { if (e instanceof ApiError && e.status === 0) setUser(lastUser()); })
       .finally(() => setReady(true));
   }, []);
+  const billPrice = seesBillPrice(user);
   useEffect(() => {
     setApiUser(user?.id ?? "");
-    if (user) { saveLastUser(user); void startSync(user.id); } else stopSync();
-  }, [user?.id]);
+    if (user) { saveLastUser(user); void startSync(user.id, billPrice); } else stopSync();
+  }, [user?.id, billPrice]);
   const signIn = async (u: string, p: string) => {
     const r = await login(u, p);
     rememberUser({ username: r.user.username, name: r.user.name, role: r.user.role });

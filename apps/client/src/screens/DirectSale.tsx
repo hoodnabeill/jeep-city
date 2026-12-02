@@ -17,7 +17,7 @@ export function DirectSale() {
   const methods = useApi<PaymentMethod[]>("/payment-methods");
   const vat = useSetting<Vat>("vat", NO_VAT);
   const [cq, setCq] = useState("");
-  const customers = useApi<Customer[]>(cq.trim().length >= 2 ? `/customers?${qs({ q: cq.trim() })}` : null);
+  const customers = useApi<{ rows: Customer[] }>(cq.trim().length >= 2 ? `/customers?${qs({ q: cq.trim() })}` : null);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [lines, setLines] = useState<{ hit: CatalogHit; qty: string }[]>([]);
   const [q, setQ] = useState("");
@@ -29,7 +29,8 @@ export function DirectSale() {
     const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim(), kind: "parts" })}`).then(setHits).catch(() => {}), 150);
     return () => clearTimeout(t);
   }, [q]);
-  const t = totalsOf(lines.map((l) => ({ category: l.hit.type, qtyMilli: toMilli(l.qty) || 0, unitPricePt: l.hit.sellPricePt })), {}, vat);
+  // Direct sale is billing: the server sends sellPricePt to whoever can bill, so `?? 0` below only satisfies the optional type.
+  const t = totalsOf(lines.map((l) => ({ category: l.hit.type, qtyMilli: toMilli(l.qty) || 0, unitPricePt: l.hit.sellPricePt ?? 0 })), {}, vat);
   const m = methods.data?.find((x) => x.id === methodId);
   const save = async () => {
     const r = await run(() => api<{ id: string; number: number }>("/direct-sales", { method: "POST", body: {
@@ -51,8 +52,8 @@ export function DirectSale() {
             ) : (
               <div className="stack" style={{ gap: 8 }}>
                 <div className="input-group"><Search /><Input value={cq} onChange={(e) => setCq(e.target.value)} placeholder="اسم العميل أو الموبايل" aria-label="بحث عن العميل" autoFocus /></div>
-                {(customers.data ?? []).slice(0, 6).map((c) => <button key={c.id} type="button" className="pop__item" style={{ border: "1px solid var(--line)" }} onClick={() => setCustomer(c)}>{c.name} <span className="num muted">{c.mobile}</span></button>)}
-                {cq.trim().length >= 2 && customers.data?.length === 0 && <p className="hint-line">لا يوجد عميل بهذا الاسم. أضفه من «العملاء والسيارات» أولًا.</p>}
+                {(customers.data?.rows ?? []).slice(0, 6).map((c) => <button key={c.id} type="button" className="pop__item" style={{ border: "1px solid var(--line)" }} onClick={() => setCustomer(c)}>{c.name} <span className="num muted">{c.mobile}</span></button>)}
+                {cq.trim().length >= 2 && customers.data?.rows.length === 0 && <p className="hint-line">لا يوجد عميل بهذا الاسم. أضفه من «العملاء والسيارات» أولًا.</p>}
               </div>
             )}
           </Panel>
@@ -64,8 +65,8 @@ export function DirectSale() {
                   <tr key={l.hit.variantId}>
                     <td><span className="cell-main">{l.hit.name}</span> {l.hit.grade && <GradeBadge grade={l.hit.grade} />}<span className="cell-sub lat">{l.hit.code}</span></td>
                     <td><Input size="sm" num type="number" min={0} step={l.hit.type === "oil" ? 0.5 : 1} value={l.qty} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, qty: e.target.value } : x)))} /></td>
-                    <td className="num"><Money pt={l.hit.sellPricePt} cur={false} /></td>
-                    <td className="num"><Money pt={Math.round((Number(l.qty) || 0) * l.hit.sellPricePt)} cur={false} /></td>
+                    <td className="num"><Money pt={l.hit.sellPricePt ?? 0} cur={false} /></td>
+                    <td className="num"><Money pt={Math.round((Number(l.qty) || 0) * (l.hit.sellPricePt ?? 0))} cur={false} /></td>
                     <td><IconButton size="sm" label="حذف" onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 /></IconButton></td>
                   </tr>
                 ))}
@@ -82,7 +83,7 @@ export function DirectSale() {
                         <span><span className="picker__name">{h.name}</span> <span className="picker__meta lat">{h.code}</span></span>
                         <span>{h.grade && <GradeBadge grade={h.grade} />}</span>
                         <span className="picker__stock">{h.trackStock ? `${f.n(h.qtyMilli / 1000)} ${h.unit}` : ""}</span>
-                        <span className="num" style={{ fontWeight: 700 }}><Money pt={h.sellPricePt} cur={false} /></span>
+                        <span className="num" style={{ fontWeight: 700 }}><Money pt={h.sellPricePt ?? 0} cur={false} /></span>
                       </button>
                     ))}
                   </div>

@@ -262,7 +262,7 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
               const out = o.trackStock && o.qtyMilli <= 0;
               const low = !out && o.trackStock && o.minQtyMilli > 0 && o.qtyMilli <= o.minQtyMilli;
               return (
-                <button key={o.variantId} type="button" role="option" aria-selected={i === sel} className="picker__row" onMouseEnter={() => setSel(i)} onClick={() => add(o)}>
+                <button key={o.variantId} type="button" role="option" aria-selected={i === sel} className="picker__row" style={o.sellPricePt == null ? { gridTemplateColumns: "minmax(0, 1fr) auto auto" } : undefined} onMouseEnter={() => setSel(i)} onClick={() => add(o)}>
                   <span>
                     <span className="picker__name">{o.name}</span>{" "}
                     <span className="picker__meta lat">{o.code}</span>
@@ -272,7 +272,7 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
                   {o.type === "labor" || !o.trackStock ? <span /> : (
                     <span className={`picker__stock${out ? " out" : low ? " low" : ""}`}>{out ? "نفد" : `${f.n(o.qtyMilli / 1000)} ${o.unit}`}</span>
                   )}
-                  <span className="num" style={{ fontWeight: 700, minWidth: 80, textAlign: "left" }}><Money pt={o.sellPricePt} cur={false} /></span>
+                  {o.sellPricePt != null && <span className="num" style={{ fontWeight: 700, minWidth: 80, textAlign: "left" }}><Money pt={o.sellPricePt} cur={false} /></span>}
                 </button>
               );
             })}

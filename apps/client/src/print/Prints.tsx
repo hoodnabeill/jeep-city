@@ -7,7 +7,8 @@ import { useApi } from "../data/hooks";
 import { api } from "../data/api";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type WorkOrder } from "../data/types";
 import { PageState } from "../shell/Shell";
-import { queryParam } from "../lib";
+import { seesShelfPrice } from "@jc/core";
+import { queryParam, useSession } from "../lib";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
 import { CHECK_LABEL, type Condition } from "../screens/ConditionReport";
 import { ReportTable, type ReportData } from "../screens/Reports";
@@ -452,7 +453,9 @@ function StatusQr({ workOrderId }: { workOrderId: string }) {
 /** QR labels chosen in the label maker: one label per page at the label size (thermal label printer). */
 export function PrintLabels() {
   const size = useLabelSize();
-  const { rows, price } = savedLabels();
+  const { rows, price: saved } = savedLabels();
+  const { user } = useSession();
+  const price = saved && seesShelfPrice(user); // a stale saved flag must not print a price for a user who cannot see it
   const all = rows.flatMap((r) => Array.from({ length: r.copies }, (_, i) => ({ r, key: `${r.variantId}-${i}` })));
   return (
     <Stage page={`@page { size: ${size.w}mm ${size.h}mm; margin: 0; }`} back="رجوع لصانع الملصقات" receipt>

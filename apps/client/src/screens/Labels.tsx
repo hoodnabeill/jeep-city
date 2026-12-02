@@ -10,7 +10,8 @@ import { Button, GRADE_LABEL, IconButton, Input, Panel, Switch, useFmt } from "@
 import { PageHead } from "../shell/Shell";
 import { api } from "../data/api";
 import { qs, useApi } from "../data/hooks";
-import { go } from "../lib";
+import { go, useSession } from "../lib";
+import { seesShelfPrice } from "@jc/core";
 import type { Item, Variant } from "../data/types";
 
 export type LabelSize = { w: number; h: number };
@@ -20,7 +21,7 @@ export const useLabelSize = (): LabelSize => (useApi<Record<string, unknown>>("/
 export const savedLabels = (): { rows: LabelRow[]; price: boolean } => { try { return JSON.parse(sessionStorage.getItem(KEY) ?? "") ?? { rows: [], price: true }; } catch { return { rows: [], price: true }; } };
 
 const rowOf = (it: Item, v: Variant): LabelRow => ({
-  variantId: v.id, code: it.code, qr: v.barcode ?? it.code, name: it.nameAr, sub: `${it.code}${v.grade ? ` · ${GRADE_LABEL[v.grade]}` : ""}`, pricePt: v.sellPricePt, copies: 1,
+  variantId: v.id, code: it.code, qr: v.barcode ?? it.code, name: it.nameAr, sub: `${it.code}${v.grade ? ` · ${GRADE_LABEL[v.grade]}` : ""}`, pricePt: v.sellPricePt ?? 0, copies: 1,
 });
 
 /** One label, drawn in millimetres so the preview and the print match. */
@@ -65,7 +66,9 @@ export function LabelMaker() {
   const size = useLabelSize();
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<LabelRow[]>(() => savedLabels().rows);
-  const [price, setPrice] = useState(() => savedLabels().price);
+  const seePrice = seesShelfPrice(useSession().user);
+  const [priceOn, setPrice] = useState(() => savedLabels().price);
+  const price = seePrice && priceOn; // without the shelf price the labels never carry one
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const found = useApi<Item[]>(q.trim().length >= 2 ? `/items?${qs({ q: q.trim() })}` : null);
@@ -102,7 +105,7 @@ export function LabelMaker() {
               {(found.data ?? []).slice(0, 12).flatMap((it) => it.variants.map((v) => (
                 <button key={v.id} type="button" className="pop__item" style={{ border: "1px solid var(--line)" }} onClick={() => add(rowOf(it, v))}>
                   <span style={{ flex: 1, textAlign: "start" }}><b>{it.nameAr}</b> <span className="lat muted">{it.code}{v.grade ? ` · ${GRADE_LABEL[v.grade]}` : ""}</span></span>
-                  <span className="num">{f.pt(v.sellPricePt)}</span>
+                  {seePrice && <span className="num">{f.pt(v.sellPricePt ?? 0)}</span>}
                 </button>
               )))}
             </div>
@@ -128,7 +131,7 @@ export function LabelMaker() {
         <Panel title="معاينة" sub="بالمقاس الحقيقي تقريبًا">
           <div className="stack" style={{ gap: 12, alignItems: "center" }}>
             <QrLabel r={sel[0] ?? { qr: "JC000201", name: "فلتر زيت · مثال", sub: "JC000201 · أصلي", pricePt: 85000 }} size={size} price={price} />
-            <Switch checked={price} onChange={setPrice}>طباعة السعر على الملصق</Switch>
+            {seePrice && <Switch checked={priceOn} onChange={setPrice}>طباعة السعر على الملصق</Switch>}
             {sel.length > 0 && <Button onClick={() => setSel([])}>مسح الاختيار</Button>}
           </div>
         </Panel>

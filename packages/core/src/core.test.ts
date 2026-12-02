@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords,
-  fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
+  fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, seesBillPrice, seesShelfPrice, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
 } from "./index";
 
 describe("money", () => {
@@ -191,6 +191,15 @@ describe("permissions", () => {
     expect(can({ role: "admin", permissions: ["item.view"] }, "cash.manage")).toBe(false);
     expect(can({ role: "admin", permissions: [] }, "session.use")).toBe(true);
     expect(can({ role: "admin", permissions: null }, "cash.manage")).toBe(true);
+  });
+  it("shelf and bill price rules", () => {
+    const d = roleDefaults("engineer"), without = (...x: string[]) => ({ role: "engineer" as const, permissions: d.filter((a) => !x.includes(a)) });
+    expect([seesShelfPrice({ role: "engineer" }), seesBillPrice({ role: "engineer" })]).toEqual([true, true]);
+    expect([seesShelfPrice(without("price.view")), seesBillPrice(without("price.view"))]).toEqual([false, true]);
+    expect(seesBillPrice(without("price.view", "statement.create", "workOrder.edit"))).toBe(true); // stock.issue still adds priced lines
+    expect([seesShelfPrice(without("price.view", "statement.create", "workOrder.edit", "stock.issue")), seesBillPrice(without("price.view", "statement.create", "workOrder.edit", "stock.issue"))]).toEqual([false, false]);
+    expect(seesShelfPrice({ role: "admin", permissions: ["item.view", "item.manage"] })).toBe(true);
+    expect(roleDefaults("engineer")).toContain("price.view");
   });
 });
 
