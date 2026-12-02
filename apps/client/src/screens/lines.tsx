@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, CircleCheck, Plus, ScanLine, Search, Trash2 } from "lucide-react";
 import { Badge, Button, GradeBadge, IconButton, Kbd, Money, Select, useFmt } from "@jc/ui";
-import { computeTotals, toMilli, westernDigits, type Category, type Discount } from "@jc/core";
+import { computeTotals, toMilli, toPt, westernDigits, type Category, type Discount } from "@jc/core";
 import { api } from "../data/api";
 import { qs } from "../data/hooks";
 import type { CatalogHit, Line, Technician } from "../data/types";
@@ -14,7 +14,7 @@ export const totalsOf = (lines: Pick<Line, "category" | "qtyMilli" | "unitPriceP
   computeTotals({ lines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined });
 
 const amountOf = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => Math.round((l.qtyMilli * l.unitPricePt) / 1000);
-type LinePatch = { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null };
+type LinePatch = { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null; unitPricePt?: number };
 
 /** A job (عملية) = one labor line plus the parts issued after it; lines arrive in entry order. Parts issued before any labor form one loose job.
  * shortcut: no job id is stored on lines, so parts added after two labor lines in a row show under the second; store a job id if the shop needs exact grouping. */
@@ -28,8 +28,10 @@ export const jobsOf = (lines: Line[]) => lines.reduce<Job[]>((jobs, l) => {
 }, []);
 
 /** One job as a collapsible card: name, technician and state in the head; one table with a header row per section (labor / parts / oils, empty ones kept); the finish action and subtotal / tax / job total in one footer row. */
-export function JobCard({ job, n, editable, technicians, onChange, onRemove, picker, vat = NO_VAT }: {
+export function JobCard({ job, n, editable, technicians, onChange, onRemove, picker, vat = NO_VAT, priceEditable }: {
   job: Job; n: number; editable: boolean; technicians: Technician[]; picker?: ReactNode; vat?: Vat;
+  /** Admin (item.manage): the price of each line can be changed on the open work order; the server audits it. */
+  priceEditable?: boolean;
   onChange: (line: Line, patch: LinePatch) => void; onRemove: (line: Line) => void;
 }) {
   const f = useFmt();
@@ -68,7 +70,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
         ) : techName(l) ?? <span className="subtle">—</span>}
       </td>
       <td className="num" data-label={qtyLabel}>{editable ? <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} /> : <>{f.n(l.qtyMilli / 1000)} <span className="job__unit">{l.unit}</span></>}</td>
-      <td className="num" data-label="السعر"><Money pt={l.unitPricePt} cur={false} /></td>
+      <td className="num" data-label="السعر">{editable && priceEditable ? <PriceInput key={l.unitPricePt} line={l} onCommit={(pt) => onChange(l, { unitPricePt: pt })} /> : <Money pt={l.unitPricePt} cur={false} />}</td>
       <td className="num job__amt" data-label="القيمة"><Money pt={amountOf(l)} cur={false} /></td>
       {editable && <td><IconButton size="sm" label={`حذف ${l.name}`} className="row-del" onClick={() => onRemove(l)}><Trash2 /></IconButton></td>}
     </tr>
@@ -183,6 +185,20 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
   );
 }
 
+/** Unit price in pounds; commits on blur or Enter, accepts Arabic digits and commas. */
+export function PriceInput({ line, onCommit }: { line: Line; onCommit: (unitPricePt: number) => void }) {
+  const [v, setV] = useState(String(line.unitPricePt / 100));
+  const commit = () => {
+    const pt = toPt(v);
+    if (!v.trim() || !Number.isFinite(pt) || pt < 0) { setV(String(line.unitPricePt / 100)); return; }
+    if (pt !== line.unitPricePt) onCommit(pt);
+  };
+  return (
+    <input className="input input--sm num qty-input" style={{ width: 92 }} inputMode="decimal" value={v} aria-label={`سعر ${line.name}`}
+      onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+  );
+}
+
 export function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: number) => void }) {
   const [v, setV] = useState(String(line.qtyMilli / 1000));
   const commit = () => {
@@ -210,6 +226,8 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const priceRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties>({});
   const f = useFmt();
   useEffect(() => {
     if (!q.trim()) { setOpts([]); setSearched(""); return; }
@@ -220,6 +238,25 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
   const name = q.trim().replace(/\s+/g, " ");
   // Offered once the search for this text has answered and no labor has exactly this name.
   const showNew = kind === "labor" && name.length >= 2 && searched === q.trim() && !opts.some((o) => o.name.trim() === name);
+  const open = opts.length > 0 || showNew;
+  // The list opens below the field, or above it when there is more room there, and is as tall as that room:
+  // typing an item name never needs the page scrolled (the add field often sits at the bottom of the screen).
+  useLayoutEffect(() => {
+    if (!open) return;
+    const fit = () => {
+      const r = boxRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const z = parseFloat(document.documentElement.style.zoom) || 1; // screen-size setting (CSS zoom on <html>)
+      const bars = Math.max(0, ...[...document.querySelectorAll(".topbar, .appbar")].map((b) => b.getBoundingClientRect().bottom));
+      const below = window.innerHeight - r.bottom - 12, above = r.top - bars - 12;
+      setPlace(below >= 360 || below >= above
+        ? { maxHeight: Math.max(160, below) / z }
+        : { top: "auto", bottom: "calc(100% + 4px)", maxHeight: above / z });
+    };
+    fit();
+    window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
+    return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
+  }, [open]);
   const addFree = async () => {
     const egp = Number(westernDigits(price).replace(/[٫,]/g, ".").trim());
     if (!onFree || busy || !price.trim() || !Number.isFinite(egp) || egp < 0) { priceRef.current?.focus(); return; }
@@ -241,7 +278,7 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
 
   return (
     <div className="add-line">
-      <div className="grow">
+      <div className="grow" ref={boxRef}>
         <div className="input-group">
           {kind === "parts" ? <ScanLine /> : <Search />}
           <input ref={ref} className="input" value={q} disabled={busy}
@@ -256,8 +293,8 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
             }} />
           <span className="input-group__end">{kind === "parts" && <SearchTools onText={setQ} voice={false} />}<Kbd>Enter</Kbd></span>
         </div>
-        {(opts.length > 0 || showNew) && (
-          <div className="picker" role="listbox">
+        {open && (
+          <div className="picker" role="listbox" style={place}>
             {opts.map((o, i) => {
               const out = o.trackStock && o.qtyMilli <= 0;
               const low = !out && o.trackStock && o.minQtyMilli > 0 && o.qtyMilli <= o.minQtyMilli;

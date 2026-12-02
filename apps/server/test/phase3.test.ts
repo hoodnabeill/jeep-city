@@ -116,6 +116,11 @@ describe("customers, vehicles, work orders", () => {
     expect((await call("PATCH", `/work-orders/${ids.wo}/lines/${lineId}`, t.engineerToken, { qtyMilli: qty(1) })).statusCode).toBe(200);
     expect((await level(t.db, filter.variantId)).qtyMilli).toBe(qty(13));
     expect((await call("PATCH", `/work-orders/${ids.wo}/lines/${lineId}`, t.engineerToken, { unitPricePt: 1 })).statusCode).toBe(403);
+    // The owner/admin can change a line price on the open work order; the change is audited with the old price.
+    const repriced = await call("PATCH", `/work-orders/${ids.wo}/lines/${lineId}`, t.adminToken, { unitPricePt: egp(950) });
+    expect(repriced.statusCode).toBe(200);
+    expect(repriced.json().lines.find((l: { id: string }) => l.id === lineId).unitPricePt).toBe(egp(950));
+    expect((await t.db.select().from(auditLog).where(eq(auditLog.entityId, lineId))).map((r) => [r.action, r.before])).toContainEqual(["line.price_change", { unitPricePt: filter.sellPricePt }]);
     expect((await call("POST", `/work-orders/${ids.wo}/lines`, t.engineerToken, { category: "labor", name: "شغل إضافي", unitPricePt: egp(100), qtyMilli: qty(1) })).statusCode).toBe(403);
     const removed = await call("DELETE", `/work-orders/${ids.wo}/lines/${lineId}`, t.engineerToken);
     expect(removed.json().lines).toHaveLength(0);

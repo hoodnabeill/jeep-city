@@ -130,7 +130,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                 <div className="jobs">
                   {/* An empty order still shows one job's shape (sections, header rows, totals foot), so the advisor sees where lines will land. */}
                   {(jobs.length ? jobs : [{ labor: null, parts: [] }]).map((j, i, all) => (
-                    <JobCard key={j.labor?.id ?? "loose"} job={j} n={i + 1} editable={editable} technicians={technicians} vat={vat} onChange={changeLine} onRemove={removeLine}
+                    <JobCard key={j.labor?.id ?? "loose"} job={j} n={i + 1} editable={editable} technicians={technicians} vat={vat} priceEditable={canPrice} onChange={changeLine} onRemove={removeLine}
                       picker={editable && jobs.length > 0 && i === all.length - 1 && <ItemPicker kind="parts" issueMode onPick={addLine} />} />
                   ))}
                 </div>
