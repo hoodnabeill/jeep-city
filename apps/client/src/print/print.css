@@ -186,3 +186,7 @@
 .p-qr { display: inline-flex; align-items: center; gap: 2mm; font-size: 7.5pt; color: #333; }
 .p-qr__code svg { width: 12mm; height: 12mm; display: block; }
 .p-sig { max-height: 16mm; max-width: 60mm; object-fit: contain; }
+
+/* Count sheet (ورقة جرد): an uncounted row prints a boxed blank under المعدود for handwriting */
+.p-count .table td.p-blank { min-width: 18mm; background: #fff; outline: 0.4mm solid #0B0B0B; outline-offset: -1.6mm; }
+.p-count .table tr { break-inside: avoid; }

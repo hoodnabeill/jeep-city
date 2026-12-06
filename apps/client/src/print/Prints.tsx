@@ -11,7 +11,8 @@ import { seesShelfPrice } from "@jc/core";
 import { queryParam, useSession } from "../lib";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
 import { CHECK_LABEL, type Condition } from "../screens/ConditionReport";
-import { ReportTable, type ReportData } from "../screens/Reports";
+import { ReportTable, useCell, type ReportData } from "../screens/Reports";
+import { countReport, scopeText, type Count } from "../screens/Counts";
 import { QrLabel, savedLabels, useLabelSize } from "../screens/Labels";
 
 /** Shop name, address, phones and printed texts come from Settings. */
@@ -425,6 +426,44 @@ export function PrintReport({ id }: { id: string }) {
         )}
         <div className="p-report"><ReportTable r={r} /></div>
         {r.note && <p className="p-note">{r.note}</p>}
+        <p className="p-note">طُبع في {f.date(new Date().toISOString())}</p>
+      </article>
+    </Stage>
+  );
+}
+
+/** The count sheet (ورقة جرد), A4 portrait. ?blind=1 drops the system, difference and value columns for counting on paper. */
+export function PrintStockCount({ id }: { id: string }) {
+  const f = useFmt();
+  const cell = useCell();
+  const q = useApi<Count>(`/stock-counts/${id}`);
+  const shop = useShop();
+  if (!q.data || !shop) return <div className="print-stage"><PageState loading={!q.error} error={q.error} /></div>;
+  const d = q.data, blind = queryParam("blind") === "1";
+  const r = countReport(d, blind);
+  const counted = d.lines.filter((l) => l.countedQtyMilli !== null).length;
+  const num = (t: string) => t !== "text";
+  return (
+    <Stage page="@page { size: A4; margin: 10mm; }" back="رجوع للجرد">
+      <article className="sheet">
+        <DocHeader shop={shop} title="ورقة جرد" no={f.date(d.createdAt)} noLabel="التاريخ" />
+        <div className="p-grid p-grid--4">
+          <Cell l="الجرد" v={d.note} span={2} />
+          <Cell l="النطاق" v={scopeText(d)} />
+          <Cell l="اتعدّ" v={<>{f.n(counted)} من {f.n(d.lines.length)}</>} />
+        </div>
+        {/* Not ReportTable: it prints «—» for an empty cell, and an uncounted row needs a blank box to write in. */}
+        <div className="p-report p-count">
+          <table className="table table--compact">
+            <thead><tr>{r.columns.map((c) => <th key={c.key} className={num(c.type) ? "num" : undefined}>{c.label}</th>)}</tr></thead>
+            <tbody>{r.rows.map((row, i) => <tr key={i}>{r.columns.map((c) => c.key === "counted" && row.counted === null
+              ? <td key={c.key} className="p-blank" aria-label="فاضي للكتابة" />
+              : <td key={c.key} className={num(c.type) ? "num" : undefined}>{cell(c, row[c.key])}</td>)}</tr>)}
+              {!r.rows.length && <tr><td colSpan={r.columns.length}>مفيش أصناف في الجرد ده لسه.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <div className="p-signs"><div>عدّه</div><div>راجعه</div></div>
         <p className="p-note">طُبع في {f.date(new Date().toISOString())}</p>
       </article>
     </Stage>

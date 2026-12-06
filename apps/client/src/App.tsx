@@ -11,7 +11,8 @@ import { StaffAttendance, StaffMoney, StaffPerformance } from "./screens/Staff";
 import { EmployeeFile, StaffEmployees } from "./screens/Employees";
 import { StaffSalaries } from "./screens/Salaries";
 import { ActivityLog } from "./screens/ActivityLog";
-import { StockCountDetail, StockCounts } from "./screens/Counts";
+import { StockCounts } from "./screens/Counts";
+import { StockCountDetail } from "./screens/CountDetail";
 import { Reception } from "./screens/Reception";
 import { Intake } from "./screens/Intake";
 import { WorkOrderScreen } from "./screens/WorkOrder";
@@ -27,7 +28,7 @@ import { Alerts } from "./screens/Alerts";
 import { SettingsScreen, UsersScreen } from "./screens/Settings";
 import { NoAccess } from "./screens/NoAccess";
 import { DirectSale } from "./screens/DirectSale";
-import { PrintStatement, PrintJobCard, PrintCondition, PrintReceipt, PrintReport, PrintLabels } from "./print/Prints";
+import { PrintStatement, PrintJobCard, PrintCondition, PrintReceipt, PrintReport, PrintLabels, PrintStockCount } from "./print/Prints";
 import { LabelMaker } from "./screens/Labels";
 import { PublicStatus } from "./screens/PublicStatus";
 
@@ -49,7 +50,7 @@ const routes: Route[] = [
   { path: "/items/:id", render: (p) => <ItemDetail id={p.id} />, perm: "item.view" },
   { path: "/labels", render: () => <LabelMaker />, perm: "label.print" },
   { path: "/stock-counts", render: () => <StockCounts />, perm: "stockCount.enter" },
-  { path: "/stock-counts/:id", render: (p) => <StockCountDetail id={p.id} />, perm: "stockCount.enter" },
+  { path: "/stock-counts/:id", render: (p) => <StockCountDetail key={p.id} id={p.id} />, perm: "stockCount.enter" },
   { path: "/customers", render: () => <Customers /> },
   { path: "/customers/:id", render: (p) => <CustomerFile id={p.id} /> },
   { path: "/cars/:id", render: (p) => <CustomerFile vehicleId={p.id} /> },
@@ -72,6 +73,8 @@ const routes: Route[] = [
   { path: "/print/job-card/:id", render: (p) => <PrintJobCard id={p.id} />, bare: true },
   { path: "/print/condition/:id", render: (p) => <PrintCondition id={p.id} />, bare: true },
   { path: "/print/labels", render: () => <PrintLabels />, bare: true },
+  // The server's stockCount.enter guards the data.
+  { path: "/print/stock-count/:id", render: (p) => <PrintStockCount id={p.id} />, bare: true },
   // No client gate: the server checks each report's own perm (payroll needs staff.manage, not report.view).
   { path: "/print/report/:id", render: (p) => <PrintReport id={p.id} />, bare: true },
 ];

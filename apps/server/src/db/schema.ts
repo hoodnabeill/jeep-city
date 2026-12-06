@@ -209,6 +209,9 @@ export const stockCounts = pgTable("stock_counts", {
   approvedBy: uuid("approved_by"),
   approvedAt: ts("approved_at"),
   note: text("note"),
+  /** free | all | category | location; scope_value holds the category id or the location name */
+  scope: text("scope").notNull().default("free"),
+  scopeValue: text("scope_value"),
 });
 export const stockCountLines = pgTable("stock_count_lines", {
   ...base(),

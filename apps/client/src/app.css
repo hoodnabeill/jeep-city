@@ -1049,3 +1049,94 @@ a.strip__cell:hover { background: var(--surface-hover); }
   .sal .page-head__actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; overflow: visible; }
   .sal .page-head__actions .sal__month { grid-column: 1 / -1; width: 100%; }
 }
+
+/* ---------- Stock count (الجرد) ---------- */
+.cnt .strip__value.cnt-of { direction: rtl; text-align: start; }
+.cnt-of small { font: 600 1rem/1 var(--font-ar, inherit); color: var(--text-muted); }
+.cnt-of small .num { font: 600 1.15rem/1 var(--font-lat); }
+.cnt-bar { display: block; height: 4px; margin-top: 6px; background: var(--surface-sunken); }
+.cnt-bar i { display: block; height: 100%; background: var(--jc-black); transition: inline-size 240ms var(--ease-out); }
+/* The scan bar: one big input, kept in view while the lines scroll. */
+.cnt-scan { position: sticky; top: calc(var(--topbar-h) + 8px); z-index: 6; padding: 12px; background: var(--surface-raised); border: 1px solid var(--line); }
+.cnt-scan .input--lg { padding-inline-end: 56px; }
+.cnt-pick { display: grid; gap: 12px; }
+.cnt-pick__btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.cnt-last { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.cnt-last__name { display: block; font-size: 1.125rem; font-weight: 700; color: var(--text); text-decoration: none; }
+.cnt-last__name:hover { text-decoration: underline; }
+.cnt-step { display: flex; align-items: center; border: 1px solid var(--line-input); }
+.cnt-step .btn { width: 56px; height: 56px; padding: 0; border: 0; justify-content: center; }
+.cnt-step .btn svg { width: 24px; height: 24px; }
+.cnt-step__n { min-width: 88px; padding: 0 8px; text-align: center; font: 700 2rem/56px var(--font-lat); border-inline: 1px solid var(--line-input); }
+/* Scan failure: red outline and the message under the field, until the next keystroke. */
+.cnt-scan--bad .input { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+.cnt-scan__err { margin: 8px 0 0; color: var(--bad); font-weight: 700; font-size: var(--fs-sm); }
+/* Live name results: their own scroll, so a long list never pushes the lines off screen. */
+.cnt-found { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); background: var(--surface); }
+.cnt-found .table tr:last-child td { border-bottom: 0; }
+.cnt-found__qty { width: 120px; }
+.cnt-last, .cnt-pick { padding: 16px 20px; border: 1px solid var(--line); background: var(--surface); }
+/* A scan lands: the card flashes yellow for a moment. */
+.cnt-last.is-flash { animation: cnt-flash 900ms var(--ease-out); }
+@keyframes cnt-flash { from { background: var(--jc-yellow-tint); border-color: var(--jc-yellow); } to { background: var(--surface); border-color: var(--line); } }
+@media (prefers-reduced-motion: reduce) { .cnt-last.is-flash { animation: none; } }
+.cnt-shelf { width: auto; min-width: 150px; }
+.cnt-review { display: grid; gap: 8px; justify-items: start; }
+.cnt-review .table { width: 100%; }
+.cnt-review__qty { white-space: nowrap; }
+.cnt-review__qty .num { font-family: var(--font-lat); }
+/* List progress: «اتعدّ X من Y» over a thin bar. */
+.cnt-list__prog { min-width: 140px; }
+.cnt-list__prog .cnt-bar { max-width: 160px; }
+.cnt-tools { padding: 12px 16px; border-bottom: 1px solid var(--line); margin: 0; }
+.cnt-tools .input { flex: 1 1 220px; max-width: 360px; }
+.cnt-n { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; margin-inline-start: 4px; background: var(--surface-sunken); color: var(--text); font: 700 var(--fs-xs)/1 var(--font-lat); font-variant-numeric: tabular-nums; }
+.cnt-tools .seg button[aria-checked="true"] .cnt-n { background: var(--jc-yellow); color: var(--jc-black); }
+.cnt-lines .cnt-qty { width: 96px; }
+.cnt-lines .badge { margin-top: 4px; }
+.cnt-loc-sm { display: none; }
+.cnt-zero { display: grid; gap: 8px; padding: 12px; background: var(--surface-raised); }
+.cnt-zero__warn { color: var(--warn); font-weight: 700; }
+.cnt-print .btn { justify-content: flex-start; height: auto; min-height: 52px; padding-block: 10px; white-space: normal; text-align: start; }
+@media (max-width: 760px) {
+  .cnt-scan { top: calc(var(--appbar-h) + env(safe-area-inset-top) + 4px); padding: 8px; }
+  .cnt-tools { padding: 12px; }
+  .cnt-tools .input { max-width: none; }
+  /* Lines as two-row cards: name, code and place on top; expected | counted | difference below. */
+  .table.cnt-lines tr { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "item item act" "sys qty diff" ". . val"; align-items: start; }
+  .table.cnt-lines td.cnt-c-loc { display: none; }
+  .table.cnt-lines td.cnt-c-item { grid-area: item; font-size: 1rem; align-self: start; }
+  .table.cnt-lines td.cnt-c-act { grid-area: act; justify-self: end; align-self: start; }
+  .table.cnt-lines td.cnt-c-sys { grid-area: sys; }
+  .table.cnt-lines td.cnt-c-qty { grid-area: qty; }
+  .table.cnt-lines td.cnt-c-diff { grid-area: diff; }
+  .table.cnt-lines td.cnt-c-val { grid-area: val; }
+  /* Expected and difference sit on the counted input's centre line. */
+  .table.cnt-lines td.cnt-c-sys, .table.cnt-lines td.cnt-c-diff { line-height: 48px; font-size: 1.15rem; }
+  .table.cnt-lines td.cnt-c-item::before, .table.cnt-lines td.cnt-c-act::before { content: none !important; }
+  .cnt-lines .cnt-qty { width: 100%; font-size: 1.25rem; }
+  .cnt-lines .icon-btn, .cnt-lines .btn { min-width: 44px; min-height: 44px; }
+  .cnt-loc-sm { display: inline; }
+  .cnt-step { width: 100%; }
+  .cnt-step__n { flex: 1; }
+  .cnt-last, .cnt-pick { padding: 12px; }
+  .cnt-tools .cnt-shelf { flex: 1 1 140px; }
+  .cnt-tools .seg { display: flex; width: 100%; }
+  .cnt-tools .seg button { flex: 1 1 auto; padding-inline: 6px; }
+  /* The strip is one compact row of small cells; the bar runs under the whole row. */
+  .cnt-strip { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: relative; padding-bottom: 4px; }
+  .cnt-strip .strip__cell { padding: 8px 10px; }
+  .cnt-strip .strip__label { font-size: var(--fs-xs); }
+  .cnt-strip .strip__value { font-size: 1.25rem; }
+  .cnt-strip .strip__note { display: none; }
+  .cnt-of small, .cnt-of small .num { font-size: 0.8rem; }
+  .cnt-strip .cnt-bar { position: absolute; inset-inline: 0; bottom: 0; margin: 0; }
+  /* List rows as compact cards: name and status on one line, then scope and progress. */
+  .table.cnt-list tr { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 16px; align-items: center; }
+  .table.cnt-list td:first-child { grid-column: auto; }
+  .table.cnt-list td[data-label]::before { content: none !important; }
+  .table.cnt-list td.cnt-list__status { order: 1; }
+  .table.cnt-list td.cnt-list__scope { order: 2; color: var(--text-muted); font-size: var(--fs-sm); }
+  .table.cnt-list td.cnt-list__prog { order: 3; min-width: 0; font-size: var(--fs-sm); text-align: end; }
+  .table.cnt-list td.cnt-list__prog .cnt-bar { margin-inline-start: auto; }
+}

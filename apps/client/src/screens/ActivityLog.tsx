@@ -53,6 +53,7 @@ const tone = (a: string) => (a === "view" ? "neutral" : a === "search" ? "outlin
 function details(r: Row) {
   const after = (r.after ?? {}) as Record<string, unknown>, before = (r.before ?? {}) as Record<string, unknown>;
   if (r.action === "search") return `«${String(after.q ?? "")}»`;
+  if (r.action === "stock_count.approve" && typeof after.posted === "number") return `اتعدّل ${after.posted} · اتصفّر ${Number(after.zeroed ?? 0)} · اتساب ${Number(after.skipped ?? 0)}`;
   const plain = (v: unknown) => v === null || ["string", "number", "boolean"].includes(typeof v);
   const show = (v: unknown) => (v === null ? "—" : v === true ? "نعم" : v === false ? "لا" : String(v).slice(0, 50));
   const keys = Object.keys(after).filter((k) => plain(after[k]) && !/id$/i.test(k));

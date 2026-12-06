@@ -145,7 +145,7 @@ async function resetKarim() {
     await qtyBox.fill(sysQty.replace(/[^0-9.]/g, "") || "0");
     await qtyBox.press("Enter");
     await a.page.getByRole("textbox", { name: `المعدود من ${itemName}` }).first().waitFor({ timeout: 8000 });
-    check((await a.page.getByText("فيها فرق: 0").count()) === 1, "count: counting the system quantity shows no difference");
+    check((await a.page.locator(".strip__cell", { hasText: "فيها فرق" }).locator(".strip__value").innerText()).trim() === "0", "count: counting the system quantity shows no difference");
     await a.page.getByRole("button", { name: "اعتماد الفروق" }).click();
     await a.page.locator("dialog[open]").getByRole("button", { name: "اعتماد" }).click();
     await a.page.getByText("اتعتمد").first().waitFor({ timeout: 8000 });

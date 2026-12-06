@@ -1,157 +1,132 @@
-import { useRef, useState } from "react";
-import { CheckCheck, ClipboardCheck, Plus, ScanLine, Search, Trash2, XCircle } from "lucide-react";
-import { Badge, Button, Dialog, EmptyState, Field, GRADE_LABEL, IconButton, Input, Money, Panel, useFmt, When } from "@jc/ui";
-import { toMilli } from "@jc/core";
+import { useState } from "react";
+import { ClipboardCheck, Plus } from "lucide-react";
+import { Badge, Button, Dialog, EmptyState, Field, GRADE_LABEL, Input, Segmented, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
-import { go, Link, useCan } from "../lib";
+import { go } from "../lib";
 import { api } from "../data/api";
-import { qs, useAction, useApi } from "../data/hooks";
-import type { Grade, Item } from "../data/types";
-import { SearchTools } from "./SearchTools";
+import { useAction, useApi } from "../data/hooks";
+import type { Grade } from "../data/types";
+import { type ReportCol, type ReportData } from "./Reports";
 
-type CountRow = { id: string; status: "open" | "approved" | "cancelled"; note: string | null; createdAt: string; approvedAt: string | null; by: string | null; lines: number };
-type Line = { variantId: string; itemId: string; code: string; name: string; unit: string; location: string | null; grade: Grade | null; systemQtyMilli: number; countedQtyMilli: number; diffMilli: number; diffValuePt?: number };
-type Count = Omit<CountRow, "by" | "lines"> & { lines: Line[] };
+type Scope = "free" | "all" | "category" | "location";
+/** scopeTotal and scopeCounted come only for open scoped counts; closedBy is who approved. */
+type CountRow = {
+  id: string; status: "open" | "approved" | "cancelled"; note: string | null; createdAt: string; approvedAt: string | null; scope: Scope; scopeLabel: string | null; by: string | null; lines: number;
+  scopeTotal: number | null; scopeCounted: number | null; closedBy: string | null;
+};
+/** Uncounted rows (open scoped counts only) have countedQtyMilli and diffMilli null; the value keys come only with cost.view. */
+export type Line = {
+  variantId: string; itemId: string; code: string; name: string; unit: string; location: string | null; grade: Grade | null; barcode: string | null; inScope: boolean;
+  systemQtyMilli: number; countedQtyMilli: number | null; diffMilli: number | null; diffValuePt?: number; stockValuePt?: number;
+};
+export type Count = Omit<CountRow, "by" | "lines" | "scopeTotal" | "scopeCounted" | "closedBy"> & { scopeValue: string | null; createdByName: string | null; approvedByName: string | null; lines: Line[] };
 
-const STATUS: Record<CountRow["status"], { label: string; tone: "work" | "ok" | "neutral" }> = {
+export const STATUS: Record<CountRow["status"], { label: string; tone: "work" | "ok" | "neutral" }> = {
   open: { label: "مفتوح", tone: "work" }, approved: { label: "اتعتمد", tone: "ok" }, cancelled: { label: "اتلغى", tone: "neutral" },
 };
+const SCOPES: { value: Scope; label: string }[] = [
+  { value: "all", label: "كل المخزن" }, { value: "category", label: "مجموعة" }, { value: "location", label: "رف" }, { value: "free", label: "أصناف بعينها" },
+];
+type View = "open" | "closed" | "all";
+const VIEWS: { value: View; label: string; has: (c: CountRow) => boolean }[] = [
+  { value: "open", label: "مفتوح", has: (c) => c.status === "open" }, { value: "closed", label: "اتقفل", has: (c) => c.status !== "open" }, { value: "all", label: "الكل", has: () => true },
+];
+export const scopeText = (c: { scope: Scope; scopeLabel: string | null }) =>
+  c.scope === "all" ? "كل المخزن" : c.scope === "category" ? `مجموعة: ${c.scopeLabel ?? "—"}` : c.scope === "location" ? `رف: ${c.scopeLabel ?? "—"}` : "أصناف بعينها";
+export const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+
+/** The count sheet as report data: the same columns on the print and in Excel. blind drops the system, difference and value columns. */
+export function countReport(d: Count, blind = false): ReportData {
+  const value = d.lines.some((l) => l.diffValuePt !== undefined || l.stockValuePt !== undefined);
+  const columns: ReportCol[] = [
+    { key: "location", label: "المكان", type: "text" }, { key: "code", label: "الكود", type: "text" },
+    { key: "name", label: "الصنف", type: "text" }, { key: "grade", label: "الجودة", type: "text" },
+    ...(blind ? [] : [{ key: "system", label: "في السيستم", type: "qty" } as const]),
+    { key: "counted", label: "المعدود", type: "qty" },
+    ...(blind ? [] : [{ key: "diff", label: "الفرق", type: "qty" } as const, ...(value ? [{ key: "value", label: "قيمة الفرق", type: "money" } as const] : [])]),
+  ];
+  const rows = d.lines.map((l) => ({
+    location: l.location, code: l.code, name: l.inScope ? l.name : `${l.name} (مش من نطاق الجرد)`, grade: l.grade ? GRADE_LABEL[l.grade] : null,
+    system: l.systemQtyMilli, counted: l.countedQtyMilli, diff: l.diffMilli, value: l.diffValuePt ?? null,
+  }));
+  return { title: d.note ?? "جرد", columns, rows };
+}
 
 export function StockCounts() {
   const f = useFmt();
   const run = useAction();
   const list = useApi<CountRow[]>("/stock-counts");
-  const [note, setNote] = useState<string | null>(null);
+  // Opens on «مفتوح» while any count is open; derived, so a live reload never undoes the user's pick.
+  const [picked, setView] = useState<View | null>(null);
+  const view = picked ?? (list.data?.some((c) => c.status === "open") ? "open" : "all");
+  const rows = (list.data ?? []).filter(VIEWS.find((v) => v.value === view)!.has);
+  const [start, setStart] = useState<{ scope: Scope; value: string; note: string; named: boolean } | null>(null);
+  const cats = useApi<{ id: string; name: string }[]>(start?.scope === "category" ? "/item-categories" : null);
+  const shelves = useApi<string[]>(start?.scope === "location" ? "/items/locations" : null);
+  /** The name follows the scope until the user types one of their own. */
+  const pick = (scope: Scope, value: string) => setStart((s) => {
+    if (!s) return s;
+    const label = scope === "all" ? "كل المخزن " : scope === "category" ? `مجموعة ${cats.data?.find((c) => c.id === value)?.name ?? ""} ` : scope === "location" ? `رف ${value} ` : "";
+    return { ...s, scope, value, note: s.named ? s.note : `جرد ${label}${f.date(cairoToday())}`.replace(/\s+/g, " ") };
+  });
+  const options = start?.scope === "category" ? (cats.data ?? []).map((c) => ({ v: c.id, l: c.name })) : (shelves.data ?? []).map((s) => ({ v: s, l: s }));
+  const needsValue = start?.scope === "category" || start?.scope === "location";
   return (
     <div>
-      <PageHead title="الجرد" sub="اعمل جرد لرف أو مجموعة أصناف: امسح الملصقات أو اكتب العدد، والإدارة تعتمد الفروق."
-        actions={<Button variant="primary" icon={<Plus />} onClick={() => setNote("")}>جرد جديد</Button>} />
+      <PageHead title="الجرد" sub="اعمل جرد للمخزن كله أو لمجموعة أو لرف: امسح الملصقات أو اكتب العدد، والإدارة تعتمد الفروق."
+        actions={<Button variant="primary" icon={<Plus />} onClick={() => setStart({ scope: "free", value: "", note: `جرد ${f.date(cairoToday())}`, named: false })}>جرد جديد</Button>} />
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
-      {list.data && !list.data.length && <EmptyState icon={<ClipboardCheck />} title="مفيش جرد لسه" body="ابدأ بجرد رف واحد: «جرد جديد» واكتب اسم الرف." />}
-      {!!list.data?.length && (
-        <div className="panel"><div className="table-wrap"><table className="table">
-          <thead><tr><th>الجرد</th><th>الحالة</th><th className="num">أصناف معدودة</th><th>بدأه</th><th>التاريخ</th></tr></thead>
-          <tbody>{list.data.map((c) => (
-            <tr key={c.id} className="is-clickable" tabIndex={0} onClick={() => go(`/stock-counts/${c.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/stock-counts/${c.id}`)}>
-              <td className="cell-main">{c.note}</td>
-              <td><Badge tone={STATUS[c.status].tone} dot>{STATUS[c.status].label}</Badge></td>
-              <td className="num">{f.n(c.lines)}</td>
-              <td>{c.by ?? "—"}</td>
-              <td><When iso={c.createdAt} /></td>
-            </tr>
-          ))}</tbody>
-        </table></div></div>
-      )}
-      <Dialog open={note !== null} onClose={() => setNote(null)} title="جرد جديد"
-        footer={<><Button onClick={() => setNote(null)}>رجوع</Button><Button variant="primary" disabled={!note?.trim()} onClick={async () => {
-          const r = await run(() => api<{ id: string }>("/stock-counts", { method: "POST", body: { note } }));
-          if (r) { setNote(null); go(`/stock-counts/${r.id}`); }
-        }}>ابدأ الجرد</Button></>}>
-        <Field label="اسم الجرد" hint="مثال: رف A، أو زيوت، أو جرد آخر الشهر"><Input value={note ?? ""} onChange={(e) => setNote(e.target.value)} autoFocus /></Field>
-      </Dialog>
-    </div>
-  );
-}
-
-export function StockCountDetail({ id }: { id: string }) {
-  const f = useFmt();
-  const run = useAction();
-  const canApprove = useCan("stockCount.approve");
-  const seeCost = useCan("cost.view");
-  const c = useApi<Count>(`/stock-counts/${id}`);
-  const [scan, setScan] = useState("");
-  const [last, setLast] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [confirm, setConfirm] = useState<"approve" | "cancel" | null>(null);
-  const scanRef = useRef<HTMLInputElement>(null);
-  const found = useApi<Item[]>(q.trim().length >= 2 ? `/items?${qs({ q: q.trim() })}` : null);
-  const d = c.data;
-  if (!d) return <PageState loading={c.loading} error={c.error} onRetry={c.reload} />;
-  const open = d.status === "open";
-  const setQty = (variantId: string, v: string) => {
-    const counted = toMilli(v);
-    if (!Number.isFinite(counted) || counted < 0) return;
-    void run(() => api(`/stock-counts/${id}/lines`, { method: "PUT", body: { variantId, countedQtyMilli: counted } }));
-  };
-  const diffs = d.lines.filter((l) => l.diffMilli !== 0);
-  const diffValue = d.lines.reduce((a, l) => a + (l.diffValuePt ?? 0), 0);
-
-  return (
-    <div className="stack">
-      <PageHead back={{ to: "/stock-counts", label: "الجرد" }} title={<>جرد: {d.note}</>}
-        sub={<><Badge tone={STATUS[d.status].tone} dot>{STATUS[d.status].label}</Badge> · بدأ <When iso={d.createdAt} /></>}
-        actions={open && canApprove ? <>
-          <Button icon={<XCircle />} onClick={() => setConfirm("cancel")}>إلغاء الجرد</Button>
-          <Button variant="primary" icon={<CheckCheck />} disabled={!d.lines.length} onClick={() => setConfirm("approve")}>اعتماد الفروق</Button>
-        </> : undefined} />
-
-      {open && (
-        <div className="grid-2">
-          <Panel title="امسح الملصقات" icon={<ScanLine />} sub="كل مسحة بتزوّد قطعة واحدة. خلي المؤشر هنا وامسح.">
-            <form className="stack" style={{ gap: 8 }} onSubmit={async (e) => {
-              e.preventDefault();
-              const code = scan.trim();
-              setScan("");
-              if (!code) return;
-              const r = await run(() => api<{ variantId: string; countedQtyMilli: number }>(`/stock-counts/${id}/scan`, { method: "POST", body: { code } }));
-              if (r) setLast(r.variantId);
-              scanRef.current?.focus();
-            }}>
-              <div className="input-group">
-                <Input ref={scanRef} value={scan} onChange={(e) => setScan(e.target.value)} placeholder="امسح الباركود أو اكتب كود الصنف واضغط Enter" aria-label="مسح الباركود" className="lat" autoFocus />
-                <span className="input-group__end"><SearchTools voice={false} onText={async (code) => {
-                  const r = await run(() => api<{ variantId: string }>(`/stock-counts/${id}/scan`, { method: "POST", body: { code } }));
-                  if (r) setLast(r.variantId);
-                }} /></span>
-              </div>
-            </form>
-          </Panel>
-          <Panel title="أو دوّر واكتب العدد" icon={<Search />}>
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="اسم الصنف أو الكود" aria-label="بحث عن صنف للجرد" />
-            {!!found.data?.length && (
-              <table className="table table--compact" style={{ marginTop: 8 }}><tbody>
-                {found.data.filter((i) => i.trackStock).slice(0, 8).flatMap((i) => i.variants.map((v) => (
-                  <tr key={v.id}>
-                    <td className="cell-main">{i.nameAr} {v.grade && <span className="muted">· {GRADE_LABEL[v.grade]}</span>}</td>
-                    <td className="lat muted">{i.location ?? ""}</td>
-                    <td style={{ width: 110 }}><Input size="sm" num placeholder="العدد" aria-label={`عدد ${i.nameAr}`} onKeyDown={(e) => { if (e.key === "Enter") { setQty(v.id, e.currentTarget.value); e.currentTarget.value = ""; } }} /></td>
-                  </tr>
-                )))}
-              </tbody></table>
-            )}
-          </Panel>
+      {list.data && !list.data.length && <EmptyState icon={<ClipboardCheck />} title="مفيش جرد لسه" body="ابدأ بجرد رف واحد: «جرد جديد» واختار الرف." />}
+      {!!list.data?.length && <>
+        <div className="toolbar">
+          <Segmented label="عرض الجرد" value={view} onChange={setView} options={VIEWS.map((v) => ({ value: v.value, label: <>{v.label} <span className="cnt-n">{f.n(list.data!.filter(v.has).length)}</span></> }))} />
         </div>
-      )}
-
-      <Panel title={`الأصناف المعدودة (${f.n(d.lines.length)})`} sub={<>فيها فرق: {f.n(diffs.length)}{seeCost && <> · قيمة الفرق: <Money pt={diffValue} /></>}</>} flush>
-        {!d.lines.length ? <p className="hint-line" style={{ padding: 16 }}>لسه مفيش أصناف معدودة. امسح أول ملصق.</p> : (
-          <div className="table-wrap"><table className="table">
-            <thead><tr><th>المكان</th><th>الصنف</th><th className="num">في السيستم</th><th className="num">المعدود</th><th className="num">الفرق</th>{seeCost && <th className="num">قيمة الفرق</th>}{open && <th />}</tr></thead>
-            <tbody>{d.lines.map((l) => (
-              <tr key={l.variantId} className={l.variantId === last ? "is-selected" : undefined}>
-                <td className="lat muted">{l.location ?? "—"}</td>
-                <td><Link to={`/items/${l.itemId}`} className="cell-main">{l.name}</Link><span className="cell-sub"><span className="lat">{l.code}</span>{l.grade && <> · {GRADE_LABEL[l.grade]}</>}</span></td>
-                <td className="num">{f.n(l.systemQtyMilli / 1000)}</td>
-                <td className="num">{open
-                  ? <Input key={l.countedQtyMilli} size="sm" num defaultValue={String(l.countedQtyMilli / 1000)} aria-label={`المعدود من ${l.name}`} style={{ width: 90 }} onBlur={(e) => { if (toMilli(e.target.value) !== l.countedQtyMilli) setQty(l.variantId, e.target.value); }} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-                  : f.n(l.countedQtyMilli / 1000)}</td>
-                <td className="num" style={{ fontWeight: 700, color: l.diffMilli < 0 ? "var(--bad)" : l.diffMilli > 0 ? "var(--ok)" : undefined }}>{l.diffMilli > 0 ? "+" : l.diffMilli < 0 ? "−" : ""}{f.n(Math.abs(l.diffMilli) / 1000)}</td>
-                {seeCost && <td className="num"><Money pt={l.diffValuePt ?? 0} /></td>}
-                {open && <td><IconButton label={`شيل ${l.name} من الجرد`} onClick={() => run(() => api(`/stock-counts/${id}/lines/${l.variantId}`, { method: "DELETE" }))}><Trash2 /></IconButton></td>}
+        {!rows.length ? (view === "open" ? <EmptyState icon={<ClipboardCheck />} title="مفيش جرد مفتوح." body="ابدأ جرد جديد." /> : <EmptyState icon={<ClipboardCheck />} title="مفيش جرد اتقفل لسه." />) : (
+          <div className="panel"><div className="table-wrap"><table className="table cnt-list">
+            <thead><tr><th>الجرد</th><th>النطاق</th><th>الحالة</th><th>التقدّم</th><th>بدأه</th><th>التاريخ</th></tr></thead>
+            <tbody>{rows.map((c) => (
+              <tr key={c.id} className="is-clickable" tabIndex={0} onClick={() => go(`/stock-counts/${c.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/stock-counts/${c.id}`)}>
+                <td className="cell-main">{c.note}</td>
+                <td className="cnt-list__scope">{scopeText(c)}</td>
+                <td className="cnt-list__status"><Badge tone={STATUS[c.status].tone} dot>{STATUS[c.status].label}</Badge></td>
+                <td className="cnt-list__prog">{c.status === "approved" ? <>اعتمده {c.closedBy ?? "—"}</>
+                  : c.status === "cancelled" ? "—"
+                  : c.scopeTotal !== null ? <>
+                    <span>اتعدّ <span className="num">{f.n(c.scopeCounted ?? 0)}</span> من <span className="num">{f.n(c.scopeTotal)}</span></span>
+                    <span className="cnt-bar" aria-hidden><i style={{ inlineSize: `${c.scopeTotal ? ((c.scopeCounted ?? 0) / c.scopeTotal) * 100 : 0}%` }} /></span>
+                  </> : <>اتعدّ <span className="num">{f.n(c.lines)}</span></>}</td>
+                <td className="hide-sm">{c.by ?? "—"}</td>
+                <td className="hide-sm"><When iso={c.createdAt} /></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></div></div>
         )}
-      </Panel>
-
-      <Dialog open={!!confirm} onClose={() => setConfirm(null)} title={confirm === "approve" ? "اعتماد فروق الجرد" : "إلغاء الجرد"}
-        footer={<><Button onClick={() => setConfirm(null)}>رجوع</Button><Button variant={confirm === "approve" ? "primary" : "danger"} onClick={async () => {
-          const r = await run(() => api(`/stock-counts/${id}/${confirm}`, { method: "POST" }), confirm === "approve" ? "تم اعتماد الجرد وتعديل الأرصدة." : "تم إلغاء الجرد.");
-          if (r) setConfirm(null);
-        }}>{confirm === "approve" ? "اعتماد" : "إلغاء الجرد"}</Button></>}>
-        {confirm === "approve"
-          ? <p>هيتعدل رصيد {f.n(diffs.length)} صنف علشان يبقى زي المعدود{seeCost && <>، وقيمة الفرق <Money pt={diffValue} /></>}. الاعتماد مايترجعش، وكل تعديل بيتسجل كحركة «جرد» في كارت الصنف.</p>
-          : <p>الجرد هيتقفل من غير ما يغيّر أي رصيد.</p>}
+      </>}
+      <Dialog open={start !== null} onClose={() => setStart(null)} title="جرد جديد"
+        footer={<><Button onClick={() => setStart(null)}>رجوع</Button><Button variant="primary" disabled={!start?.note.trim() || (needsValue && !start?.value)} onClick={async () => {
+          const r = await run(() => api<{ id: string }>("/stock-counts", { method: "POST", body: { note: start!.note, scope: start!.scope, scopeValue: needsValue ? start!.value : undefined } }));
+          if (r) { setStart(null); go(`/stock-counts/${r.id}`); }
+        }}>ابدأ الجرد</Button></>}>
+        {start && <div className="stack" style={{ gap: 16 }}>
+          <Field label="هتعدّ إيه؟">
+            <Segmented label="نطاق الجرد" value={start.scope} onChange={(s) => pick(s, "")} options={SCOPES} />
+          </Field>
+          {needsValue && (
+            <Field label={start.scope === "category" ? "المجموعة" : "الرف"}
+              hint={(start.scope === "category" ? cats : shelves).data && !options.length ? (start.scope === "category" ? "مفيش مجموعات أصناف لسه. ضيفها من شاشة الأصناف." : "مفيش أصناف عليها مكان تخزين لسه.") : undefined}>
+              <Select aria-label={start.scope === "category" ? "المجموعة" : "الرف"} value={start.value} onChange={(e) => pick(start.scope, e.target.value)}>
+                <option value="">اختار…</option>
+                {options.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+              </Select>
+            </Field>
+          )}
+          <p className="hint-line">{start.scope === "free"
+            ? "هتعدّ الأصناف اللي تمسحها أو تكتبها بس."
+            : "كل الأصناف اللي بتتخزن في النطاق ده هتظهر في الجرد، واللي متعدّش منها يفضل زي ما هو إلا لو اخترت تصفيره وقت الاعتماد."}</p>
+          <Field label="اسم الجرد" hint="بيتكتب لوحده من النطاق والتاريخ، وتقدر تغيّره.">
+            <Input value={start.note} onChange={(e) => setStart({ ...start, note: e.target.value, named: true })} />
+          </Field>
+        </div>}
       </Dialog>
     </div>
   );
