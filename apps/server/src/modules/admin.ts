@@ -113,15 +113,19 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const next = { role: p.role ?? u.role, permissions: p.permissions === undefined ? u.permissions : p.permissions, active: p.active ?? u.active };
     // Only a user manager can get here, so refusing to lock yourself out keeps at least one manager forever.
     if (id === actorOf(req).id && !(next.active && can(next, "settings.manage"))) throw new AppError(422, "self_lockout", "لا يمكنك إيقاف حسابك أو سحب صلاحية إدارة المستخدمين من نفسك.");
-    await db.update(users).set({
-      displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active,
-      passwordHash: p.password ? await hashPassword(p.password) : u.passwordHash, updatedAt: new Date(),
-      // A password typed by someone else is temporary; your own is not.
-      mustChangePassword: p.password ? id !== me.id : u.mustChangePassword,
-    }).where(eq(users.id, id));
-    // The user's file follows its on/off switch, like a technician's (GET /staff and the salary sheet read the file).
-    if (p.active !== undefined) await db.update(employees).set({ active: p.active, updatedAt: new Date() }).where(eq(employees.userId, id));
-    await audit(db, actorOf(req), "user.update", "user", id, { displayName: u.displayName, role: u.role, permissions: u.permissions, active: u.active }, { ...p, password: p.password ? "(changed)" : undefined });
+    const passwordHash = p.password ? await hashPassword(p.password) : u.passwordHash;
+    // One transaction: a rename is replayed from the offline queue (phase F), so a 5xx must mean nothing was saved.
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({
+        displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active,
+        passwordHash, updatedAt: new Date(),
+        // A password typed by someone else is temporary; your own is not.
+        mustChangePassword: p.password ? id !== me.id : u.mustChangePassword,
+      }).where(eq(users.id, id));
+      // The user's file follows its on/off switch, like a technician's (GET /staff and the salary sheet read the file).
+      if (p.active !== undefined) await tx.update(employees).set({ active: p.active, updatedAt: new Date() }).where(eq(employees.userId, id));
+      await audit(tx, actorOf(req), "user.update", "user", id, { displayName: u.displayName, role: u.role, permissions: u.permissions, active: u.active }, { ...p, password: p.password ? "(changed)" : undefined });
+    });
     return { id };
   });
 

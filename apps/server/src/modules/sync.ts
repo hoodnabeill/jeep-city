@@ -6,7 +6,7 @@
  *            permissions and audit), each exactly once thanks to its mutation id.
  *  - events: Server-Sent Events: "something changed up to seq N"; the PC then pulls and refreshes its screens.
  */
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
@@ -70,7 +70,22 @@ export async function pull(db: Db, who: PermissionHolder, since: number, limit =
   return { dbId: id?.value as string | undefined, cursor, more, rows: out };
 }
 
-const REPLAYABLE = [/^\/work-orders(\/|$)/, /^\/statements(\/|$)/, /^\/customers(\/|$)/, /^\/vehicles(\/|$)/, /^\/direct-sales$/];
+/** Matched against `METHOD path`. Money and stock writes carry a body id (repeat.ts); PUT and PATCH set absolute values. */
+const REPLAYABLE = [
+  /^\S+ \/work-orders(\/|$)/, /^\S+ \/statements(\/|$)/, /^\S+ \/customers(\/|$)/, /^\S+ \/vehicles(\/|$)/, /^\S+ \/direct-sales$/,
+  /^PUT \/stock-counts\/[^/]+\/lines$/, /^POST \/stock-counts\/[^/]+\/scan$/,
+  /^POST \/stock\/adjust$/, /^POST \/purchases$/, /^POST \/purchase-returns$/, /^POST \/items$/, /^PATCH \/items\/[^/]+$/,
+  /^POST \/suppliers\/[^/]+\/payments$/, /^POST \/cash\/movements$/, /^POST \/expenses$/, /^POST \/staff\/(entries|salaries)$/,
+];
+type Mut = { method: string; path: string; body?: unknown };
+const keys = (b: unknown) => (b && typeof b === "object" ? Object.keys(b) : []);
+// A rename is the only user change allowed offline; role, permissions, password and active need the server.
+const replayable = (m: Mut) => REPLAYABLE.some((r) => r.test(`${m.method} ${m.path}`))
+  || (m.method === "PATCH" && /^\/users\/[^/]+$/.test(m.path) && keys(m.body).join() === "displayName");
+/** A claim left with no result (the server died mid-write) is taken over after this long. */
+const STALE_MS = 2 * 60_000;
+// Safe to run again: a body id makes it a repeat (repeat.ts), and PUT, PATCH and DELETE set absolute values.
+const safeAgain = (m: Mut) => m.method !== "POST" || typeof (m.body as { id?: unknown } | undefined)?.id === "string";
 const Mutation = z.object({
   id: z.uuid(),
   method: z.enum(["POST", "PATCH", "PUT", "DELETE"]),
@@ -104,17 +119,28 @@ export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     const { mutations } = Push.parse(req.body);
     const actor = actorOf(req);
     const results: PushResult[] = [];
-    for (const m of mutations) {
-      // Claim the mutation id first so two pushes of the same queue can never run it twice.
-      const claimed = await db.insert(syncMutations).values({ mutationId: m.id, deviceId: actor.deviceId ?? null, userId: actor.id, result: null }).onConflictDoNothing().returning();
-      if (!claimed.length) {
+    // Claim the mutation id first so two pushes of the same queue can never run it twice.
+    const claim = async (id: string) => (await db.insert(syncMutations).values({ mutationId: id, deviceId: actor.deviceId ?? null, userId: actor.id, result: null }).onConflictDoNothing().returning()).length > 0;
+    // A «retry» stops the batch: the rest stay waiting, unclaimed and in order, so a later write never runs before an earlier one.
+    const stop = (from: number) => { for (const m of mutations.slice(from)) results.push({ id: m.id, status: "retry", httpStatus: 409, body: null }); };
+    for (const [i, m] of mutations.entries()) {
+      if (!(await claim(m.id))) {
         const [prev] = await db.select().from(syncMutations).where(eq(syncMutations.mutationId, m.id));
-        if (prev?.userId !== actor.id) results.push({ id: m.id, status: "rejected", httpStatus: 409, body: { error: { code: "foreign_mutation", message: "هذا التغيير يخص مستخدمًا آخر." } } });
-        else results.push(prev.result ? (prev.result as PushResult) : { id: m.id, status: "retry", httpStatus: 409, body: null });
-        continue;
+        if (prev?.userId !== actor.id) { results.push({ id: m.id, status: "rejected", httpStatus: 409, body: { error: { code: "foreign_mutation", message: "هذا التغيير يخص مستخدمًا آخر." } } }); continue; }
+        if (prev.result) { results.push(prev.result as PushResult); continue; }
+        const stale = prev.at.getTime() < Date.now() - STALE_MS;
+        if (stale && !safeAgain(m)) {
+          const result: PushResult = { id: m.id, status: "rejected", httpStatus: 409, body: { error: { code: "unknown_outcome", message: "مش معروف إذا كان التغيير ده اتسجّل. راجعه على الشاشة قبل ما تعمله تاني." } } };
+          await db.update(syncMutations).set({ result }).where(and(eq(syncMutations.mutationId, m.id), isNull(syncMutations.result)));
+          results.push(result);
+          continue;
+        }
+        if (stale) await db.delete(syncMutations).where(and(eq(syncMutations.mutationId, m.id), isNull(syncMutations.result), lt(syncMutations.at, new Date(Date.now() - STALE_MS))));
+        // Not stale: another push is running it now.
+        if (!stale || !(await claim(m.id))) { stop(i); break; }
       }
       let result: PushResult;
-      if (!REPLAYABLE.some((r) => r.test(m.path))) {
+      if (!replayable(m)) {
         result = { id: m.id, status: "rejected", httpStatus: 403, body: { error: { code: "not_replayable", message: "هذا التغيير يحتاج اتصالًا بالخادم ولا يُحفظ أثناء الانقطاع." } } };
       } else {
         const res = await app.inject({
@@ -124,8 +150,13 @@ export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
         const body = res.body ? (() => { try { return res.json(); } catch { return null; } })() : null;
         result = { id: m.id, status: res.statusCode < 400 ? "ok" : RETRYABLE(res.statusCode) ? "retry" : "rejected", httpStatus: res.statusCode, body };
       }
-      if (result.status === "retry") await db.delete(syncMutations).where(and(eq(syncMutations.mutationId, m.id), eq(syncMutations.userId, actor.id)));
-      else await db.update(syncMutations).set({ result }).where(eq(syncMutations.mutationId, m.id));
+      if (result.status === "retry") {
+        await db.delete(syncMutations).where(and(eq(syncMutations.mutationId, m.id), eq(syncMutations.userId, actor.id)));
+        results.push(result);
+        stop(i + 1);
+        break;
+      }
+      await db.update(syncMutations).set({ result }).where(eq(syncMutations.mutationId, m.id));
       results.push(result);
     }
     return { results, cursor: await currentSeq(db) };

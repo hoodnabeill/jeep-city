@@ -11,6 +11,7 @@ import {
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
+import { once } from "./repeat";
 import { Id, opt } from "../http";
 
 const CustomerIn = z.object({
@@ -198,7 +199,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     const { id } = Id.parse(req.params);
     const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: z.number().int().positive(), reference: z.string().trim().max(64).optional() }).parse(req.body);
     const actor = actorOf(req);
-    const result = await db.transaction(async (tx) => {
+    const r = await once(db, actor, payments, p.id, async (tx) => {
       const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, p.methodId));
       if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية (كاش، فيزا، تحويل).");
       if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
@@ -210,8 +211,8 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
       if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: p.amountPt, kind: "debt_payment", refType: "payment", refId: pid, movedAt: new Date(), createdBy: actor.id });
       await audit(tx, actor, "payment.debt", "customer", id, { balancePt: balance }, { amountPt: p.amountPt, methodId: m.id });
       return { id: pid, balancePt: balance - p.amountPt };
-    });
-    reply.status(201);
-    return result;
+    }, async (row, tx) => ({ id: row.id, balancePt: await customerBalancePt(tx, row.customerId) }));
+    reply.status(r.repeat ? 200 : 201);
+    return r.body;
   });
 }

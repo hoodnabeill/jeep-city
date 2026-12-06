@@ -3,7 +3,7 @@
  * so the local copy and the outbox sit behind the same calls (local.ts, sync.ts).
  */
 import { uuidv7 } from "@jc/core";
-import { enqueue, loadLocal, localGet, localWrite, pending, queueLabel } from "./local";
+import { enqueue, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
 import { kvGet, kvSet } from "./store";
 
 export class ApiError extends Error {
@@ -132,23 +132,25 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
     if (/^\/work-orders\/[0-9a-f-]{36}$/.test(path)) { await loadLocal(); if (pending().length) { const local = localGet(path); if (local) return local as T; } }
     try {
       const r = await serverCall<T>(path, opts);
+      // A count sheet keeps this PC's waiting numbers until the queue is sent (the server has not got them yet).
+      await loadLocal(); withWaitingCounts(path, r);
       if (cacheable(path)) void kvSet(`cache:${path}`, r);
       return r;
     } catch (e) {
       // Offline, or a record created on this PC that the server has not received yet: answer from this PC.
       if (e instanceof ApiError && (e.status === 0 || e.status === 404)) {
         await loadLocal();
-        const local = localGet(path) ?? (e.status === 0 ? await kvGet(`cache:${path}`) : undefined);
+        const local = localGet(path) ?? (e.status === 0 ? withWaitingCounts(path, await kvGet(`cache:${path}`)) : undefined);
         if (local !== undefined) return local as T;
       }
       throw e;
     }
   }
-  const label = queueLabel(method, path);
+  const label = queueLabel(method, path, opts.body);
   if (label) {
     await loadLocal();
-    // Keep order: while older writes wait in the queue, newer ones queue behind them.
-    if (!isOnline() || pending().length) return queue<T>(method, path, opts.body, label);
+    // Keep order: while this user's older writes wait in the queue, newer ones queue behind them (another user's are sent only by him).
+    if (!isOnline() || pending().some((m) => m.userId === currentUserId)) return queue<T>(method, path, opts.body, label);
     try {
       return await serverCall<T>(path, opts);
     } catch (e) {
@@ -156,12 +158,48 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
       throw e;
     }
   }
-  return serverCall<T>(path, opts);
+  // An online-only write (approve a count, close the drawer...) reads what the server holds, so this user's waiting changes go first.
+  if (flushHook && !/^\/(sync|auth|numbers)/.test(path) && pending().some((m) => m.userId === currentUserId)) {
+    await flushHook(); await flushHook(); // the second one sends what was added while the first was running
+    if (isOnline() && pending().some((m) => m.userId === currentUserId)) throw new ApiError(409, "waiting", "فيه تغييرات على الجهاز لسه مترفعتش. استنى لحد ما تترفع وجرب تاني.");
+  }
+  try {
+    return await serverCall<T>(path, opts);
+  } catch (e) {
+    // A write that is not kept on this device (open or close the drawer, start or approve a count, cancel a salary...).
+    if (e instanceof ApiError && e.status === 0 && !path.startsWith("/auth")) throw new ApiError(0, "offline", "هذا التغيير يحتاج اتصالًا بالخادم.");
+    throw e;
+  }
 }
 
+/** sync.ts registers its flush here (it imports this file, so this file cannot import it back). */
+let flushHook: (() => Promise<void>) | null = null;
+export const setFlushHook = (f: (() => Promise<void>) | null) => { flushHook = f; };
+
+/** What a screen shows when its write was kept on this device instead of reaching the server. */
+export const QUEUED_MESSAGE = "اتحفظ على الجهاز، وهيترفع أول ما النت يرجع.";
+export const isQueued = (r: unknown) => !!(r && typeof r === "object" && (r as { queued?: unknown }).queued);
+
+/** Writes being queued right now, by method, path and form id: a double tap must not queue (or apply locally) twice. */
+const queueing = new Map<string, Promise<unknown>>();
 async function queue<T>(method: Method, path: string, body: unknown, label: string): Promise<T> {
-  const r = await localWrite(method, path, body, currentUserId).catch((e: Error) => { throw new ApiError(0, "offline", e.message); });
-  await enqueue({ id: uuidv7(), method: method as Exclude<Method, "GET">, path, body: r.body, createdAt: new Date().toISOString(), userId: currentUserId, label });
+  const formId = method === "POST" ? (body as { id?: unknown } | undefined)?.id : undefined;
+  if (typeof formId !== "string") return queueOnce<T>(method, path, body, label);
+  const key = `${method} ${path} ${formId}`;
+  const running = queueing.get(key);
+  if (running) return running as Promise<T>;
+  // Already waiting in the outbox (a retry after a lost answer, a second tap): answer as queued, do not queue again.
+  if (pending().some((m) => m.method === method && m.path === path && m.body?.id === formId)) return { id: formId, queued: true } as T;
+  const p = queueOnce<T>(method, path, body, label).finally(() => queueing.delete(key));
+  queueing.set(key, p);
+  return p;
+}
+
+async function queueOnce<T>(method: Method, path: string, body: unknown, label: string): Promise<T> {
+  const r = await localWrite(method, path, body, currentUserId).catch((e: Error & { status?: number; code?: string; details?: unknown }) => {
+    throw new ApiError(e.status ?? 0, e.code ?? "offline", e.message, e.details);
+  });
+  await enqueue({ id: uuidv7(), method: r.method ?? method as Exclude<Method, "GET">, path: r.path ?? path, body: r.body, createdAt: new Date().toISOString(), userId: currentUserId, label });
   return r.result as T;
 }
 

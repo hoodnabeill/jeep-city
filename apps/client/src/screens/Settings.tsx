@@ -314,7 +314,11 @@ function UsersSec() {
           const { id, perms, ...rest } = nu!;
           // Unchanged role defaults are stored as null, so later default changes still reach this user.
           const permissions = sameSet(perms, roleDefaults(nu!.role)) ? null : perms;
-          const r = await run(() => id ? api(`/users/${id}`, { method: "PATCH", body: { displayName: rest.displayName, role: rest.role, permissions } }) : api("/users", { method: "POST", body: { ...rest, permissions } }), id ? "تم حفظ الصلاحيات." : "تمت إضافة المستخدم.");
+          // Only the name changed: send just the name, the one user change that can wait offline (phase F).
+          const old = users.data?.find((u) => u.id === id);
+          const renameOnly = !!old && old.role === rest.role && sameSet(perms, (old.permissions as Action[] | null | undefined) ?? roleDefaults(old.role));
+          const body = renameOnly ? { displayName: rest.displayName } : { displayName: rest.displayName, role: rest.role, permissions };
+          const r = await run(() => id ? api(`/users/${id}`, { method: "PATCH", body }) : api("/users", { method: "POST", body: { ...rest, permissions } }), id ? (renameOnly ? "تم حفظ الاسم." : "تم حفظ الصلاحيات.") : "تمت إضافة المستخدم.");
           if (r) setNu(null);
         }}>حفظ</Button></>}>
         {nu && <div className="stack" style={{ gap: 16 }}>

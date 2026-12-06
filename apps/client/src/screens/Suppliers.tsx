@@ -17,7 +17,7 @@ export function Suppliers() {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(queryParam("id"));
   const [doc, setDoc] = useState<"purchase" | "return" | null>(null);
-  const [pay, setPay] = useState<{ methodId: string; amount: string; reference: string } | null>(null);
+  const [pay, setPay] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
   const [newOpen, setNewOpen] = useState(false);
   const [ns, setNs] = useState({ name: "", contact: "", phone: "", whatsapp: "", address: "" });
   const list = useApi<Supplier[]>(`/suppliers?${qs({ q: q.trim() || undefined })}`);
@@ -60,7 +60,7 @@ export function Suppliers() {
         {s && (
           <aside className="sticky-side">
             <Panel title={s.name} sub={[s.contact, s.address].filter(Boolean).join(" · ")} actions={<IconButton label="إغلاق" onClick={() => setSel(null)}><X /></IconButton>} flush
-              footer={<><Button size="sm" icon={<Banknote />} onClick={() => setPay({ methodId: "cash", amount: "", reference: "" })}>تسجيل دفعة</Button><Button size="sm" icon={<FilePlus2 />} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button></>}>
+              footer={<><Button size="sm" icon={<Banknote />} onClick={() => setPay({ id: uuidv7(), methodId: "cash", amount: "", reference: "" })}>تسجيل دفعة</Button><Button size="sm" icon={<FilePlus2 />} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button></>}>
               <div className="row" style={{ padding: "16px 20px", justifyContent: "space-between", borderBottom: "1px solid var(--line)" }}>
                 <div><span className="hint-line">الرصيد المستحق للمورد</span><p style={{ font: "700 1.6rem var(--font-lat)" }}><Money pt={s.balancePt} /></p></div>
                 <WhatsAppButton phone={s.whatsapp} size="md" label="واتساب" text="السلام عليكم، عايزين نطلب قطع لـ Jeep City الرحاب." />
@@ -84,7 +84,7 @@ export function Suppliers() {
       {doc && <PurchaseDialog kind={doc} suppliers={rows} supplierId={s?.id ?? rows[0]?.id} methods={methods.data ?? []} onClose={() => setDoc(null)} />}
       <Dialog open={!!pay} onClose={() => setPay(null)} title={`دفعة للمورد · ${s?.name ?? ""}`}
         footer={<><Button onClick={() => setPay(null)}>رجوع</Button><Button variant="primary" disabled={!pay?.amount || !s} onClick={async () => {
-          const r = await run(() => api(`/suppliers/${s!.id}/payments`, { method: "POST", body: { methodId: pay!.methodId, amountPt: toPt(pay!.amount), reference: pay!.reference || undefined } }), "سُجلت الدفعة.");
+          const r = await run(() => api(`/suppliers/${s!.id}/payments`, { method: "POST", body: { id: pay!.id, methodId: pay!.methodId, amountPt: toPt(pay!.amount), reference: pay!.reference || undefined } }), "سُجلت الدفعة.");
           if (r) setPay(null);
         }}>حفظ الدفعة</Button></>}>
         {pay && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
@@ -122,6 +122,7 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const [lines, setLines] = useState<PLine[]>([]);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<CatalogHit[]>([]);
+  const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer sends the same id (phase F)
   useEffect(() => {
     if (!q.trim()) { setHits([]); return; }
     const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim(), kind: "parts" })}`).then((r) => setHits(r.filter((h) => h.trackStock))).catch(() => {}), 150);
@@ -131,8 +132,8 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const total = lines.reduce((a, l) => a + value(l), 0);
   const save = async () => {
     const body = kind === "purchase"
-      ? { id: uuidv7(), supplierId: sup, purchaseDate: date, supplierRef: ref || undefined, payment: payment === "credit" ? "credit" : "paid", paidMethodId: methodId, lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) }
-      : { id: uuidv7(), supplierId: sup, purchaseDate: date, refund: payment === "cash" ? "cash" : "credit", reason: ref, lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) };
+      ? { id: formId, supplierId: sup, purchaseDate: date, supplierRef: ref || undefined, payment: payment === "credit" ? "credit" : "paid", paidMethodId: methodId, lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) }
+      : { id: formId, supplierId: sup, purchaseDate: date, refund: payment === "cash" ? "cash" : "credit", reason: ref, lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) };
     const r = await run(() => api<{ number: number }>(kind === "purchase" ? "/purchases" : "/purchase-returns", { method: "POST", body }), kind === "purchase" ? "تم حفظ فاتورة المشتريات ودخلت الكميات المخزن." : "تم حفظ المرتجع وخرجت الكميات من المخزن.");
     if (r) onClose();
   };

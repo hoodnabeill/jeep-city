@@ -12,6 +12,7 @@ import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import { docLines, items, itemVariants, stockLevels, stockMovements, warehouses, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
+import { once } from "./repeat";
 
 type MoveKind = typeof stockMovements.$inferInsert.kind;
 const INBOUND_WITH_COST: MoveKind[] = ["opening", "purchase_in"];
@@ -29,10 +30,10 @@ export async function lockLevel(tx: Db, variantId: string, warehouseId: string) 
   return lvl;
 }
 
-/** Write one movement and update the cached level. `qtyMilli` is signed (+ in, − out). */
+/** Write one movement and update the cached level. `qtyMilli` is signed (+ in, − out). `id`: the movement's id (a body id, phase F). */
 export async function move(tx: Db, actor: Actor | null, m: {
   variantId: string; warehouseId?: string; qtyMilli: number; kind: MoveKind; unitCostPt?: number;
-  refType?: string; refId?: string; reason?: string;
+  refType?: string; refId?: string; reason?: string; id?: string;
 }) {
   if (!Number.isSafeInteger(m.qtyMilli) || m.qtyMilli === 0) throw new AppError(422, "bad_qty", "الكمية غير صحيحة.");
   const warehouseId = m.warehouseId ?? (await mainWarehouseId(tx));
@@ -47,7 +48,7 @@ export async function move(tx: Db, actor: Actor | null, m: {
   const qtyAfter = lvl.qtyMilli + m.qtyMilli;
   await tx.update(stockLevels).set({ qtyMilli: qtyAfter, avgCostPt: avg })
     .where(and(eq(stockLevels.variantId, m.variantId), eq(stockLevels.warehouseId, warehouseId)));
-  const id = uuidv7();
+  const id = m.id ?? uuidv7();
   await tx.insert(stockMovements).values({
     id, variantId: m.variantId, warehouseId, qtyMilli: m.qtyMilli, kind: m.kind, unitCostPt,
     refType: m.refType ?? null, refId: m.refId ?? null, reason: m.reason ?? null,
@@ -118,13 +119,20 @@ export async function issueToWorkOrder(db: Db, actor: Actor, input: { workOrderI
   });
 }
 
-/** Manual adjustment (Admin only, with reason). */
-export async function adjust(db: Db, actor: Actor, input: { variantId: string; qtyMilli: number; reason: string }) {
+/** Manual adjustment (Admin only, with reason). A repeat of `id` answers the first result (the level right after that movement). */
+export async function adjust(db: Db, actor: Actor, input: { variantId: string; qtyMilli: number; reason: string; id?: string }) {
   if (!can(actor, "stock.adjust")) throw new AppError(403, "forbidden", deniedMessage("stock.adjust"));
   if (!input.reason.trim()) throw new AppError(422, "reason_required", "اكتب سبب التسوية.");
-  return db.transaction(async (tx) => {
-    const r = await move(tx, actor, { variantId: input.variantId, qtyMilli: input.qtyMilli, kind: "adjustment", reason: input.reason });
+  const r = await once(db, actor, stockMovements, input.id, async (tx) => {
+    const r = await move(tx, actor, { variantId: input.variantId, qtyMilli: input.qtyMilli, kind: "adjustment", reason: input.reason, id: input.id });
     await audit(tx, actor, "stock.adjust", "variant", input.variantId, null, { qtyMilli: input.qtyMilli, reason: input.reason });
     return r;
+  }, async (m, tx) => {
+    // Movements of one variant are serialized by the level lock, so server_seq orders them.
+    const [after] = await tx.select({ q: sql<string>`coalesce(sum(${stockMovements.qtyMilli}), 0)` }).from(stockMovements)
+      .where(and(eq(stockMovements.variantId, m.variantId), eq(stockMovements.warehouseId, m.warehouseId), sql`${stockMovements.serverSeq} <= ${m.serverSeq}`));
+    // An adjustment carries no cost, so the average after it is the one it stored.
+    return { movementId: m.id, qtyAfter: Number(after.q), avgCostPt: m.unitCostPt, unitCostPt: m.unitCostPt };
   });
+  return r.body;
 }

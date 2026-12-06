@@ -126,7 +126,8 @@ function ScanBox({ id, d, last, setLast, setQty }: { id: string; d: Count; last:
     } catch (e) {
       if (e instanceof ApiError && e.code === "pick_grade") {
         const items = await api<Item[]>(`/items?${qs({ q: code })}`).catch(() => [] as Item[]);
-        const item = items.find((i) => i.code === code);
+        // Offline the device answers with the item and its grades itself.
+        const item = items.find((i) => i.code === code) ?? (e.details as { item?: Item } | undefined)?.item;
         if (item) setPickItem(item); else fail(code, e.message);
       } else if (e instanceof ApiError && e.status === 404 && code.length >= 2) {
         // Not a label or a code: maybe a name. The text goes back into the field and its name results show under it.

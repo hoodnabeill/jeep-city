@@ -103,7 +103,7 @@ describe("conflicts", () => {
   });
 
   it("writes that need a live connection are refused from the outbox", async () => {
-    const r = await push(t.adminToken, "pc-office", [{ id: uuidv7(), method: "POST", path: "/stock/adjust", body: {} }]);
+    const r = await push(t.adminToken, "pc-office", [{ id: uuidv7(), method: "POST", path: "/cash/open", body: { openingPt: 0 } }]);
     expect(r.json().results[0]).toMatchObject({ status: "rejected", httpStatus: 403 });
   });
 

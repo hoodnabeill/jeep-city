@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { firstName, toPt } from "@jc/core";
+import { firstName, toPt, uuidv7 } from "@jc/core";
 import { Banknote, CarFront, Gauge, History as HistoryIcon, Plus, Search, UserPlus } from "lucide-react";
 import { Button, Chip, DL, Dialog, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
@@ -87,7 +87,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const hist = useApi<History>(activeCar ? `/vehicles/${activeCar}/history` : null);
   const ledger = useApi<LedgerRow[]>(seeBalance && customerId ? `/customers/${customerId}/ledger` : null);
   const methods = useApi<PaymentMethod[]>("/payment-methods");
-  const [collect, setCollect] = useState<{ methodId: string; amount: string; reference: string } | null>(null);
+  const [collect, setCollect] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
   const [carOpen, setCarOpen] = useState(false);
   const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "" });
   const plateTypes = usePlateTypes();
@@ -101,7 +101,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         sub={<><PhoneNumber phone={c.mobile} />{c.officePhone && <> · مكتب <span className="num">{f.s(c.officePhone)}</span></>}{c.address && <> · {c.address}</>} · عميل منذ <span className="num">{f.date(c.createdAt)}</span></>}
         actions={<>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="واتساب" />
-          {canCollect && (c.balancePt ?? 0) > 0 && <Button icon={<Banknote />} onClick={() => setCollect({ methodId: "cash", amount: String((c.balancePt ?? 0) / 100), reference: "" })}>تحصيل مديونية</Button>}
+          {canCollect && (c.balancePt ?? 0) > 0 && <Button icon={<Banknote />} onClick={() => setCollect({ id: uuidv7(), methodId: "cash", amount: String((c.balancePt ?? 0) / 100), reference: "" })}>تحصيل مديونية</Button>}
           <Button variant="primary" icon={<Plus />} onClick={() => go("/intake")}>استقبال سيارة</Button>
         </>} />
 
@@ -200,7 +200,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
 
       <Dialog open={!!collect} onClose={() => setCollect(null)} title={`تحصيل مديونية · ${c.name}`}
         footer={<><Button onClick={() => setCollect(null)}>رجوع</Button><Button variant="primary" disabled={!collect?.amount} onClick={async () => {
-          const r = await run(() => api(`/customers/${c.id}/payments`, { method: "POST", body: { methodId: collect!.methodId, amountPt: toPt(collect!.amount), reference: collect!.reference || undefined } }), "سُجل التحصيل.");
+          const r = await run(() => api(`/customers/${c.id}/payments`, { method: "POST", body: { id: collect!.id, methodId: collect!.methodId, amountPt: toPt(collect!.amount), reference: collect!.reference || undefined } }), "سُجل التحصيل.");
           if (r) setCollect(null);
         }}>تسجيل التحصيل</Button></>}>
         {collect && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>

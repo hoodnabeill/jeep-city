@@ -28,7 +28,7 @@ import { fileRoutes } from "./modules/files";
 import { Id } from "./http";
 
 const Issue = z.object({ variantId: z.uuid(), qtyMilli: z.number().int().positive(), reason: z.string().max(500).optional(), lineId: z.uuid().optional(), technicianId: z.uuid().optional() });
-const Adjust = z.object({ variantId: z.uuid(), qtyMilli: z.number().int().refine((n) => n !== 0), reason: z.string().trim().min(3).max(500) });
+const Adjust = z.object({ id: z.uuid().optional(), variantId: z.uuid(), qtyMilli: z.number().int().refine((n) => n !== 0), reason: z.string().trim().min(3).max(500) });
 const Block = z.object({ series: z.literal("work_order"), size: z.number().int().min(1).max(200).default(20) });
 
 export function routes(app: FastifyInstance, db: Db, cfg: Config) {

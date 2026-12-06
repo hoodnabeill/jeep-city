@@ -9,6 +9,7 @@ import type { Db } from "../db/client";
 import { itemCategories, items, itemVariants, packageLines, servicePackages, stockLevels, stockMovements, users } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { move } from "./stock";
+import { once } from "./repeat";
 import { Id, int } from "../http";
 
 const VariantIn = z.object({
@@ -130,7 +131,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     const input = ItemIn.parse(req.body);
     const actor = actorOf(req);
     const id = input.id ?? uuidv7();
-    await db.transaction(async (tx) => {
+    const r = await once(db, actor, items, input.id, async (tx) => {
       const [dup] = await tx.select({ id: items.id }).from(items).where(eq(items.code, input.code));
       if (dup) throw new AppError(409, "code_taken", `الكود ${input.code} مستخدم لصنف آخر.`);
       await tx.insert(items).values({
@@ -144,9 +145,10 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
         if (v.openingQtyMilli) await move(tx, actor, { variantId: vid, qtyMilli: v.openingQtyMilli, kind: "opening", unitCostPt: v.openingCostPt ?? 0, refType: "item", refId: id });
       }
       await audit(tx, actor, "item.create", "item", id, null, input);
-    });
-    reply.status(201);
-    return { id };
+      return { id };
+    }, (row) => ({ id: row.id }));
+    reply.status(r.repeat ? 200 : 201);
+    return r.body;
   });
 
   app.patch("/items/:id", { preHandler: manage }, async (req) => {

@@ -14,6 +14,7 @@ import { cashMovements, employees, salaryPayments, staffEntries } from "../db/sc
 import { AppError, notFound } from "../errors";
 import { Id, int } from "../http";
 import { findEmployee, oneOf, owed } from "./employees";
+import { once } from "./repeat";
 
 /** A salary payment of month m that nobody cancelled (p is its alias). */
 const PAID = (m: string) => sql`p.month = ${m} and p.reversal_of is null and not exists (select 1 from salary_payments r where r.reversal_of = p.id)`;
@@ -28,6 +29,7 @@ const CASH: Partial<Record<(typeof STAFF_KINDS)[number], { sign: 1 | -1; kind: s
 const Month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "الشهر بالشكل 2026-11.");
 // 2026/12, not 2026-12: after Arabic text the bidi algorithm flips a hyphenated month into 12-2026.
 const slash = (m: string) => m.replace("-", "/");
+const egpText = (pt: number) => `${(pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} ج`;
 const lastDay = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
 type Row = Record<string, unknown>;
@@ -104,12 +106,12 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
 
   app.post("/staff/entries", { preHandler: manage }, async (req, reply) => {
     const e = z.object({
-      employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), kind: z.enum(STAFF_KINDS),
+      id: z.uuid().optional(), employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), kind: z.enum(STAFF_KINDS),
       amountPt: int.positive(), at: z.iso.date().optional(), fromCash: z.boolean().default(false), note: z.string().trim().max(300).optional(),
     }).refine(oneOf, "اختار موظف واحد.").parse(req.body);
     const actor = actorOf(req);
-    const id = uuidv7();
-    await db.transaction(async (tx) => {
+    const id = e.id ?? uuidv7();
+    const r = await once(db, actor, staffEntries, e.id, async (tx) => {
       // The file fills all three columns, so the people report and old queries keep working.
       const person = await findEmployee(tx, e);
       const cash = e.fromCash ? CASH[e.kind] : undefined;
@@ -118,24 +120,27 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       await tx.insert(staffEntries).values({ id, employeeId: person.id, userId: person.userId, technicianId: person.technicianId, kind: e.kind, amountPt: e.amountPt, at, fromCash: !!cash, note: e.note ?? null, createdBy: actor.id });
       if (cash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: cash.sign * e.amountPt, kind: cash.kind, refType: "staff_entry", refId: id, note: `${KIND_LABEL[e.kind]}: ${person.name}`, movedAt: at, createdBy: actor.id });
       await audit(tx, actor, `staff.${e.kind}`, "staff_entry", id, null, e);
-    });
-    reply.status(201);
-    return { id };
+      return { id };
+    }, (row) => ({ id: row.id }));
+    reply.status(r.repeat ? 200 : 201);
+    return r.body;
   });
 
   /** Pay one employee's month: everything but the two deductions is recomputed here from the DB. */
   app.post("/staff/salaries", { preHandler: manage }, async (req, reply) => {
     const b = z.object({
-      employeeId: z.uuid(), month: Month, advancePt: int.nonnegative().default(0), debtPt: int.nonnegative().default(0),
+      id: z.uuid().optional(), employeeId: z.uuid(), month: Month, advancePt: int.nonnegative().default(0), debtPt: int.nonnegative().default(0),
       paidAt: z.iso.date().optional(), fromCash: z.boolean().default(true), note: z.string().trim().max(300).optional(),
+      /** The net the screen showed: a stale sheet (or an offline payment) is refused when the live net differs. */
+      netPt: int.optional(),
     }).parse(req.body);
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
-    if (b.month > today.slice(0, 7)) throw new AppError(422, "future_month", "الشهر ده لسه مجاش.");
-    // A future date would count the salary in a later month's profit.
-    if (b.paidAt && b.paidAt > today) throw new AppError(422, "future_date", "تاريخ القبض لسه مجاش.");
     const actor = actorOf(req);
-    const id = uuidv7();
-    const netPt = await db.transaction(async (tx) => {
+    const id = b.id ?? uuidv7();
+    const r = await once(db, actor, salaryPayments, b.id, async (tx) => {
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+      if (b.month > today.slice(0, 7)) throw new AppError(422, "future_month", "الشهر ده لسه مجاش.");
+      // A future date would count the salary in a later month's profit.
+      if (b.paidAt && b.paidAt > today) throw new AppError(422, "future_date", "تاريخ القبض لسه مجاش.");
       const [f] = await tx.select().from(employees).where(and(eq(employees.id, b.employeeId), isNull(employees.archivedAt))).for("update");
       if (!f) throw notFound("الموظف");
       // The sheet hides a stopped file, so a payment to it could not be seen or cancelled there.
@@ -149,6 +154,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const bonusPt = Number(live.bonus), deductionPt = Number(live.deduction);
       const line = salaryLine({ basePt: f.baseSalaryPt, bonusPt, deductionPt, advancePt: b.advancePt, debtPt: b.debtPt, owedPt: Number(live.owed) });
       if (line.error) throw new AppError(422, "bad_salary", line.error);
+      if (b.netPt !== undefined && b.netPt !== line.netPt) throw new AppError(409, "net_changed", `الصافي اتغير: كان ${egpText(b.netPt)} وبقى ${egpText(line.netPt)}. افتح الشيت تاني.`, { sentPt: b.netPt, netPt: line.netPt });
       const at = b.paidAt ? new Date(`${b.paidAt}T12:00:00+02:00`) : new Date();
       const cash = b.fromCash && line.netPt > 0;
       await tx.insert(salaryPayments).values({ id, employeeId: f.id, month: b.month, basePt: f.baseSalaryPt, bonusPt, deductionPt, advancePt: b.advancePt, debtPt: b.debtPt, netPt: line.netPt, paidAt: at, fromCash: cash, note: b.note ?? null, createdBy: actor.id });
@@ -157,10 +163,10 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       // The cash leaves the drawer now, even when the salary is dated back: the open drawer counts it (paidAt stays for profit).
       if (cash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -line.netPt, kind: "salary", refType: "salary_payment", refId: id, note: `مرتب ${slash(b.month)}: ${f.name}`, movedAt: new Date(), createdBy: actor.id });
       await audit(tx, actor, "staff.salary", "salary_payment", id, null, { ...b, basePt: f.baseSalaryPt, bonusPt, deductionPt, netPt: line.netPt });
-      return line.netPt;
-    });
-    reply.status(201);
-    return { id, netPt };
+      return { id, netPt: line.netPt };
+    }, (row) => ({ id: row.id, netPt: row.netPt }));
+    reply.status(r.repeat ? 200 : 201);
+    return r.body;
   });
 
   /** Cancel a payment: a negated row, the cash back, and a debt entry that gives back what the salary took off. One cancel per payment. */

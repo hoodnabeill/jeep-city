@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@jc/ui";
-import { api, ApiError } from "./api";
+import { api, ApiError, isQueued, QUEUED_MESSAGE } from "./api";
 
 /* Any successful write tells every mounted query to reload (small app, few queries on screen). */
 const listeners = new Set<() => void>();
@@ -29,14 +29,15 @@ export function useApi<T>(path: string | null) {
   return { ...state, reload: () => setTick((t) => t + 1) };
 }
 
-/** Run a write, show the Arabic error as a toast, refresh queries on success. Returns null on failure. */
+/** Run a write, show the Arabic error as a toast, refresh queries on success. Returns null on failure. A write kept on this device says so instead of the success message. */
 export function useAction() {
   const toast = useToast();
   return useCallback(async <T,>(fn: () => Promise<T>, okMessage?: React.ReactNode): Promise<T | null> => {
     try {
       const r = await fn();
       invalidateAll();
-      if (okMessage) toast(okMessage, "ok");
+      if (isQueued(r)) toast(QUEUED_MESSAGE, "warn");
+      else if (okMessage) toast(okMessage, "ok");
       return r;
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "حدث خطأ غير متوقع. حاول مرة أخرى.", "bad");

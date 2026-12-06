@@ -3,10 +3,10 @@ import {
   ArrowRight, Bell, KeyRound, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
   Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard,
 } from "lucide-react";
-import { Avatar, Dialog, GRADE_LABEL, Kbd, useDigits, useFmt } from "@jc/ui";
+import { Avatar, Dialog, GRADE_LABEL, Kbd, useDigits, useFmt, When } from "@jc/ui";
 import { api } from "../data/api";
 import { useApi, useLongStayDays, useSetting, qs } from "../data/hooks";
-import { dismissFailure } from "../data/local";
+import { dismissFailure, userName, variantInfo, type Mutation } from "../data/local";
 import { useSyncState } from "../data/sync";
 import type { Customer, Item, LookupHit, StatementRow, Supplier, WorkOrderRow } from "../data/types";
 import { CarPlate } from "../screens/common";
@@ -164,12 +164,23 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
           {menu === "sync" && (
             <div className="pop pop--alerts" role="dialog" aria-label="المزامنة">
               <p className="pop__title">{sync === "offline" ? "يعمل الجهاز بدون اتصال" : "المزامنة"}</p>
-              <p className="hint-line" style={{ padding: "0 16px 10px" }}>{sync === "offline" ? "استقبال السيارات وإضافة البنود وحفظ البيانات يُحفظ على هذا الجهاز ويُرفع تلقائيًا عند عودة الاتصال. البيان يأخذ رقمه عند الرفع." : q.pending ? "جاري رفع التغييرات المحفوظة على هذا الجهاز." : "كل التغييرات مرفوعة."}</p>
-              {q.pending > 0 && <p className="hint-line" style={{ padding: "0 16px 10px" }}><b>{f.n(q.pending)}</b> تغيير بانتظار الرفع.</p>}
+              <p className="hint-line" style={{ padding: "0 16px 10px" }}>{sync === "offline" ? "من غير نت بيتحفظ على الجهاز ويترفع لوحده لما النت يرجع: استقبال العربيات والبنود وصرف القطع والبيانات (البيان بياخد رقمه وقت الرفع)، والجرد (الكتابة والمسح)، والمشتريات والمرتجعات وتسوية الرصيد والأصناف، وتحصيل المديونية ودفعات الموردين وحركات الصندوق والمصروفات وحركات الموظفين وقبض المرتبات وتغيير اسم مستخدم. فتح وإقفال اليومية، وبدء الجرد واعتماده وإلغاؤه، وإلغاء قبض مرتب محتاجين نت. التغيير اللي يترفض بيظهر في «تغيير مرفوض» بالسبب." : q.pending ? "جاري رفع التغييرات المحفوظة على هذا الجهاز." : "كل التغييرات مرفوعة."}</p>
+              {q.waiting.length > 0 && <>
+                <p className="pop__sub">مستني يترفع <span className="num">({f.n(q.waiting.length)})</span></p>
+                <ul className="alerts">
+                  {q.waiting.slice(0, 50).map((m) => (
+                    <li key={m.id} className="alerts__row">
+                      <span style={{ flex: 1, minWidth: 0 }}><b>{m.label}</b>{waitingDetail(m, f) && <> · {waitingDetail(m, f)}</>}<br />
+                        <span className="muted"><When iso={m.createdAt} />{m.userId !== user?.id && userName(m.userId) && <> · {userName(m.userId)}</>}</span></span>
+                    </li>
+                  ))}
+                  {q.waiting.length > 50 && <li className="alerts__row muted">و {f.n(q.waiting.length - 50)} كمان</li>}
+                </ul>
+              </>}
               {q.failed.length > 0 && (
                 <ul className="alerts">
                   {q.failed.map((x) => (
-                    <li key={x.id}><span className="alerts__tag bad">مرفوض</span>
+                    <li key={x.id} className="alerts__row"><span className="alerts__tag bad">مرفوض</span>
                       <span style={{ flex: 1 }}><b>{x.label}</b><br /><span className="muted">{x.message}</span></span>
                       <button type="button" className="link" style={{ border: 0, background: "none", whiteSpace: "nowrap" }} onClick={() => dismissFailure(x.id)}>تم</button>
                     </li>
@@ -239,6 +250,23 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
       </div>
     </header>
   );
+}
+
+/** What a waiting change is about, from its body: an amount, a quantity, a name. */
+function waitingDetail(m: Mutation, f: ReturnType<typeof useFmt>) {
+  const b = (m.body ?? {}) as Record<string, unknown>;
+  const parts: string[] = [];
+  const pt = b.amountPt ?? b.netPt;
+  if (typeof pt === "number") parts.push(`${f.pt(pt)} ج.م`);
+  const qty = b.countedQtyMilli ?? b.qtyMilli;
+  if (typeof qty === "number") {
+    const v = variantInfo(b.variantId as string | undefined);
+    parts.push([v?.name, f.n(qty / 1000), v?.unit].filter(Boolean).join(" "));
+  }
+  if (Array.isArray(b.lines)) parts.push(`${f.n(b.lines.length)} صنف`);
+  const name = b.displayName ?? b.nameAr ?? b.name;
+  if (typeof name === "string") parts.push(name);
+  return parts.join(" · ");
 }
 
 /* ---------- Ctrl+K global search (server-side, Arabic-variant tolerant) ---------- */

@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { Banknote, FileSpreadsheet, Printer } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Money, Panel, Switch, useFmt, useToast } from "@jc/ui";
-import { salaryLine, toPt } from "@jc/core";
+import { salaryLine, toPt, uuidv7 } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
-import { api } from "../data/api";
+import { api, isQueued } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, Link } from "../lib";
 import { downloadCsv, type ReportData } from "./Reports";
@@ -28,6 +28,7 @@ function PayDialog({ row, month, onClose, onSaved }: { row: Row; month: string; 
   const run = useAction();
   const toast = useToast();
   const [d, setD] = useState({ advance: String(row.advancePt / 100), debt: "0", date: today(), note: "", fromCash: true });
+  const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer pays once (phase F)
   const advancePt = d.advance.trim() === "" ? 0 : toPt(d.advance), debtPt = d.debt.trim() === "" ? 0 : toPt(d.debt);
   const line = Number.isFinite(advancePt + debtPt)
     ? salaryLine({ basePt: row.basePt, bonusPt: row.bonusPt, deductionPt: row.deductionPt, advancePt, debtPt, owedPt: row.owedPt })
@@ -37,8 +38,9 @@ function PayDialog({ row, month, onClose, onSaved }: { row: Row; month: string; 
   const badDate = !d.date || d.date > today();
 
   async function pay() {
-    const r = await run(() => api<{ id: string; netPt: number }>("/staff/salaries", { method: "POST", body: { employeeId: row.employeeId, month, advancePt, debtPt, paidAt: d.date, fromCash: d.fromCash, note: d.note.trim() || undefined } }));
+    const r = await run(() => api<{ id: string; netPt: number }>("/staff/salaries", { method: "POST", body: { id: formId, netPt: line.netPt, employeeId: row.employeeId, month, advancePt, debtPt, paidAt: d.date, fromCash: d.fromCash, note: d.note.trim() || undefined } }));
     if (!r) return;
+    if (isQueued(r)) { onSaved(); return; } // kept on this device: the server checks the net when it arrives
     // The server recomputes bonuses and deductions: a movement added after the page loaded changes the net, so say so.
     if (r.netPt === line.netPt) toast(`اتقبض مرتب ${row.name}.`, "ok");
     else toast(<>اتقبض مرتب {row.name} بصافي <Money pt={r.netPt} />، اتغيّر من آخر تحميل.</>, "warn");

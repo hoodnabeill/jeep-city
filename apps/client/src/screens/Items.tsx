@@ -9,7 +9,7 @@ import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Grade, Item, Movement, Variant } from "../data/types";
 import { QrLabel, useLabelSize } from "./Labels";
-import { seesShelfPrice, toPt, toMilli } from "@jc/core";
+import { seesShelfPrice, toPt, toMilli, uuidv7 } from "@jc/core";
 import { SearchTools } from "./SearchTools";
 
 type ItemType = Item["type"];
@@ -89,10 +89,11 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const run = useAction();
   const [d, setD] = useState({ code: item?.code ?? "", nameAr: item?.nameAr ?? "", nameEn: item?.nameEn ?? "", type: item?.type ?? "part" as ItemType, unit: item?.unit ?? "قطعة", location: item?.location ?? "" });
   const [vs, setVs] = useState<VariantDraft[]>(item?.variants.map((v) => ({ id: v.id, grade: v.grade ?? "", price: String((v.sellPricePt ?? 0) / 100), min: String(v.minQtyMilli / 1000), barcode: v.barcode ?? "", opening: "", cost: "" })) ?? [{ grade: "original", price: "", min: "0", barcode: "", opening: "", cost: "" }]);
+  const [formId] = useState(uuidv7); // a new item's id, made when the dialog opens: a retry adds it once (phase F)
   const setV = (i: number, p: Partial<VariantDraft>) => setVs(vs.map((v, k) => (k === i ? { ...v, ...p } : v)));
   const save = async () => {
     const body = {
-      ...d, nameEn: d.nameEn || null, location: d.location || null,
+      ...(item ? {} : { id: formId }), ...d, nameEn: d.nameEn || null, location: d.location || null,
       variants: vs.map((v) => ({
         id: v.id, grade: v.grade || null, sellPricePt: toPt(v.price), minQtyMilli: toMilli(v.min || 0), barcode: v.barcode || null,
         ...(!item && v.opening ? { openingQtyMilli: toMilli(v.opening), openingCostPt: toPt(v.cost || 0) } : {}),
@@ -147,7 +148,7 @@ export function ItemDetail({ id }: { id: string }) {
   const labelSize = useLabelSize();
   const [g, setG] = useState(0);
   const [edit, setEdit] = useState(false);
-  const [adj, setAdj] = useState<{ qty: string; reason: string } | null>(null);
+  const [adj, setAdj] = useState<{ id: string; qty: string; reason: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
   const it = q.data;
   if (!it) return <PageState loading={q.loading} error={q.error} onRetry={q.reload} />;
   const v = it.variants[Math.min(g, it.variants.length - 1)];
@@ -163,7 +164,7 @@ export function ItemDetail({ id }: { id: string }) {
         title={<>{it.nameAr}<span className="lat muted" style={{ fontSize: 18, fontWeight: 600 }}>{it.code}</span></>}
         sub={<>{TYPE_LABEL[it.type]}{it.nameEn && <> · <span className="lat">{it.nameEn}</span></>}</>}
         actions={<>
-          {canAdjust && it.trackStock && <Button icon={<SlidersHorizontal />} onClick={() => setAdj({ qty: "", reason: "" })}>تسوية رصيد</Button>}
+          {canAdjust && it.trackStock && <Button icon={<SlidersHorizontal />} onClick={() => setAdj({ id: uuidv7(), qty: "", reason: "" })}>تسوية رصيد</Button>}
           {canManage && <Button variant="primary" icon={<Pencil />} onClick={() => setEdit(true)}>تعديل</Button>}
         </>} />
       <div className="grid-main-side">
@@ -237,7 +238,7 @@ export function ItemDetail({ id }: { id: string }) {
       {edit && <ItemDialog item={it} onClose={() => setEdit(false)} />}
       <Dialog open={!!adj} onClose={() => setAdj(null)} title={`تسوية رصيد · ${it.nameAr}${v.grade ? ` (${GRADE_LABEL[v.grade]})` : ""}`}
         footer={<><Button onClick={() => setAdj(null)}>رجوع</Button><Button variant="primary" disabled={!adj?.qty || Number(adj.qty) === 0 || (adj?.reason.trim().length ?? 0) < 3} onClick={async () => {
-          const r = await run(() => api("/stock/adjust", { method: "POST", body: { variantId: v.id, qtyMilli: toMilli(adj!.qty), reason: adj!.reason } }), "تمت التسوية وسُجلت في سجل المراجعة.");
+          const r = await run(() => api("/stock/adjust", { method: "POST", body: { id: adj!.id, variantId: v.id, qtyMilli: toMilli(adj!.qty), reason: adj!.reason } }), "تمت التسوية وسُجلت في سجل المراجعة.");
           if (r) setAdj(null);
         }}>حفظ التسوية</Button></>}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>

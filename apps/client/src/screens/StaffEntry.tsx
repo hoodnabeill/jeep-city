@@ -1,7 +1,7 @@
 /** One dialog for every staff money entry (سلفة، مديونية، سداد، مصروف، خصم، حافز): used by السلف والمصروفات and by the employee file. */
 import { useState } from "react";
 import { Button, Dialog, Field, Input, Select, Switch } from "@jc/ui";
-import { toPt } from "@jc/core";
+import { toPt, uuidv7 } from "@jc/core";
 import { api } from "../data/api";
 import { useAction } from "../data/hooks";
 import { useCan } from "../lib";
@@ -38,13 +38,14 @@ const takesCash = (k: Kind) => k === "advance" || k === "repayment" || k === "ex
 export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }: { people: Who[]; who?: string; kind?: Kind; onClose: () => void; onSaved: (at: string) => void }) {
   const canBonus = useCan("bonus.manage");
   const run = useAction();
+  const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer is saved once (phase F)
   const [d, setD] = useState({ who: who ?? (people.find((p) => p.active) ?? people[0])?.employeeId ?? "", kind, amount: "", date: today(), fromCash: takesCash(kind), note: "" });
 
   async function save() {
     const amountPt = toPt(d.amount);
     const r = d.kind === "bonus"
       ? await run(() => api("/bonuses", { method: "POST", body: { employeeId: d.who, amountPt, givenAt: d.date, reason: d.note.trim() || "حافز" } }), "تم تسجيل الحافز.")
-      : await run(() => api("/staff/entries", { method: "POST", body: { employeeId: d.who, kind: d.kind, amountPt, at: d.date, fromCash: takesCash(d.kind) && d.fromCash, note: d.note.trim() || undefined } }), `تم تسجيل ${KIND[d.kind]}.`);
+      : await run(() => api("/staff/entries", { method: "POST", body: { id: formId, employeeId: d.who, kind: d.kind, amountPt, at: d.date, fromCash: takesCash(d.kind) && d.fromCash, note: d.note.trim() || undefined } }), `تم تسجيل ${KIND[d.kind]}.`);
     if (r) onSaved(d.date);
   }
 

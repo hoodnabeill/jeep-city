@@ -5,7 +5,7 @@ import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import type { CashCurrent } from "../data/types";
-import { toPt } from "@jc/core";
+import { toPt, uuidv7 } from "@jc/core";
 
 const KIND: Record<string, string> = {
   statement_payment: "دفعة بيان", debt_payment: "تحصيل مديونية", refund: "رد مبلغ لعميل", expense: "مصروف", supplier_payment: "دفعة لمورد",
@@ -23,8 +23,9 @@ export function CashDrawer() {
   const [closeOpen, setCloseOpen] = useState(false);
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
-  const [exp, setExp] = useState<{ categoryId: string; amount: string; paidBy: string; notes: string } | null>(null);
-  const [mov, setMov] = useState<{ kind: "deposit" | "withdrawal"; amount: string; note: string } | null>(null);
+  // `id`: the form id, made when the dialog opens and kept until a save succeeds, so a retry or a double tap is applied once (phase F).
+  const [exp, setExp] = useState<{ id: string; categoryId: string; amount: string; paidBy: string; notes: string } | null>(null);
+  const [mov, setMov] = useState<{ id: string; kind: "deposit" | "withdrawal"; amount: string; note: string } | null>(null);
   const c = cur.data;
   if (!c) return <PageState loading={cur.loading} error={cur.error} onRetry={cur.reload} />;
   const countedPt = toPt(counted) || 0;
@@ -33,8 +34,8 @@ export function CashDrawer() {
     <div className="stack">
       <PageHead title="صندوق الكاش" sub={c.open ? <>يومية مفتوحة منذ <When iso={c.session.openedAt} /></> : "لا توجد يومية مفتوحة"}
         actions={c.open && <>
-          <Button icon={<Minus />} onClick={() => setExp({ categoryId: cats.data?.[0]?.id ?? "", amount: "", paidBy: "", notes: "" })}>مصروف</Button>
-          <Button icon={<Plus />} onClick={() => setMov({ kind: "deposit", amount: "", note: "" })}>إيداع / سحب</Button>
+          <Button icon={<Minus />} onClick={() => setExp({ id: uuidv7(), categoryId: cats.data?.[0]?.id ?? "", amount: "", paidBy: "", notes: "" })}>مصروف</Button>
+          <Button icon={<Plus />} onClick={() => setMov({ id: uuidv7(), kind: "deposit", amount: "", note: "" })}>إيداع / سحب</Button>
           <Button variant="primary" icon={<Lock />} onClick={() => { setCounted(""); setNote(""); setCloseOpen(true); }}>إقفال اليومية</Button>
         </>} />
 
@@ -109,7 +110,7 @@ export function CashDrawer() {
 
       <Dialog open={!!exp} onClose={() => setExp(null)} title="تسجيل مصروف من الصندوق"
         footer={<><Button onClick={() => setExp(null)}>رجوع</Button><Button variant="primary" disabled={!exp?.amount || !exp.categoryId} onClick={async () => {
-          const r = await run(() => api("/expenses", { method: "POST", body: { categoryId: exp!.categoryId, amountPt: toPt(exp!.amount), paidBy: exp!.paidBy || undefined, notes: exp!.notes || undefined, fromCash: true } }), "سُجل المصروف وخُصم من الصندوق.");
+          const r = await run(() => api("/expenses", { method: "POST", body: { id: exp!.id, categoryId: exp!.categoryId, amountPt: toPt(exp!.amount), paidBy: exp!.paidBy || undefined, notes: exp!.notes || undefined, fromCash: true } }), "سُجل المصروف وخُصم من الصندوق.");
           if (r) setExp(null);
         }}>حفظ المصروف</Button></>}>
         {exp && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
@@ -122,7 +123,7 @@ export function CashDrawer() {
 
       <Dialog open={!!mov} onClose={() => setMov(null)} title="إيداع أو سحب من الصندوق"
         footer={<><Button onClick={() => setMov(null)}>رجوع</Button><Button variant="primary" disabled={!mov?.amount || (mov?.note.trim().length ?? 0) < 2} onClick={async () => {
-          const r = await run(() => api("/cash/movements", { method: "POST", body: { kind: mov!.kind, amountPt: toPt(mov!.amount), note: mov!.note } }), "سُجلت الحركة.");
+          const r = await run(() => api("/cash/movements", { method: "POST", body: { id: mov!.id, kind: mov!.kind, amountPt: toPt(mov!.amount), note: mov!.note } }), "سُجلت الحركة.");
           if (r) setMov(null);
         }}>حفظ</Button></>}>
         {mov && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>

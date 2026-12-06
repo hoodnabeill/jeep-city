@@ -9,7 +9,8 @@ import type { CatalogHit, History, Line, LookupHit, WorkOrder, WorkOrderRow } fr
 
 type Row = Record<string, any>;
 export type Mirror = Record<string, Row[]>;
-export type Mutation = { id: string; method: "POST" | "PATCH" | "PUT" | "DELETE"; path: string; body?: any; createdAt: string; userId: string; label: string };
+/** `tries`: how many pushes the server answered with a 5xx (assumption 12 of phase F). */
+export type Mutation = { id: string; method: "POST" | "PATCH" | "PUT" | "DELETE"; path: string; body?: any; createdAt: string; userId: string; label: string; tries?: number };
 export type Failed = Mutation & { message: string };
 
 let mirror: Mirror = {};
@@ -97,7 +98,15 @@ export async function setPriceScope(canSee: boolean) {
 export const pending = () => outbox;
 export const failures = () => failed;
 export async function enqueue(m: Mutation) { outbox.push(m); await kvSet("outbox", outbox); changed(); }
-export async function settle(done: string[], rejected: { id: string; message: string }[]) {
+/** A change the server failed to save (5xx) this many times goes to the failures, so the ones after it can go on. */
+const MAX_TRIES = 20;
+export async function settle(done: string[], rejected: { id: string; message: string }[], serverFailed: string[] = []) {
+  if (!done.length && !rejected.length && !serverFailed.length) return; // nothing to save: do not write the outbox over another tab's
+  for (const m of outbox) {
+    if (!serverFailed.includes(m.id)) continue;
+    m.tries = (m.tries ?? 0) + 1;
+    if (m.tries >= MAX_TRIES) rejected = [...rejected, { id: m.id, message: "الخادم مقدرش يحفظ التغيير ده." }];
+  }
   const gone = new Set([...done, ...rejected.map((r) => r.id)]);
   failed.push(...rejected.map((r) => ({ ...outbox.find((m) => m.id === r.id)!, message: r.message })));
   outbox = outbox.filter((m) => !gone.has(m.id));
@@ -116,7 +125,12 @@ async function takeNumber() {
 }
 
 const live = (r: Row) => !r.archivedAt;
-const userName = (id?: string | null) => T("users").find((u) => u.id === id)?.displayName ?? null;
+export const userName = (id?: string | null) => T("users").find((u) => u.id === id)?.displayName ?? null;
+/** Name and unit of a variant on this device, for the waiting list. */
+export const variantInfo = (id?: string | null) => {
+  const v = T("itemVariants").find((x) => x.id === id), it = v && T("items").find((x) => x.id === v.itemId);
+  return it ? { name: it.nameAr as string, unit: it.unit as string } : null;
+};
 const techName = (id?: string | null) => T("technicians").find((t) => t.id === id)?.name ?? null;
 
 function vehicleRow(v: Row) {
@@ -227,6 +241,7 @@ export function localGet(path: string): unknown {
   return undefined;
 }
 
+const ID = "[0-9a-f-]{36}";
 const QUEUEABLE: [RegExp, string][] = [
   [/^POST \/customers$/, "عميل جديد"],
   [/^POST \/vehicles$/, "سيارة جديدة"],
@@ -236,11 +251,86 @@ const QUEUEABLE: [RegExp, string][] = [
   [/^PATCH \/work-orders\/[0-9a-f-]{36}\/lines\/[0-9a-f-]{36}$/, "تعديل بند"],
   [/^DELETE \/work-orders\/[0-9a-f-]{36}\/lines\/[0-9a-f-]{36}$/, "حذف بند"],
   [/^POST \/statements$/, "حفظ بيان"],
+  // Phase F: inventory and money writes (each money and stock create carries its form id, so a repeat is applied once).
+  [new RegExp(`^PUT /stock-counts/${ID}/lines$`), "إدخال جرد"],
+  [new RegExp(`^POST /stock-counts/${ID}/scan$`), "إدخال جرد"],
+  [/^POST \/purchases$/, "فاتورة مشتريات"],
+  [/^POST \/purchase-returns$/, "مرتجع مشتريات"],
+  [/^POST \/stock\/adjust$/, "تسوية رصيد"],
+  [/^POST \/items$/, "صنف جديد"],
+  [new RegExp(`^PATCH /items/${ID}$`), "تعديل صنف"],
+  [new RegExp(`^POST /customers/${ID}/payments$`), "دفعة عميل"],
+  [new RegExp(`^POST /suppliers/${ID}/payments$`), "دفعة مورد"],
+  [/^POST \/cash\/movements$/, "حركة خزنة"],
+  [/^POST \/expenses$/, "مصروف"],
+  [/^POST \/staff\/entries$/, "حركة موظف"],
+  [/^POST \/staff\/salaries$/, "قبض مرتب"],
+  [new RegExp(`^PATCH /users/${ID}$`), "تغيير اسم مستخدم"],
 ];
-export const queueLabel = (method: string, path: string) => QUEUEABLE.find(([r]) => r.test(`${method} ${path}`))?.[1];
+/** The queue label, or undefined for a write that needs the server. A user change queues only as a rename (the server replays nothing else). */
+export const queueLabel = (method: string, path: string, body?: unknown) => {
+  if (method === "PATCH" && path.startsWith("/users/") && Object.keys(body ?? {}).join() !== "displayName") return undefined;
+  return QUEUEABLE.find(([r]) => r.test(`${method} ${path}`))?.[1];
+};
+/** A refusal made on this device that the screen handles like the server's (pick_grade, not_found). */
+const refuse = (status: number, code: string, message: string, details?: unknown) => Object.assign(new Error(message), { status, code, details });
+
+/** Add to this device's stock copy (purchase +, return −, adjustment ±). The next pull replaces it with the server's number. */
+function addStock(variantId: string, qtyMilli: number) {
+  const lvl = T("stockLevels").find((s) => s.variantId === variantId);
+  if (lvl) lvl.qtyMilli += qtyMilli; // only existing rows: a made-up row would survive the next pull (it merges by id)
+}
+
+/** Put a counted number on a count sheet, adding the line from the device's items if needed. Null when the device does not know the item. */
+function patchCountLine(sheet: { lines: Row[] }, variantId: string, countedQtyMilli: number) {
+  let line = sheet.lines.find((l) => l.variantId === variantId);
+  if (!line) {
+    const v = T("itemVariants").find((x) => x.id === variantId), it = v && T("items").find((x) => x.id === v.itemId);
+    if (!v || !it) return null;
+    line = { variantId, itemId: it.id, code: it.code, name: it.nameAr, unit: it.unit, location: it.location ?? null, grade: v.grade ?? null, barcode: v.barcode ?? null, inScope: false,
+      systemQtyMilli: T("stockLevels").find((s) => s.variantId === variantId)?.qtyMilli ?? 0, countedQtyMilli: null, diffMilli: null };
+    sheet.lines.push(line);
+  }
+  line.countedQtyMilli = countedQtyMilli;
+  line.diffMilli = countedQtyMilli - line.systemQtyMilli;
+  delete line.diffValuePt; // the value needs the server's cost: shown after sync
+  return line;
+}
+
+/** A count sheet (from the server or the cache) with this device's waiting numbers laid over it, oldest first, until the queue is sent. */
+export function withWaitingCounts<T>(path: string, sheet: T): T {
+  const s = sheet as { status?: string; lines?: Row[] } | undefined;
+  if (!/^\/stock-counts\/[0-9a-f-]{36}$/.test(path) || s?.status !== "open" || !Array.isArray(s.lines)) return sheet;
+  for (const m of outbox) if (m.method === "PUT" && m.path === `${path}/lines`) patchCountLine(s as { lines: Row[] }, m.body.variantId, m.body.countedQtyMilli);
+  return sheet;
+}
+
+/** Patch the cached count sheet (the last one loaded online) with a typed number. */
+async function setCountLine(countId: string, variantId: string, countedQtyMilli: number) {
+  const key = `cache:/stock-counts/${countId}`;
+  const sheet = await kvGet<{ status: string; lines: Row[] }>(key);
+  if (!sheet) throw new Error("افتح الجرد ده مرة والنت شغال، علشان الجهاز يحفظ نسخة منه.");
+  if (sheet.status !== "open") throw new Error("الجرد ده اتقفل.");
+  const line = patchCountLine(sheet, variantId, countedQtyMilli);
+  if (!line) throw refuse(404, "not_found", "الصنف غير موجود في النسخة المحلية على هذا الجهاز.");
+  await kvSet(key, sheet);
+  return line;
+}
+
+/** An offline scan: resolve the code like the server (barcode, then item code; several grades ask for the grade). */
+function scanVariant(code: string) {
+  const byBarcode = T("itemVariants").find((v) => live(v) && v.barcode === code);
+  if (byBarcode) return byBarcode.id as string;
+  const it = T("items").find((i) => live(i) && i.code === code);
+  const vs = it ? T("itemVariants").filter((v) => v.itemId === it.id && live(v)) : [];
+  if (vs.length > 1) throw refuse(409, "pick_grade", "الصنف ده ليه أكتر من جودة: اختاره من البحث أو امسح ملصق الجودة نفسها.",
+    { item: { id: it!.id, code: it!.code, nameAr: it!.nameAr, variants: vs.map((v) => ({ id: v.id, grade: v.grade ?? null, active: v.active !== false })) } });
+  if (!vs.length) throw refuse(404, "not_found", `مفيش صنف بالكود ده: ${code}`);
+  return vs[0].id as string;
+}
 
 /** Apply an offline write to the local copy and return what the server would have answered (marked queued). */
-export async function localWrite(method: string, path: string, body: any, userId: string): Promise<{ body: any; result: any }> {
+export async function localWrite(method: string, path: string, body: any, userId: string): Promise<{ body: any; result: any; method?: "PUT"; path?: string }> {
   const now = new Date().toISOString();
   body = body && typeof body === "object" ? { ...body } : body;
   let m: RegExpMatchArray | null;
@@ -302,6 +392,57 @@ export async function localWrite(method: string, path: string, body: any, userId
     if (w) w.status = "delivered";
     await kvSet("mirror", mirror); changed();
     return { body, result: { id: body.id, number: null, queued: true } };
+  }
+  if ((m = path.match(/^\/stock-counts\/([0-9a-f-]{36})\/(lines|scan)$/))) {
+    // Offline a scan adds to the number this device shows and is sent as a typed number: the last write wins (phase F, assumption 7).
+    let countedQtyMilli = body.countedQtyMilli;
+    if (m[2] === "scan") {
+      const variantId = body.code ? scanVariant(String(body.code).trim()) : body.variantId;
+      // The number shown: this device's newest waiting number for the item, else the cached sheet (a refetch may not have it yet).
+      const waiting = [...outbox].reverse().find((x) => x.method === "PUT" && x.path === `/stock-counts/${m![1]}/lines` && x.body?.variantId === variantId);
+      const sheet = await kvGet<{ lines: Row[] }>(`cache:/stock-counts/${m[1]}`);
+      const shown = waiting?.body.countedQtyMilli ?? sheet?.lines.find((l) => l.variantId === variantId)?.countedQtyMilli ?? 0;
+      countedQtyMilli = Math.max(0, shown + (body.delta ?? 1) * 1000);
+      body = { variantId, countedQtyMilli };
+    }
+    const line = await setCountLine(m[1], body.variantId, countedQtyMilli);
+    changed();
+    return { body, method: "PUT", path: `/stock-counts/${m[1]}/lines`, result: { variantId: line.variantId, countedQtyMilli, systemQtyMilli: line.systemQtyMilli, queued: true } };
+  }
+  if (method === "POST" && (path === "/purchases" || path === "/purchase-returns" || path === "/stock/adjust")) {
+    body.id ??= uuidv7();
+    if (path === "/stock/adjust") addStock(body.variantId, body.qtyMilli);
+    else for (const l of body.lines ?? []) addStock(l.variantId, path === "/purchases" ? l.qtyMilli : -l.qtyMilli);
+    await kvSet("mirror", mirror); changed();
+    return { body, result: { id: body.id, number: null, queued: true } };
+  }
+  if (path === "/items" || (m = path.match(/^\/items\/([0-9a-f-]{36})$/))) {
+    const create = path === "/items";
+    if (create) body.id ??= uuidv7();
+    const id = create ? body.id : m![1];
+    let it = T("items").find((x) => x.id === id);
+    const { variants, ...fields } = body;
+    if (!it) { it = { trackStock: body.type !== "labor", active: true, createdAt: now, ...fields, id } as Row; T("items").push(it); } else Object.assign(it, fields);
+    it.nameKey = searchKey(`${it.nameAr ?? ""} ${it.nameEn ?? ""}`);
+    for (const v of variants ?? []) {
+      v.id ??= uuidv7(); // the same id on the server, so the next pull updates this row instead of adding a second one
+      const { openingQtyMilli, openingCostPt, ...vf } = v;
+      const row = T("itemVariants").find((x) => x.id === v.id);
+      if (row) Object.assign(row, vf); else T("itemVariants").push({ active: true, ...vf, itemId: id, createdAt: now });
+    }
+    await kvSet("mirror", mirror); changed();
+    return { body, result: { id, queued: true } };
+  }
+  if ((m = path.match(/^\/users\/([0-9a-f-]{36})$/))) {
+    const u = T("users").find((x) => x.id === m![1]);
+    if (u) u.displayName = body.displayName;
+    await kvSet("mirror", mirror); changed();
+    return { body, result: { id: m[1], queued: true } };
+  }
+  if (method === "POST" && queueLabel(method, path)) {
+    // Money writes: nothing on this device holds their totals. Balances, the drawer and the salary sheet update after sync.
+    body.id ??= uuidv7();
+    return { body, result: { id: body.id, netPt: body.netPt, queued: true } };
   }
   throw new Error("هذا التغيير يحتاج اتصالًا بالخادم.");
 }

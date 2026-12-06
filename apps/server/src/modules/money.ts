@@ -12,6 +12,7 @@ import {
 import { AppError, notFound } from "../errors";
 import { int } from "../http";
 import { findEmployee, oneOf } from "./employees";
+import { once } from "./repeat";
 
 
 async function openSession(db: Db) {
@@ -63,12 +64,16 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/cash/sessions", { preHandler: cash }, async () => db.select().from(cashSessions).orderBy(desc(cashSessions.openedAt)).limit(60));
 
   app.post("/cash/movements", { preHandler: cash }, async (req, reply) => {
-    const m = z.object({ kind: z.enum(["deposit", "withdrawal"]), amountPt: int.positive(), note: z.string().trim().min(2).max(300) }).parse(req.body);
-    const id = uuidv7();
-    await db.insert(cashMovements).values({ id, amountPt: m.kind === "deposit" ? m.amountPt : -m.amountPt, kind: m.kind, note: m.note, movedAt: new Date(), createdBy: actorOf(req).id });
-    await audit(db, actorOf(req), `cash.${m.kind}`, "cash_movement", id, null, m);
-    reply.status(201);
-    return { id };
+    const m = z.object({ id: z.uuid().optional(), kind: z.enum(["deposit", "withdrawal"]), amountPt: int.positive(), note: z.string().trim().min(2).max(300) }).parse(req.body);
+    const actor = actorOf(req);
+    const id = m.id ?? uuidv7();
+    const r = await once(db, actor, cashMovements, m.id, async (tx) => {
+      await tx.insert(cashMovements).values({ id, amountPt: m.kind === "deposit" ? m.amountPt : -m.amountPt, kind: m.kind, note: m.note, movedAt: new Date(), createdBy: actor.id });
+      await audit(tx, actor, `cash.${m.kind}`, "cash_movement", id, null, m);
+      return { id };
+    }, (row) => ({ id: row.id }));
+    reply.status(r.repeat ? 200 : 201);
+    return r.body;
   });
 
   app.get("/expense-categories", { preHandler: cash }, async () => db.select().from(expenseCategories).where(isNull(expenseCategories.archivedAt)).orderBy(expenseCategories.name));
@@ -88,16 +93,17 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const e = z.object({ id: z.uuid().optional(), categoryId: z.uuid(), amountPt: int.positive(), spentAt: z.iso.datetime().optional(), paidBy: z.string().trim().max(60).optional(), notes: z.string().max(500).optional(), fromCash: z.boolean().default(true), fileId: z.uuid().optional() }).parse(req.body);
     const actor = actorOf(req);
     const id = e.id ?? uuidv7();
-    await db.transaction(async (tx) => {
+    const r = await once(db, actor, expenses, e.id, async (tx) => {
       const [cat] = await tx.select().from(expenseCategories).where(eq(expenseCategories.id, e.categoryId));
       if (!cat) throw notFound("بند المصروف");
       const at = e.spentAt ? new Date(e.spentAt) : new Date();
       await tx.insert(expenses).values({ id, categoryId: e.categoryId, amountPt: e.amountPt, spentAt: at, paidBy: e.paidBy ?? null, notes: e.notes ?? null, fromCash: e.fromCash, fileId: e.fileId ?? null, createdBy: actor.id });
       if (e.fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -e.amountPt, kind: "expense", refType: "expense", refId: id, note: cat.name, movedAt: at, createdBy: actor.id });
       await audit(tx, actor, "expense.create", "expense", id, null, e);
-    });
-    reply.status(201);
-    return { id };
+      return { id };
+    }, (row) => ({ id: row.id }));
+    reply.status(r.repeat ? 200 : 201);
+    return r.body;
   });
 
   app.get("/bonuses", { preHandler: [auth, requirePerm("bonus.manage")] }, async (req) => {
