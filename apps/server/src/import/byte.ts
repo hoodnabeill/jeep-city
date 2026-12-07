@@ -4,15 +4,20 @@
  * items with opening stock, and moves the work-order numbering past Byte's last number.
  * Usage: IMPORT_ADMIN_PASSWORD=... PGLITE_DIR=./.data/byte npm run import:byte -w @jc/server -- <export folder>
  * Add IMPORT_SKIP_ITEMS=1 to leave the inventory empty (items are then entered fresh in the new system).
+ * IMPORT_REPLACE_HISTORY=1 refreshes a live database from a newer Byte copy, in one transaction: it deletes the customers, cars,
+ * work orders, statements and payments, sets all stock to 0, and imports again. Users, employees, technicians, items and settings
+ * stay; part lines link to the existing items by code or name. No admin is created, so no password is needed.
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { count, eq, sql } from "drizzle-orm";
+import { count, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { searchKey, uuidv7 } from "@jc/core";
 import { bootstrap, createUser } from "../bootstrap";
 import { loadConfig } from "../config";
 import { openDb, type Db } from "../db/client";
 import {
+  bonuses, cashMovements, settings, conditionItems, conditionReports, estimateApprovals, intakeMarks, reminders, salesReturnLines, salesReturns, shareTokens,
+  statementRevisions, stockCountLines, stockCounts, syncMutations, workOrderPhotos, workOrderTechnicians,
   customerLedger, customers, docLines, payments, statements, itemCategories, items, itemVariants, numberSeries, odometerReadings, stockLevels, stockMovements,
   technicians, vehicles, warehouses, workOrders,
 } from "../db/schema";
@@ -21,19 +26,20 @@ import { byteTotals, cairoTime, clean, customerKey, localMobile, mapPlate, milli
 type R = Record<string, any>;
 const dir = process.argv[2];
 const password = process.env.IMPORT_ADMIN_PASSWORD;
+const replace = process.env.IMPORT_REPLACE_HISTORY === "1";
 if (!dir) { console.error("Usage: npm run import:byte -- <export folder>"); process.exit(1); }
-if (!password || password.length < 8) { console.error("Set IMPORT_ADMIN_PASSWORD (8+ characters) for the admin user."); process.exit(1); }
+if (!replace && (!password || password.length < 8)) { console.error("Set IMPORT_ADMIN_PASSWORD (8+ characters) for the admin user."); process.exit(1); }
 const read = (name: string): R[] => JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8"));
-const cars = read("cars"), wos = read("workorders").sort((a, b) => a.no - b.no), lines = read("lines"), itemRows = process.env.IMPORT_SKIP_ITEMS ? [] : read("items");
+const cars = read("cars"), wos = read("workorders").sort((a, b) => a.no - b.no), lines = read("lines"), itemRows = process.env.IMPORT_SKIP_ITEMS || replace ? [] : read("items");
 // IMPORT_SKIP_ITEMS=1: start inventory empty. History lines keep their own name, code and price, with no item link.
 
 const cfg = loadConfig();
 if (!cfg.databaseUrl) mkdirSync(cfg.pgliteDir, { recursive: true });
 const { db, close } = await openDb({ databaseUrl: cfg.databaseUrl, dataDir: cfg.pgliteDir });
 const [{ n: existing }] = await db.select({ n: count() }).from(customers);
-if (existing) { console.error("The target database already has customers. The Byte import only runs into an empty database."); process.exit(1); }
+if (existing && !replace) { console.error("The target database already has customers. The Byte import only runs into an empty database."); process.exit(1); }
 await bootstrap(db);
-await createUser(db, { username: process.env.IMPORT_ADMIN_USER ?? "ahmed", displayName: "أحمد الطنطاوي", role: "admin", password });
+if (!replace) await createUser(db, { username: process.env.IMPORT_ADMIN_USER ?? "ahmed", displayName: "أحمد الطنطاوي", role: "admin", password: password! });
 
 const importedAt = new Date();
 const recentFrom = new Date(importedAt.getTime() - 30 * 864e5); // D-76
@@ -92,6 +98,9 @@ for (const r of cars) {
 
 /* ---------- Technicians (names typed on lines) ---------- */
 const techIds = new Map<string, string>();
+// Replace mode: the technicians already here (employees point at them) keep their ids; only new names are added.
+const keptTechs = new Set<string>();
+if (replace) for (const t of await db.select({ id: technicians.id, name: technicians.name }).from(technicians)) { const k = searchKey(t.name); if (!techIds.has(k)) { techIds.set(k, t.id); keptTechs.add(k); } }
 for (const l of lines) { const t = clean(l.tech); if (t && !techIds.has(searchKey(t))) techIds.set(searchKey(t), uuidv7()); }
 const techNames = new Map<string, string>();
 for (const l of lines) { const t = clean(l.tech); if (t) techNames.set(searchKey(t), t); }
@@ -135,6 +144,12 @@ const catIds = new Map<string, string>(), catRows: R[] = [];
 const itemRowsOut: R[] = [], variantRows: R[] = [], moveRows: R[] = [], levelRows: R[] = [];
 const usedCodes = new Set<string>();
 const variantByCode = new Map<string, { itemId: string; variantId: string; name: string }>(), variantByName = new Map<string, { itemId: string; variantId: string; name: string }>();
+// Replace mode: history part lines link to the items already here (first variant per code and per name).
+if (replace) for (const v of await db.select({ variantId: itemVariants.id, itemId: items.id, code: items.code, name: items.nameAr }).from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).where(eq(items.type, "part")).orderBy(itemVariants.createdAt)) {
+  const ref = { itemId: v.itemId, variantId: v.variantId, name: v.name };
+  if (!variantByCode.has(v.code.toUpperCase())) variantByCode.set(v.code.toUpperCase(), ref);
+  if (!variantByName.has(searchKey(v.name))) variantByName.set(searchKey(v.name), ref);
+}
 itemRows.forEach((r, n) => {
   const name = clean(r.name) ?? `صنف ${n + 1}`;
   let code = clean(r.code) ?? clean(r.code2) ?? `BYTE-${n + 1}`;
@@ -220,10 +235,26 @@ const custRows = [...custs.values()].map((c) => ({
 await db.transaction(async (tx) => {
   const t = tx as unknown as Db;
   const ins = async (table: any, rows: R[]) => { for (let i = 0; i < rows.length; i += 500) await t.insert(table).values(rows.slice(i, i + 500)); };
+  if (replace) {
+    // Ledgers are append-only (drizzle/0001_triggers.sql): lift that guard only inside this transaction.
+    const ledgers = ["payments", "customer_ledger", "statement_revisions", "cash_movements", "stock_movements", "bonuses"];
+    for (const l of ledgers) await t.execute(sql.raw(`alter table ${l} disable trigger ${l}_append_only`));
+    // Children first. Stock goes to 0: no levels, no movements, no counts.
+    await t.delete(conditionItems); await t.delete(conditionReports); await t.delete(estimateApprovals); await t.delete(intakeMarks);
+    await t.delete(workOrderPhotos); await t.delete(workOrderTechnicians); await t.delete(salesReturnLines); await t.delete(salesReturns);
+    await t.delete(bonuses).where(isNotNull(bonuses.statementId)); await t.delete(statementRevisions); await t.delete(payments); await t.delete(customerLedger);
+    await t.delete(reminders); await t.delete(docLines); await t.delete(statements); await t.delete(odometerReadings); await t.delete(workOrders);
+    await t.delete(vehicles); await t.delete(customers); await t.delete(shareTokens); await t.delete(syncMutations);
+    await t.delete(cashMovements).where(inArray(cashMovements.kind, ["statement_payment", "debt_payment", "refund"]));
+    await t.delete(stockCountLines); await t.delete(stockCounts); await t.delete(stockMovements); await t.delete(stockLevels);
+    for (const l of ledgers) await t.execute(sql.raw(`alter table ${l} enable trigger ${l}_append_only`));
+    // A new database identity: every PC and phone drops its local copy and downloads the new data (client adoptDb).
+    await t.update(settings).set({ value: uuidv7(), updatedAt: new Date() }).where(eq(settings.key, "system.dbId"));
+  }
   await ins(customers, custRows);
   await ins(customerLedger, custRows.filter((c) => c.openingBalancePt > 0).map((c) => ({ id: uuidv7(), customerId: c.id, amountPt: c.openingBalancePt, kind: "opening", refType: "byte", createdAt: c.createdAt, updatedAt: c.createdAt })));
   await ins(vehicles, vehRows);
-  await ins(technicians, [...techIds].map(([k, id]) => ({ id, name: techNames.get(k)! })));
+  await ins(technicians, [...techIds].filter(([k]) => !keptTechs.has(k) && techNames.has(k)).map(([k, id]) => ({ id, name: techNames.get(k)! })));
   await ins(itemCategories, catRows);
   await ins(items, itemRowsOut);
   await ins(itemVariants, variantRows);
