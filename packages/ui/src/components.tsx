@@ -20,6 +20,15 @@ const ARABIC_INDIC = "٠١٢٣٤٥٦٧٨٩";
 export function localDigits(s: string, digits: Digits) {
   return digits === "arab" ? s.replace(/[0-9]/g, (d) => ARABIC_INDIC[+d]) : s;
 }
+/** The shop's clock: a timestamp from the server (UTC, "...Z") → "2026-10-28T10:30" in Cairo. A plain date or a time with no zone is kept. */
+const CAIRO = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+export function cairoIso(iso: string) {
+  if (!/T\d\d:\d\d.*(Z|[+-]\d\d:?\d\d)$/.test(iso)) return iso;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const p = Object.fromEntries(CAIRO.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
 export function useFmt() {
   const { digits } = useDigits();
   return {
@@ -31,10 +40,10 @@ export function useFmt() {
       return new Intl.NumberFormat("en-US", { numberingSystem: digits, minimumFractionDigits: hasFrac ? 2 : 0, maximumFractionDigits: 2 }).format(pt / 100);
     },
     /** ISO → 2026/10/28 */
-    date: (iso: string) => localDigits(iso.slice(0, 10).replaceAll("-", "/"), digits),
+    date: (iso: string) => localDigits(cairoIso(iso).slice(0, 10).replaceAll("-", "/"), digits),
     /** ISO → 10:30 ص */
     time: (iso: string) => {
-      const [h, m] = iso.slice(11, 16).split(":").map(Number);
+      const [h, m] = cairoIso(iso).slice(11, 16).split(":").map(Number);
       const h12 = h % 12 === 0 ? 12 : h % 12;
       return localDigits(`${h12}:${String(m).padStart(2, "0")}`, digits) + (h < 12 ? " ص" : " م");
     },
