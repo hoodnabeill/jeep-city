@@ -33,7 +33,7 @@ export function PartnersScreen() {
   const pctTotal = (shares ?? []).reduce((a, x) => a + (Number(x.pct) || 0), 0);
 
   return (
-    <div>
+    <div className="bo">
       <PageHead title="الشركاء" sub="صافي الربح الشهري ونصيب كل شريك، والمسحوبات والرصيد المستحق لكل شريك."
         actions={<>
           <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="الشهر" style={{ width: 170 }} />

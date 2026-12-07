@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { DigitsProvider, ToastProvider } from "@jc/ui";
 import "./app.css";
 import "./print/print.css";
+import "./phone/index.css";
 import { App } from "./App";
 import { applyTheme, applyUiScale, SessionProvider } from "./lib";
 import { setUpNativeShell } from "./native";

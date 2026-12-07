@@ -60,7 +60,7 @@ export function ShopCosts() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack bo">
       <PageHead title="مصاريف المحل" sub="الإيجار والكهربا والمياه والأكل والمشروبات وأي بند تاني. كل مصروف بيدخل في ربح شهره."
         actions={<>
           <div className="row" style={{ gap: 4 }}>

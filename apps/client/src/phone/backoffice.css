@@ -1,0 +1,137 @@
+/* Phone layout of the stock, money, staff and admin screens (DESIGN-PHONE.md); every rule inside @media screen and (max-width: 760px). */
+@media screen and (max-width: 760px) {
+  /* ---------- Shared by the backoffice screens (every rule is under .bo, the root of each of them: Home, reception, work orders and statements keep theirs) ---------- */
+  /* Two figures to a row with hairlines between (each cell paints its end and bottom edge; the strip clips the doubled outer ones); an odd last figure takes the full row. */
+  .bo .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; overflow: hidden; background: var(--surface); }
+  .bo .strip[style] { gap: 0 !important; background: var(--surface) !important; } /* shop costs sets its own gap and fill inline */
+  .bo .strip__cell { min-width: 0; padding: 14px 16px; margin: 0 -1px -1px 0; border-inline-start: 0; border-inline-end: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface); }
+  .bo .strip__cell.fin-kpi--net { background: var(--surface-raised); }
+  .bo .strip__value { font-size: 1.4rem; }
+  .bo .strip:not(.rpt-kpis) > .strip__cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .bo .emp-file .strip__cell { margin: 0; border-inline-end: 0; border-bottom: 0; border-inline-start: 1px solid var(--line); }
+  .bo .emp-file .strip__cell:first-child { border-inline-start: 0; }
+  .bo .emp-file .strip > .strip__cell:last-child:nth-child(odd) { grid-column: auto; }
+
+  /* A filter row: search first, then the choices one under the other or side by side, never wider than the screen */
+  .bo .toolbar > .select, .bo .toolbar > .input { flex: 1 1 160px; min-width: 0; }
+  .bo .toolbar > .grow { flex: 1 1 100%; max-width: none; }
+  .bo .seg button { min-width: var(--touch); }
+  /* Segmented filters swipe inside their own row */
+  .bo .seg { scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+  .bo .seg button { scroll-snap-align: start; flex: none; }
+
+  /* A person's or an item's name in a card is a 48px row, not a 30px link */
+  .bo .table td.cell-main > a, .bo .table:not(.cnt-lines) td a.cell-main { display: flex; align-items: center; min-height: var(--touch); }
+  .bo .table td.cell-main > a { text-decoration: none; }
+  /* (Count lines keep their compact two-row card: the item name stays an inline text link there.) */
+  /* A button alone in its cell is the card's foot: full width, no label above it */
+  .bo .table td:has(> .btn)::before { display: none; }
+  .bo .table:not(.cnt-lines) td:has(> .btn--ghost) { grid-column: 1 / -1; display: flex; gap: 8px; }
+  .bo .table:not(.cnt-lines) td:has(> .btn--ghost) > .btn { flex: 1 1 0; justify-content: center; border: 1px solid var(--line-input); }
+  .bo .table:not(.cnt-lines) td:has(> .btn--ghost) > .btn.btn--bad { border-color: var(--bad); }
+  /* Rows that open a file show it: a chevron at the end of the title, pointing the way the page turns (left in RTL) */
+  .bo .table tr.is-clickable[tabindex] > td:first-child { position: relative; padding-inline-end: 28px; }
+  .bo .table tr.is-clickable[tabindex] > td:first-child::after {
+    content: ""; position: absolute; inset-inline-end: 4px; top: 50%; width: 9px; height: 9px; margin-top: -5px;
+    border-left: 2px solid var(--text-subtle); border-bottom: 2px solid var(--text-subtle); transform: rotate(45deg);
+  }
+  .bo .table td .badge { max-width: 100%; }
+
+  /* Report tables are cards: they flow in the page, they do not scroll inside a 560px box (the inline max-height needs !important) */
+  .bo .table-wrap[style*="max-height"] { max-height: none !important; overflow: visible !important; }
+  .bo .panel__body, .bo .panel__body--flush { min-width: 0; }
+  .bo .grid-main-side { grid-template-columns: minmax(0, 1fr); }
+  /* Only one yellow per screen: the floating action. Row and toolbar saves in a count keep their place and read as secondary. */
+  .bo .cnt-lines .btn--primary, .bo .cnt-tools .btn--primary, .bo .cnt-found .btn--primary { background: var(--surface); color: var(--text); border: 1px solid var(--ink); font-weight: 700; }
+
+  /* ---------- Items ---------- */
+  /* Name on top, then the stock (the figure people look for), then price and type, cost and shelf in pairs */
+  .bo .table td.item-name { order: -2; }
+  .bo .table td.item-stock { order: -1; grid-column: 1 / -1; padding-block: 2px; }
+  .bo .table td.item-stock::before { margin-bottom: 4px; }
+  .bo .table td.item-stock .row { gap: 6px 18px; }
+  .bo .table td.item-stock .num { font-size: 1.15rem; }
+  .bo .table td.item-price .money { font-size: 1.05rem; font-weight: 700; }
+
+  /* ---------- Cash drawer ---------- */
+  /* A movement is a ledger card: what happened and the amount on top, then when and who, then the note */
+  .bo .table.cash-moves tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "kind amt" "time by" "note note"; align-items: start; }
+  .bo .table.cash-moves td:nth-child(1) { grid-area: time; font-size: var(--fs-sm); color: var(--text-muted); }
+  .bo .table.cash-moves td:nth-child(2) { grid-area: kind; font-weight: 600; }
+  .bo .table.cash-moves td:nth-child(3) { grid-area: note; }
+  .bo .table.cash-moves td:nth-child(4) { grid-area: by; justify-self: end; font-size: var(--fs-sm); }
+  .bo .table.cash-moves td:nth-child(5) { grid-area: amt; justify-self: end; font-size: 1.15rem; }
+  .bo .table.cash-moves td:nth-child(1)::before, .table.cash-moves td:nth-child(2)::before, .table.cash-moves td:nth-child(4)::before, .table.cash-moves td:nth-child(5)::before { display: none; }
+  /* The opening form: field and button stack, full width */
+  .bo .panel form.row { align-items: stretch !important; }
+  .bo .panel form.row > * { flex: 1 1 100%; }
+  .bo .panel form.row .input { width: 100% !important; }
+  .bo .odo { gap: 0; }
+  .bo .odo > div + div { border-inline-start: 0; border-top: 1px solid var(--line); }
+
+  /* ---------- Staff, salaries, users ---------- */
+  .bo.sal .table td:last-child { grid-column: 1 / -1; }
+  .bo.sal .table td:last-child .btn { width: 100%; justify-content: center; border: 1px solid var(--line-input); }
+
+  /* ---------- Activity ---------- */
+  /* The «أمر شغل» / «عميل» link is a 48px secondary button at the card foot */
+  .bo .table td:has(> .act-link) { grid-column: 1 / -1; order: 9; }
+  .bo .table td:has(> .act-link)::before { display: none; }
+  .act-link {
+    display: flex; align-items: center; justify-content: center; min-height: var(--touch); border: 1px solid var(--line-input);
+    background: var(--surface); color: var(--text); font-weight: 600; text-decoration: none;
+  }
+  .act-link:active { background: var(--surface-hover); }
+
+  /* ---------- Settings ---------- */
+  /* The section nav is a swipe row of 48px buttons; the next one peeks in from the edge */
+  .settings__nav { scroll-snap-type: x proximity; overscroll-behavior-x: contain; padding-block: 2px; margin-inline: -16px; padding-inline: 16px; }
+  .settings__nav button { scroll-snap-align: start; display: inline-flex; align-items: center; gap: 8px; padding-inline: 14px; white-space: nowrap; }
+  .settings__nav button svg { width: 18px; height: 18px; flex: none; }
+  .settings__nav button[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
+  /* The section's save button stays above the tab bar while its form scrolls */
+  .settings .panel__foot {
+    position: sticky; bottom: calc(var(--tabbar-h) + var(--safe-b)); z-index: 5; flex-wrap: wrap; padding: 10px 16px; background: var(--surface-raised);
+  }
+  .settings .panel__foot .btn { flex: 1 1 140px; justify-content: center; }
+  /* A section with two forms keeps one yellow: the last panel's save. The earlier panels' saves read as secondary and scroll with their panel. */
+  .settings .stack > .panel:not(:last-child) .panel__foot { position: static; }
+  .settings .stack > .panel:not(:last-child) .panel__foot .btn--primary { background: var(--surface); color: var(--text); border: 1px solid var(--ink); font-weight: 700; }
+  .settings .panel__foot .btn--primary[disabled] { opacity: 1; background: var(--surface-sunken); color: var(--text-subtle); border: 1px solid var(--line); }
+  .settings input[type="color"] { width: var(--touch); height: var(--touch); padding: 2px; }
+
+  /* ---------- Count detail ---------- */
+  /* The scan bar is the one thing that stays in view; the lines scroll under it */
+  .cnt-scan { padding: 6px 8px; }
+  .cnt-scan .input--lg { height: var(--touch); font-size: 1.05rem; }
+  .cnt-tools { gap: 8px; }
+  .cnt-tools .input { flex: 1 1 100%; }
+  .cnt-found__qty { width: 128px; }
+  .cnt-last { gap: 10px; }
+  .cnt-last__name { display: flex; align-items: center; min-height: var(--touch); }
+
+  /* ---------- Reports ---------- */
+  .rpt-kpis .strip__cell { align-content: start; }
+  .rpt-kpis .rpt-kpi--lead .strip__value { font-size: 1.7rem; }
+  .rpt .table td.cell-main { font-size: 1rem; }
+  /* The daily bar chart fits the width; its day labels thin out instead of overflowing */
+  .bars, .bars__x { max-width: 100%; }
+  .fin-cols { gap: 0; }
+  .fin-card { margin-bottom: 16px; }
+
+  /* ---------- Sign in and change password ---------- */
+  .login { display: flex; flex-direction: column; min-height: 100dvh; }
+  .login__brand {
+    flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px;
+    padding: calc(14px + var(--safe-t)) max(20px, var(--safe-r)) 14px max(20px, var(--safe-l));
+  }
+  .login__brand img { width: 56px; height: auto; flex: none; }
+  .login__brand h2 { font-size: 0.98rem; line-height: 1.45; max-width: none; }
+  .login__brand p { margin-top: 2px; font-size: 0.8rem; }
+  .login__place { display: none; }
+  .login__form { flex: 1 1 auto; justify-content: flex-start; gap: 18px; padding: 20px max(20px, var(--safe-r)) calc(24px + var(--safe-b)) max(20px, var(--safe-l)); }
+  .login__form h1 { font-size: 1.4rem; }
+  .login__user { min-height: var(--touch); }
+  .login__form button.link { min-height: var(--touch); padding-inline: 4px; }
+  .login__form .btn--ghost { border: 1px solid var(--line-input); }
+}

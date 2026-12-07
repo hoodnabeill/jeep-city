@@ -35,7 +35,7 @@ export function CashDrawer() {
   const countedPt = toPt(counted) || 0;
   const diff = c.open && counted ? countedPt - c.expectedPt : 0;
   return (
-    <div className="stack">
+    <div className="stack bo">
       <PageHead title="صندوق الكاش" sub={c.open ? <>يومية مفتوحة منذ <When iso={c.session.openedAt} /></> : "لا توجد يومية مفتوحة"}
         actions={c.open && <>
           <Button icon={<Minus />} onClick={() => setExp({ id: uuidv7(), categoryId: cats.data?.[0]?.id ?? "", amount: "", paidBy: "", notes: "" })}>مصروف</Button>
@@ -60,7 +60,7 @@ export function CashDrawer() {
           </div>
           <Panel title="حركات اليومية" flush>
             {c.movements.length ? (
-              <div className="table-wrap"><table className="table">
+              <div className="table-wrap"><table className="table cash-moves">
                 <thead><tr><th>الوقت</th><th>الحركة</th><th>ملاحظة</th><th>بواسطة</th><th className="num">المبلغ</th></tr></thead>
                 <tbody>
                   {c.movements.map((m) => (

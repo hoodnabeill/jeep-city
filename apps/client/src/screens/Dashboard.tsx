@@ -52,7 +52,7 @@ export function Dashboard() {
       <section aria-labelledby="board-title">
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
           <h2 className="section-title" id="board-title" style={{ margin: 0 }}>السيارات في الورشة</h2>
-          <Link to="/reception" className="link" style={{ fontSize: "var(--fs-sm)" }}>كل أوامر الشغل</Link>
+          <Link to="/reception" className="link dash-more" style={{ fontSize: "var(--fs-sm)" }}>كل أوامر الشغل</Link>
         </div>
         <div className="board">
           {([["جاري الشغل", open], ["جاهز للتسليم", ready], ["آخر ما تم تسليمه", delivered.data ?? []]] as const).map(([title, list]) => (
@@ -68,7 +68,7 @@ export function Dashboard() {
       </section>
 
       <div className="grid-2">
-        <Panel title="أحدث البيانات" flush actions={<Link to="/statements" className="link" style={{ fontSize: "var(--fs-sm)" }}>كل البيانات</Link>}>
+        <Panel title="أحدث البيانات" flush actions={<Link to="/statements" className="link dash-more" style={{ fontSize: "var(--fs-sm)" }}>كل البيانات</Link>}>
           <table className="table table--compact">
             <thead><tr><th>البيان</th><th>العميل</th><th className="hide-sm">السيارة</th><th className="num">المطلوب</th><th>الحالة</th></tr></thead>
             <tbody>

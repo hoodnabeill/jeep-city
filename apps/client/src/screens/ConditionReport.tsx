@@ -56,7 +56,7 @@ export function ConditionReport({ id }: { id: string }) {
             </tbody>
           </table>
         </Panel>
-        <aside className="sticky-side stack">
+        <aside className="sticky-side stack cond-side">
           <div className="doc-head__car" style={{ border: "1px solid var(--line)" }}>
             <CarPlate v={v} size="lg" />
             <span className="model lat">{carName(v)}</span>

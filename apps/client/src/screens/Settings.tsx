@@ -31,7 +31,7 @@ export function SettingsScreen() {
   const [sec, setSec] = useState<Sec>("shop");
   const s = useApi<Settings>("/settings");
   return (
-    <div>
+    <div className="bo">
       <PageHead title="الإعدادات" sub="كل ما يتغير في الورشة يتعدل من هنا، بدون تعديل في البرنامج. كل قسم يُحفظ بزره." />
       <div className="settings">
         <nav className="settings__nav" aria-label="أقسام الإعدادات">
@@ -277,7 +277,7 @@ function PermissionSwitches({ value, onChange }: { value: Action[]; onChange: (v
 
 /** The Users section of the home screen (moved out of Settings). */
 export function UsersScreen() {
-  return <div><UsersSec /></div>;
+  return <div className="bo"><UsersSec /></div>;
 }
 
 function UsersSec() {

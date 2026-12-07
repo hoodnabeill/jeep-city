@@ -21,7 +21,7 @@ export function Statements() {
   const rows = (list.data ?? []).filter((s) => st === "all" || st === "cancelled" || (s.status === "final" && (st === "paid" ? s.paidPt >= s.amountDuePt : s.paidPt < s.amountDuePt)));
   const total = rows.filter((s) => s.status !== "cancelled").reduce((a, s) => a + s.amountDuePt, 0);
   return (
-    <div>
+    <div className="stm">
       <PageHead title="بيانات العملاء" sub={capped
         ? <>آخر {f.n(rows.length)} بيان · إجمالي البيانات المعروضة <Money pt={total} /> · ابحث برقم البيان أو العميل أو اللوحة لأي بيان أقدم</>
         : <>{f.n(rows.length)} بيانات · إجمالي البيانات المعروضة <Money pt={total} /></>}
@@ -40,11 +40,11 @@ export function Statements() {
                 <tr key={s.id} className="is-clickable" tabIndex={0} onClick={() => go(`/statements/${s.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/statements/${s.id}`)}>
                   <td className="num" style={{ textAlign: "right", fontWeight: 700 }}>{s.kind !== "statement" && <span className="muted" style={{ fontFamily: "var(--font-ar)", fontWeight: 600, fontSize: 12 }}>{s.kind === "byte" ? "بايت" : "بيع مباشر"} </span>}{f.s(s.number)}</td>
                   <td className="num" style={{ textAlign: "right" }}>{f.date(s.date)}</td>
-                  <td className="num" style={{ textAlign: "right" }}>{s.workOrderNumber ? f.s(s.workOrderNumber) : "—"}</td>
+                  <td className="num hide-sm" style={{ textAlign: "right" }}>{s.workOrderNumber ? f.s(s.workOrderNumber) : "—"}</td>
                   <td className="cell-main">{s.customer.name}</td>
                   <td>{s.vehicle && <CarPlate v={s.vehicle} />}</td>
-                  <td>{s.by}</td>
-                  <td><span className="row" style={{ gap: 4 }}>{s.methods.map((m) => <Badge key={m} tone={isCredit(m) ? "warn" : "neutral"}>{label(m)}</Badge>)}</span></td>
+                  <td className="hide-sm">{s.by}</td>
+                  <td className="hide-sm"><span className="row" style={{ gap: 4 }}>{s.methods.map((m) => <Badge key={m} tone={isCredit(m) ? "warn" : "neutral"}>{label(m)}</Badge>)}</span></td>
                   <td className="num"><Money pt={s.amountDuePt} cur={false} /></td>
                   <td className="num"><Money pt={s.paidPt} cur={false} /></td>
                   <td>{s.status === "cancelled" ? <Badge tone="bad">ملغي</Badge> : s.paidPt >= s.amountDuePt ? <Badge tone="ok">مدفوع</Badge> : <Badge tone="warn">متبقي <Money pt={s.amountDuePt - s.paidPt} cur={false} /></Badge>}</td>

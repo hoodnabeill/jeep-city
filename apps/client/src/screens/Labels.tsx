@@ -88,7 +88,7 @@ export function LabelMaker() {
   };
   const total = sel.reduce((a, r) => a + r.copies, 0);
   return (
-    <div className="stack">
+    <div className="stack bo">
       <PageHead back={{ to: "/items", label: "الأصناف والأرصدة" }} title="ملصقات الأصناف" sub={`مقاس الملصق ${f.n(size.w)}×${f.n(size.h)} مم · يتغير من الإعدادات ← الأجهزة والطباعة`}
         actions={<Button variant="primary" icon={<Printer />} disabled={!total || busy} onClick={async () => {
           // Items without a barcode get one now, so every QR is plain ASCII that any scanner types back.

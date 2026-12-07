@@ -106,7 +106,7 @@ export function StaffSalaries() {
   }
 
   return (
-    <div className="sal">
+    <div className="sal bo">
       <PageHead title="المرتبات" sub="كشف مرتبات الشهر: الأساسي والحوافز والخصومات وخصم السلف، والصافي اللي بيخرج من الخزنة."
         actions={<>
           <Input type="month" className="sal__month" max={thisMonth} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="الشهر" />

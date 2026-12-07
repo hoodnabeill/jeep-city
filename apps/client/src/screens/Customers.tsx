@@ -27,7 +27,7 @@ export function Customers() {
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
   return (
-    <div>
+    <div className="cust">
       <PageHead title="العملاء والسيارات" sub={total > rows.length ? <>آخر {f.n(rows.length)} عميل زاروا الورشة من {f.n(total)} · ابحث بالاسم أو الموبايل أو اللوحة أو الشاسيه</> : <>{f.n(total)} عميل</>}
         actions={<Button variant="primary" icon={<UserPlus />} onClick={() => setNewOpen(true)}>عميل جديد</Button>} />
       <div className="toolbar">
@@ -203,7 +203,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
 
       {seeBalance && !!ledger.data?.length && (
         <Panel title="كشف حساب العميل" flush>
-          <table className="table table--compact">
+          <table className="table table--compact table--ledger">
             <thead><tr><th>التاريخ</th><th>الحركة</th><th className="num">المبلغ</th><th className="num">الرصيد</th></tr></thead>
             <tbody>
               {ledger.data.map((r, i) => (

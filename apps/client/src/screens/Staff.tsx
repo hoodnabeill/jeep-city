@@ -36,7 +36,7 @@ export function StaffMoney() {
   const people = s.data?.people ?? [];
 
   return (
-    <div>
+    <div className="bo">
       <PageHead title="السلف والمصروفات والمديونيات" sub="اللي على كل موظف للمحل، وحركات الشهر: سلف ومديونيات وسداد ومصروفات وخصومات وحوافز."
         actions={<>
           <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="الشهر" style={{ width: 170 }} />
@@ -80,7 +80,7 @@ export function StaffMoney() {
 
 export function StaffAttendance() {
   return (
-    <div>
+    <div className="bo">
       <PageHead title="الحضور والانصراف" sub="حضور وانصراف المهندسين والفنيين من جهاز البصمة." />
       <EmptyState icon={<Fingerprint />} title="مستني جهاز البصمة"
         body="أول ما جهاز البصمة يتركّب على شبكة المحل، الحضور والانصراف هيتسجلوا هنا لوحدهم: مين جه، مين اتأخر، مين غاب، والساعات الإضافية لكل موظف." />

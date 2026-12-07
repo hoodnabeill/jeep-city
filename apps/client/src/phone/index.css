@@ -1,0 +1,4 @@
+/* Vite dev resolves the first "./" @import here against apps/client (ENOENT), so foundation goes through ../phone/. */
+@import "../phone/foundation.css";
+@import "./reception.css";
+@import "./backoffice.css";

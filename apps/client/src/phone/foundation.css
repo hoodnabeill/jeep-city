@@ -1,0 +1,167 @@
+/* ==========================================================================
+   Phone foundation (DESIGN-PHONE.md): tokens and the shell for screens up to 760px wide.
+   It loads after app.css and overrides its phone rules from later in the cascade, with the
+   same selectors, so equal specificity plus later order wins. "screen" keeps every print as it is.
+   Glass only on floating chrome (top bar, sub-tabs, tab bar, sheet heads); lists stay solid.
+   ========================================================================== */
+@media screen and (max-width: 760px) {
+  :root {
+    /* Touch: every control is at least 48 x 48 */
+    --touch: 48px;
+    --control-h: 48px;
+    --control-h-sm: 48px;
+    --fab-h: 56px;
+    /* Glass materials; each has a solid fallback below */
+    --glass-bar: rgb(255 255 255 / 0.88);
+    --glass-nav: rgb(11 11 11 / 0.9);
+    --glass-blur: blur(20px) saturate(160%);
+    /* Motion */
+    --t-press: 120ms;
+    --t-sheet: 280ms;
+    --t-page: 220ms;
+    --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+    /* Safe areas */
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-l: env(safe-area-inset-left, 0px);
+    --safe-r: env(safe-area-inset-right, 0px);
+  }
+  :root[data-theme="dark"] { --glass-bar: rgb(26 25 21 / 0.88); }
+
+  /* A focused field never hides under the top bar or the tab bar */
+  html { scroll-padding-block: calc(var(--appbar-h) + var(--safe-t) + 56px) calc(var(--tabbar-h) + var(--safe-b) + 16px); }
+
+  /* ---------- Top app bar: paper glass ---------- */
+  .topbar {
+    padding-left: max(4px, var(--safe-l)); padding-right: max(4px, var(--safe-r));
+    background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+  /* Six 48px controls leave the title about 108px: «الاستقبال» fits, longer names end in an ellipsis (the page title below repeats them) */
+  .appbar__title { padding-inline: 4px; }
+  .topbar > :not(.appbar__title) { flex-shrink: 0; } /* only the title gives way */
+  /* The screen-size setting zooms the page (125-140%), so the bar can be under 300 CSS px wide: it sizes itself. */
+  .topbar { container: appbar / inline-size; }
+  /* Narrow bar: voice search moves to the search sheet (two taps), then the controls may shrink before the bar scrolls sideways. */
+  @container appbar (max-width: 340px) { .topbar__mic { display: none; } }
+  @container appbar (max-width: 250px) { .topbar > :not(.appbar__title) { flex-shrink: 1; } }
+  .search-trigger { width: var(--touch); height: var(--touch); }
+  .sync { width: var(--touch); height: var(--touch); }
+  .user-btn { height: var(--touch); min-width: var(--touch); padding: 0 6px; justify-content: center; }
+  .icon-btn, .icon-btn--sm { width: var(--touch); height: var(--touch); }
+  .search-tools .icon-btn { width: var(--touch); height: var(--touch); }
+  .input-group:has(.search-tools) > .input { padding-inline-end: 112px; }
+
+  /* ---------- Sub-tabs: the section's pages, same glass as the bar above ---------- */
+  .subtabs { background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+  .subtabs a { height: var(--touch); }
+
+  /* ---------- Bottom tab bar: Brand Black glass ---------- */
+  .tabbar {
+    padding-left: var(--safe-l); padding-right: var(--safe-r);
+    background: var(--glass-nav); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+
+  /* ---------- Page: clear of the side insets; the bottom padding already clears tab bar + floating action ---------- */
+  .page { padding-left: max(16px, var(--safe-l)); padding-right: max(16px, var(--safe-r)); view-transition-name: page; }
+
+  /* ---------- Floating action: 56px, above the tab bar and the home indicator ---------- */
+  .page-head__actions .btn--primary { height: var(--fab-h); }
+  /* The floating actions set their own drop shadow; keep the keyboard focus ring (Bluetooth keyboards, scanners) on top of it */
+  .page-head__actions .btn--primary:focus-visible, .wo-bar__actions > .btn--primary:focus-visible, .intake .pay > .btn--primary:first-child:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--on-yellow), inset 0 0 0 4px var(--jc-yellow), 0 10px 28px -8px rgb(11 11 11 / 0.35);
+  }
+
+  /* ---------- Controls at 48px ---------- */
+  .btn:not(.btn--lg) { --btn-h: var(--touch); }
+  .seg button, .seg--sm button { height: var(--touch); }
+  .chip { min-height: var(--touch); }
+  .tabs button { height: var(--touch); }
+  .settings__nav button { height: var(--touch); }
+  .switch { min-height: var(--touch); }
+  .copy-btn { inline-size: var(--touch); block-size: var(--touch); }
+  .plate-key { min-width: var(--touch); height: var(--touch); }
+  .menu__item { height: var(--touch); }
+  .toast__action { min-height: var(--touch); }
+  .ui-scale__opt { min-height: var(--touch); }
+
+  /* ---------- Bottom sheets (dialogs): handle, glass head, solid body, foot above the home indicator ---------- */
+  .dialog { background: transparent; box-shadow: 0 -12px 32px -12px rgb(11 11 11 / 0.35); }
+  .dialog__head {
+    position: relative; padding: 22px 16px 12px; border-bottom: 1px solid var(--line);
+    background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+  .dialog__head::before {
+    content: ""; position: absolute; top: 8px; inset-inline: 0; margin-inline: auto; width: 36px; height: 4px; background: var(--line-strong);
+  }
+  .dialog__title { font-size: var(--fs-lg); }
+  .dialog__body { background: var(--surface); }
+  .dialog__foot { padding: 12px 16px calc(12px + var(--safe-b)); }
+  /* Transform only: opacity under 1 would cut the head's glass off while the sheet rises */
+  .dialog[open] { animation: phone-sheet-in var(--t-sheet) var(--ease-sheet); }
+  .dialog::backdrop { animation: phone-fade-in var(--t-sheet) var(--ease-out); }
+
+  /* ---------- Top-bar popovers (sync, alerts, user): a top sheet under the bar, handle at its foot ---------- */
+  .topbar .pop {
+    max-height: min(70dvh, calc(100dvh - var(--appbar-h) - var(--safe-t) - var(--tabbar-h) - var(--safe-b) - 16px));
+    box-shadow: var(--shadow-dialog); animation: phone-drop-in var(--t-sheet) var(--ease-sheet);
+  }
+  .topbar .pop::after {
+    content: ""; position: sticky; bottom: 0; display: block; height: 20px;
+    background: linear-gradient(var(--line-strong), var(--line-strong)) center / 36px 4px no-repeat, var(--surface);
+  }
+  .topbar .pop__title {
+    position: sticky; top: 0; z-index: 1; padding-block: 14px 10px;
+    background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+  .pop__item { height: var(--touch); }
+  .pop__more { display: flex; align-items: center; min-height: var(--touch); padding-block: 0; }
+  .topbar .pop button.link { min-width: var(--touch); min-height: var(--touch); }
+
+  /* ---------- Toasts, empty and loading states ---------- */
+  .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px); }
+  /* With a floating action on the page the toast sits above it, never over it */
+  body:has(.page-head__actions .btn--primary) .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + var(--fab-h) + 28px); }
+  .empty { padding: 32px 16px; }
+
+  /* ---------- Press feedback: on touch-down, 120ms ---------- */
+  .btn { transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast), color var(--t-fast), transform var(--t-press) var(--ease-out); }
+  .icon-btn, .chip, .seg button, .search-trigger, .sync, .user-btn, .pop__item, .subtabs a, .tabbar__icon {
+    transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast), transform var(--t-press) var(--ease-out);
+  }
+  .btn:active:not([disabled]), .icon-btn:active:not([disabled]), .chip:active, .seg button:active,
+  .search-trigger:active, .sync:active, .user-btn:active, .pop__item:active, .subtabs a:active, .tabbar__item:active .tabbar__icon { transform: scale(0.96); }
+  .home-tile:active, .car-tile:active, .today__cell:active { background: var(--surface-hover); }
+
+  /* ---------- Page change: the page rises 12px and fades in; the bars stay put ---------- */
+  ::view-transition-old(page) { animation: phone-fade-out var(--t-fast) var(--ease-out) both; }
+  ::view-transition-new(page) { animation: phone-page-in var(--t-page) var(--ease-out) both; }
+  ::view-transition-group(page) { animation-duration: var(--t-page); }
+
+  @keyframes phone-sheet-in { from { transform: translateY(100%); } }
+  @keyframes phone-drop-in { from { transform: translateY(-16px); } }
+  @keyframes phone-fade-in { from { opacity: 0; } }
+  @keyframes phone-fade-out { to { opacity: 0; } }
+  @keyframes phone-page-in { from { opacity: 0; transform: translateY(12px); } }
+
+  /* ---------- Solid fallbacks: no backdrop-filter, or the user asked for less transparency or more contrast ---------- */
+  @supports not (backdrop-filter: blur(1px)) {
+    .topbar, .subtabs, .dialog__head, .topbar .pop__title { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .tabbar { background: var(--jc-black); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .topbar, .subtabs, .dialog__head, .topbar .pop__title { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .tabbar { background: var(--jc-black); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+
+  /* ---------- Reduced motion: sheets appear in place, no press scale, no page slide ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    .dialog[open], .dialog::backdrop, .topbar .pop { animation: none; }
+    .btn { transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast), color var(--t-fast); }
+    .icon-btn, .chip, .seg button, .search-trigger, .sync, .user-btn, .pop__item, .subtabs a, .tabbar__icon {
+      transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+    }
+    .btn:active:not([disabled]), .icon-btn:active:not([disabled]), .chip:active, .seg button:active,
+    .search-trigger:active, .sync:active, .user-btn:active, .pop__item:active, .subtabs a:active, .tabbar__item:active .tabbar__icon { transform: none; }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  }
+}

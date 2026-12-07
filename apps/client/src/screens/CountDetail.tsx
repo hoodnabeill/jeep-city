@@ -76,11 +76,9 @@ export function StockCountDetail({ id }: { id: string }) {
 }
 
 function CountSheet({ id, d }: { id: string; d: Count }) {
-  const f = useFmt();
   const run = useAction();
   const toast = useToast();
   const canApprove = useCan("stockCount.approve");
-  const seeCost = useCan("cost.view");
   const [last, setLast] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [shelf, setShelf] = useState("");
@@ -102,7 +100,7 @@ function CountSheet({ id, d }: { id: string; d: Count }) {
   const excel = () => { const day = d.createdAt.slice(0, 10); downloadCsv(countReport(d), day, open ? cairoDay() : (d.approvedAt ?? d.createdAt).slice(0, 10)); };
 
   return (
-    <div className="stack cnt">
+    <div className="stack cnt bo">
       <PageHead back={{ to: "/stock-counts", label: "الجرد" }} title={<>جرد: {d.note}</>}
         sub={<>
           <Badge tone={STATUS[d.status].tone} dot>{STATUS[d.status].label}</Badge> · {scopeText(d)} · {d.createdByName ? <>بدأه {d.createdByName}</> : "بدأ"} <When iso={d.createdAt} />

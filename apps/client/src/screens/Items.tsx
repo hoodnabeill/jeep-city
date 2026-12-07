@@ -52,7 +52,7 @@ export function Items() {
   const list = useApi<Item[]>(`/items?${qs({ q: q.trim() || undefined, type: type === "all" ? undefined : type, low: low ? "1" : undefined, location: shelf || undefined })}`);
   const rows = list.data ?? [];
   return (
-    <div>
+    <div className="bo">
       <PageHead title="الأصناف والأرصدة" sub={list.data ? <>{f.n(rows.length)} صنف في هذه القائمة · مخزن رئيسي واحد</> : "مخزن رئيسي واحد"}
         actions={<><Button icon={<QrCode />} onClick={() => go("/labels")}>ملصقات الأصناف</Button>{canManage && <Button variant="primary" icon={<Plus />} onClick={() => setNewOpen(true)}>صنف جديد</Button>}</>} />
       <div className="toolbar">
@@ -77,9 +77,9 @@ export function Items() {
             <tbody>
               {rows.map((i) => (
                 <tr key={i.id} className="is-clickable" tabIndex={0} onClick={() => go(`/items/${i.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/items/${i.id}`)}>
-                  <td><span className="cell-main">{i.nameAr}</span><span className="cell-sub"><span className="lat">{i.code}</span>{i.nameEn && <> · <span className="lat">{i.nameEn}</span></>}</span></td>
-                  <td>{TYPE_LABEL[i.type]}</td>
-                  <td>
+                  <td className="item-name"><span className="cell-main">{i.nameAr}</span><span className="cell-sub"><span className="lat">{i.code}</span>{i.nameEn && <> · <span className="lat">{i.nameEn}</span></>}</span></td>
+                  <td className="item-type">{TYPE_LABEL[i.type]}</td>
+                  <td className="item-stock">
                     {!i.trackStock ? <span className="subtle">خدمة</span> : (
                       <span className="row" style={{ gap: 8 }}>
                         {i.variants.map((v) => (
@@ -92,9 +92,9 @@ export function Items() {
                       </span>
                     )}
                   </td>
-                  {seePrice && <td className="num">{i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.sellPricePt ?? 0} cur={false} />{i.type === "oil" && <span className="money__cur">/لتر</span>}</span>)}</td>}
-                  {seeCost && <td className="num muted">{i.trackStock ? i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.avgCostPt ?? 0} cur={false} /></span>) : "—"}</td>}
-                  <td className="lat muted">{i.location ?? "—"}</td>
+                  {seePrice && <td className="num item-price">{i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.sellPricePt ?? 0} cur={false} />{i.type === "oil" && <span className="money__cur">/لتر</span>}</span>)}</td>}
+                  {seeCost && <td className="num muted item-cost">{i.trackStock ? i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.avgCostPt ?? 0} cur={false} /></span>) : "—"}</td>}
+                  <td className="lat muted item-loc">{i.location ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -187,7 +187,7 @@ export function ItemDetail({ id }: { id: string }) {
   const coverDays = perDay > 0 ? Math.floor(v.qtyMilli / perDay) : null;
   const adjOk = !!adj?.qty && Number(adj.qty) !== 0 && adj.reason.trim().length >= 3;
   return (
-    <div className="stack">
+    <div className="stack bo">
       <PageHead back={{ to: "/items", label: "الأصناف والأرصدة" }}
         title={<>{it.nameAr}<span className="lat muted" style={{ fontSize: 18, fontWeight: 600 }}>{it.code}</span></>}
         sub={<>{TYPE_LABEL[it.type]}{it.nameEn && <> · <span className="lat">{it.nameEn}</span></>}</>}

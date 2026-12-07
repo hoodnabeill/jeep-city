@@ -146,7 +146,7 @@ export function Reports({ fixed, preset: start = "month" }: { fixed?: string; pr
   /** An empty period offers the widest preset in one tap, instead of leaving the advisor to guess. */
   const widen = meta?.ranged !== false && preset !== "12m" ? () => pick("12m") : undefined;
   return (
-    <div className="stack">
+    <div className="stack bo">
       <PageHead title={fixed ? (r?.title ?? "") : `التقرير العام · ${r?.title ?? meta?.title ?? ""}`} sub={meta?.ranged === false ? "الوضع الحالي" : <>من <span className="num">{f.date(from)}</span> إلى <span className="num">{f.date(to)}</span></>}
         actions={<>
           <Button icon={<FileSpreadsheet />} disabled={!r} onClick={() => r && downloadCsv(r, from, to)}>Excel</Button>

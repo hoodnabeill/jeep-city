@@ -70,7 +70,7 @@ export function Alerts() {
   );
 
   return (
-    <div className="stack">
+    <div className="stack alerts-page">
       <PageHead title="المذكرات والتنبيهات" sub="تذكيرات الصيانة القادمة، المذكرات، والسيارات والمديونيات المتأخرة"
         actions={<Button variant="primary" icon={<Plus />} onClick={() => setNewOpen(true)}>مذكرة جديدة</Button>} />
       <Panel title="تذكيرات حان موعدها" icon={<BellRing />} flush><Gate q={feed}>{(d) => table(d.reminders, "لا توجد تذكيرات مستحقة الآن.")}</Gate></Panel>

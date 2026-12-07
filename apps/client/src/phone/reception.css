@@ -1,0 +1,227 @@
+/* Phone layout of the reception screens (DESIGN-PHONE.md); every rule inside @media screen and (max-width: 760px). */
+@media screen and (max-width: 760px) {
+  /* Shared bits: the page's one yellow primary floats (page head, work order bar, intake); every other yellow in a card or a picker is a plain secondary */
+  .rcp-act .btn--primary, .draft-note__actions .btn--primary, .picker__free .btn--primary, .cond-side .btn--primary {
+    background: var(--surface); color: var(--text); border-color: var(--line-input); clip-path: none;
+  }
+  .rcp-act .btn--primary:hover:not([disabled]), .draft-note__actions .btn--primary:hover:not([disabled]), .picker__free .btn--primary:hover:not([disabled]), .cond-side .btn--primary:hover:not([disabled]) { background: var(--surface-hover); border-color: var(--ink); }
+  .wo-bar__actions > .btn--primary, .intake .pay > .btn--primary:first-child {
+    position: fixed; z-index: 35; inset-inline-end: 16px; bottom: calc(var(--tabbar-h) + var(--safe-b) + 16px);
+    width: auto; height: var(--fab-h); padding: 0 22px; font-size: 1rem;
+    box-shadow: 0 10px 28px -8px rgb(11 11 11 / 0.35), 0 2px 6px rgb(11 11 11 / 0.12);
+  }
+  .wo-bar__actions > .btn--primary[disabled], .intake .pay > .btn--primary:first-child[disabled] { opacity: 1; background: var(--surface-sunken); color: var(--text-subtle); box-shadow: none; }
+  body:has(.wo-bar__actions > .btn--primary) .toasts, body:has(.intake .pay > .btn--primary) .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + var(--fab-h) + 28px); }
+
+  /* ---------- Home: counts 2 per row, one slim tile per section ---------- */
+  .home { padding-block: 0; }
+  .home__hello { margin: 0 0 12px; font-size: 1.35rem; }
+  .today { margin-bottom: 16px; }
+  .today__title { margin-bottom: 8px; }
+  .today__grid { gap: 8px; }
+  .today__cell { min-height: var(--touch); padding: 12px 14px; }
+  .today__n { min-height: 2.2rem; }
+  .home__tiles { gap: 8px; }
+  .home-tile {
+    grid-template-columns: 48px minmax(0, 1fr) auto; grid-template-areas: "icon title go" "icon sub go";
+    align-content: center; align-items: center; column-gap: 14px; row-gap: 2px; min-height: 88px; max-height: 120px; padding: 14px 16px;
+  }
+  .home-tile:hover { transform: none; }
+  .home-tile__icon { grid-area: icon; width: 48px; height: 48px; }
+  .home-tile__icon svg { width: 24px; height: 24px; }
+  .home-tile__title { grid-area: title; font-size: 1.1rem; line-height: 1.3; }
+  .home-tile__sub { grid-area: sub; font-size: 0.8rem; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .home-tile__go { position: static; grid-area: go; }
+
+  /* ---------- Board: three columns stack, each head sticks under the sub-tabs with its count ---------- */
+  .board { gap: 12px; }
+  .board__head {
+    position: sticky; top: calc(var(--appbar-h) + var(--safe-t) + var(--touch)); z-index: 2; margin: -12px -12px 0; padding: 12px 16px;
+    background: var(--surface-raised); border-bottom: 1px solid var(--line);
+  }
+  .board__list { padding-top: 10px; }
+  .dash-more {
+    display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding: 0 16px; border: 1px solid var(--line-input);
+    background: var(--surface); color: var(--text); font-weight: 700; text-decoration: none; white-space: nowrap;
+  }
+  .dash-more:active { background: var(--surface-hover); }
+  .dash-more:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* ---------- Toolbars of the list screens: search on its own row, the segmented filter scrolls inside its row ---------- */
+  .rcp .toolbar > .input-group, .stm .toolbar > .input-group, .cust .toolbar > .input-group { flex: 1 1 100%; }
+  .rcp .toolbar > .seg, .stm .toolbar > .seg { flex: 1 1 100%; }
+  .rcp .toolbar > .select { width: 100% !important; flex: 1 1 100%; }
+  .toolbar > .seg button { flex: none; }
+
+  /* ---------- Reception list: one card per order, the status edge on the start side, the row action at the foot ---------- */
+  .rcp-table tbody tr { background: var(--surface); }
+  .rcp-table tbody tr.rcp-row--ok { background: color-mix(in srgb, var(--ok-bg) 45%, var(--surface)); }
+  .rcp-row--ok td, .rcp-row--ok td.rcp-act { background: transparent; }
+  .rcp-table tbody tr { gap: 6px 16px; padding: 14px 16px 14px 12px; }
+  .rcp-table tbody td:nth-child(3) { order: 1; }
+  .rcp-table tbody td:nth-child(1) { order: 2; grid-column: 1 / -1; }
+  .rcp-table tbody td:nth-child(2) { order: 3; grid-column: 1 / -1; }
+  .rcp-table tbody td:nth-child(4) { order: 4; grid-column: 1 / -1; }
+  .rcp-table tbody td:nth-child(5) { order: 5; }
+  .rcp-table tbody td:nth-child(6) { order: 6; }
+  .rcp-table tbody td.rcp-act { order: 9; margin-top: 4px; }
+  /* Title, state and customer say what they are; only the engineer and the time keep their small labels */
+  .table.rcp-table td[data-label]:nth-child(-n+4)::before { display: none; }
+  .rcp-table tbody td:nth-child(3) .rcp-car { gap: 12px; }
+  .rcp-table tbody td:nth-child(3) .cell-main { font-size: 1.05rem; font-weight: 700; }
+  .rcp-table tbody td:nth-child(1) .rcp-no { font-size: 0.95rem; color: var(--text-muted); }
+  .rcp-table tbody td:nth-child(1) .rcp-no::before { content: "#"; }
+  .rcp-flag { width: auto; }
+  .rcp-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+  .rcp-bar { margin-block: 2px; }
+  .rcp-act .btn { min-height: var(--touch); }
+
+  /* ---------- Intake: one column of steps, 48px controls ---------- */
+  .intake { gap: 16px; }
+  .intake .stack { gap: 16px; }
+  .draft-note { padding: 14px 16px; gap: 12px; }
+  .draft-note__actions { flex-wrap: nowrap; width: 100%; }
+  .draft-note__actions .btn { flex: 1 1 0; white-space: normal; line-height: 1.3; padding-block: 6px; min-height: var(--touch); }
+  .intake .input--lg, .intake .input-group .input { height: var(--touch); }
+  .intake .chip { min-height: var(--touch); }
+  .odo .input { height: var(--touch); }
+  .diagram { max-width: 100%; }
+  .pin { width: 32px; height: 32px; margin: -16px 0 0 -16px; }
+  .marks li { grid-template-columns: 32px minmax(0, 1fr) auto; padding: 8px 10px; }
+  .marks .pin { width: 28px; height: 28px; margin: 0; }
+  .marks .input { height: var(--touch); }
+  .fuel button { height: var(--touch); }
+  .photos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sig { height: 200px; }
+  .intake .totals .pay { padding-inline: 16px; }
+  .intake .pay > .btn:not(:first-child) { min-height: var(--touch); }
+
+  /* ---------- Work order: head card, status steps, job cards; the paper order of lines and totals stays ---------- */
+  .wo-bar__row { padding: 12px; }
+  .wo-bar h1 { font-size: 1.15rem; gap: 6px; }
+  .wo-bar h1 .num { overflow-wrap: anywhere; }
+  .wo-bar__id, .wo-bar__who { min-width: 0; max-width: 100%; }
+  .wo-bar__car { flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+  .wo-bar__who { gap: 0; flex: 1 1 140px; }
+  .wo-bar__model { display: flex; align-items: center; min-height: var(--touch); white-space: normal; }
+  .wo-bar__cust { flex-wrap: wrap; gap: 0 12px; }
+  .wo-bar__cust .link, .wo-bar__cust a { display: inline-flex; align-items: center; min-height: var(--touch); }
+  .wo-status button { height: var(--touch); padding-inline: 4px; gap: 4px; font-size: var(--fs-xs); white-space: normal; line-height: 1.2; }
+  .wo-bar__actions { justify-content: flex-end; }
+  .wo-quick .btn { height: var(--touch); padding-inline: 14px; }
+  .wo-meta dd .link { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); }
+  .wo-facts > .btn { min-height: var(--touch); }
+
+  .jobs { padding: 10px 12px; gap: 10px; }
+  .job__head { min-height: var(--touch); padding: 8px 12px; flex-wrap: wrap; gap: 6px 10px; }
+  .job__tech { white-space: normal; }
+  .job__chev { margin-inline-start: auto; }
+  /* A line is a card: name and delete on top, the technician, then qty | price | total in one row */
+  .job__table tbody tr:not(.job__sec):not(.job__none) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: "name name name" "tech tech tech" "qty price amt"; /* the delete button sits at the card's top end (app.css) */
+    gap: 8px 10px; padding: 12px;
+  }
+  .job__table tbody tr:not(.job__sec):not(.job__none) > :nth-child(1) { grid-area: name; }
+  .job__table tbody tr:not(.job__sec):not(.job__none) > :nth-child(2) { grid-area: tech; }
+  .job__table tbody tr:not(.job__sec):not(.job__none) > :nth-child(3) { grid-area: qty; }
+  .job__table tbody tr:not(.job__sec):not(.job__none) > :nth-child(4) { grid-area: price; }
+  .job__table tbody tr:not(.job__sec):not(.job__none) > :nth-child(5) { grid-area: amt; align-self: end; font-size: 1.05rem; }
+  .job__table .qty-input, .job__table .tech-select, .job__table .select { height: var(--touch); width: 100%; }
+  .job__table .row-del { opacity: 1; }
+  .job__act { padding: 10px 12px; }
+  .job__sums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .job__sums > div { min-width: 0; padding: 8px 12px; }
+  .job__sums .job__total { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+  .job .add-line .input, .job-add .add-line .input, .job-add--first .add-line .input { height: var(--touch); }
+  .job-add .wo-quick .btn { height: var(--touch); font-size: var(--fs-sm); }
+  .job-add .seg button { height: var(--touch); }
+  .picker__row { grid-template-columns: auto minmax(0, 1fr) auto; min-height: var(--touch); gap: 4px 12px; padding: 10px 14px; }
+  .picker__row > :nth-child(1) { grid-column: 1 / -1; }
+  .picker__free { grid-template-columns: minmax(0, 1fr) auto; }
+  .picker__free .input { height: var(--touch); }
+  .wo-sum .totals__due { padding-inline: 14px; }
+
+  /* ---------- Statement and direct sale: the paper order, a document head, line cards, totals with the amount-due band ---------- */
+  .doc-head .dl > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .doc-head .dl .link, .page-head__sub .link { display: inline-flex; align-items: center; min-height: var(--touch); min-width: var(--touch); }
+  .totals__disc-row .seg button { min-width: var(--touch); }
+  .doc-head__car { justify-items: start; padding: 16px; }
+  /* Statement lines: name on top, qty | price | total in one row, the technician under them */
+  .lines:not(.job__table) tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lines:not(.job__table) tbody td:not(.num):not(:first-child) { grid-column: 1 / -1; }
+  .lines tfoot tr { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .lines tfoot td::before { display: none !important; }
+  .lines .qty-input, .lines .tech-select, .lines .select { height: var(--touch); }
+  .lines .row-del, .table .icon-btn { opacity: 1; }
+  .totals__title { padding: 14px 16px; }
+  .totals__row { padding-inline: 16px; }
+  .totals__due { padding: 16px; }
+  .totals__due-value { font-size: 2.1rem; }
+  .totals__disc { padding: 14px 16px; }
+  .totals__disc-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .totals__disc-row .input { grid-column: 1 / -1; height: var(--touch); }
+  .pay { padding: 14px 16px; }
+  .pay__row { grid-template-columns: minmax(0, 1fr) var(--touch); }
+  .pay__row .select { grid-column: 1 / -1; }
+  .pay__row .input, .pay__row .select { height: var(--touch); font-size: 16px; }
+  .pay__ref { grid-column: 1 / -1; }
+  .pay__sum { padding: 12px 16px; }
+  .lock-note { padding: 12px 14px; }
+
+  /* ---------- Statements list: number and customer on top; plate, date, total and paid in pairs ---------- */
+  .stm .table tbody td:nth-child(4) { order: 1; grid-column: 1 / -1; }
+  .stm .table tbody td:nth-child(5) { order: 2; }
+  .stm .table tbody td:nth-child(2) { order: 3; }
+  .stm .table tbody td:nth-child(8) { order: 4; }
+  .stm .table tbody td:nth-child(9) { order: 5; }
+  .stm .table tbody td:nth-child(10) { order: 6; }
+  .stm .table.table tbody td[data-label]:nth-child(4)::before { display: none; }
+  .stm .table tbody td:nth-child(1) { font-weight: 800; }
+
+  /* ---------- Customers, car file and ledgers as cards ---------- */
+  .cust .table tbody td:nth-child(3) { grid-column: 1 / -1; }
+  .cust .table tbody td:nth-child(3) .row { flex-wrap: wrap; }
+  .cust .table tbody td:last-child { grid-column: 1 / -1; }
+  .cust .table tbody td:last-child .btn { width: 100%; min-height: var(--touch); }
+  .cust .table tbody td[data-label]:last-child::before { display: none; }
+  .car-switch { display: grid; gap: 8px; }
+  .car-switch a { min-height: 64px; }
+  .car-switch .chip--add { width: 100%; justify-content: center; min-height: var(--touch) !important; }
+  .visit { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 16px; margin-bottom: 8px; background: var(--surface); border: 1px solid var(--line); }
+  .visit:first-child { padding-top: 14px; }
+  .visit__date { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .visit__head .link { display: inline-flex; align-items: center; min-height: var(--touch); }
+  .timeline { padding: 0; }
+  .page-head__sub .link, .page-head__sub a { display: inline-flex; align-items: center; min-height: var(--touch); }
+
+  /* ---------- Alerts: every reminder is a card, the actions fill the card's foot ---------- */
+  .alerts-page .table tbody td:last-child { grid-column: 1 / -1; }
+  .alerts-page .table tbody td:last-child .row { flex-wrap: nowrap; justify-content: stretch !important; gap: 8px !important; }
+  .alerts-page .table tbody td:last-child .row > * { flex: 1 1 0; min-height: var(--touch); }
+  .alerts-page .table tbody td[data-label]:last-child::before { display: none; }
+  .alerts-page .table td .link, .alerts-page .table td > a { display: inline-flex; align-items: center; min-height: var(--touch); min-width: var(--touch); }
+
+  /* ---------- Condition report: one column, tri-state rows with 48px cells ---------- */
+  .checks, .checks tbody { display: block; width: 100%; }
+  .checks tr { display: grid; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .checks tr.sys { display: block; padding: 0; }
+  .checks td { display: block; padding: 0; border: 0; width: auto !important; }
+  .checks .sys td { height: auto; padding: 10px 16px; }
+  .tri { display: flex; width: 100%; }
+  .tri button { flex: 1 1 0; height: var(--touch); justify-content: center; padding-inline: 4px; white-space: normal; line-height: 1.2; }
+  .checks .input { height: var(--touch); }
+  .checks .row { flex-wrap: wrap !important; }
+  .checks .row .input { width: 100% !important; flex: 1 1 100%; }
+  .cond-side label.row { min-height: var(--touch); }
+  .cond-side input[type="checkbox"] { width: 24px !important; height: 24px !important; }
+
+  /* ---------- Dark: the status tints keep their contrast ---------- */
+  :root[data-theme="dark"] .rcp-table tbody tr.rcp-row--ok { background: color-mix(in srgb, var(--ok-bg) 60%, var(--surface)); }
+
+  /* ---------- Reduced motion: no pin drop, no lift on tiles ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    .pin { animation: none; }
+    .home-tile { transition: border-color var(--t-fast); }
+  }
+}

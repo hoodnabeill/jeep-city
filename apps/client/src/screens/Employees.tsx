@@ -90,7 +90,7 @@ export function StaffEmployees() {
   const [adding, setAdding] = useState(false);
   const rows = q.data ?? [];
   return (
-    <div>
+    <div className="bo">
       <PageHead title="الموظفين" sub="ملف لكل واحد بيشتغل في المحل: المرتب الأساسي، اللي عليه، والمرتبات اللي اتقبضت."
         actions={<Button variant="primary" icon={<UserPlus />} onClick={() => setAdding(true)}>إضافة موظف</Button>} />
       {!q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : (
@@ -143,7 +143,7 @@ export function EmployeeFile({ id }: { id: string }) {
     ...(e.notes ? [{ label: "ملاحظات", value: e.notes }] : []),
   ];
   return (
-    <div>
+    <div className="bo">
       <PageHead title={e.name} back={{ to: "/staff", label: "الموظفين" }}
         sub={<span className="row" style={{ gap: 8 }}>
           {e.job && <span>{e.job}</span>}

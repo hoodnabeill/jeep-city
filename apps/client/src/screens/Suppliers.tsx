@@ -35,7 +35,7 @@ export function Suppliers() {
   // The 460px side panel only beside the table on a wide screen; narrower, the grid stacks (app.css).
   const wide = typeof matchMedia !== "undefined" && matchMedia("(min-width: 1101px)").matches;
   return (
-    <div>
+    <div className="bo">
       <PageHead title="الموردين والمشتريات" sub={why ? <span role="status">{why}: فاتورة المشتريات والمرتجع بيتعملوا على مورد.</span> : <>علينا للموردين <Money pt={owed} /></>}
         actions={<>
           <Button icon={<UserPlus />} onClick={() => setNewOpen(true)}>مورد جديد</Button>
