@@ -6,7 +6,7 @@
  * - Employees, the file and the salary sheet: Employees.tsx and Salaries.tsx.
  */
 import { useState } from "react";
-import { Fingerprint, HandCoins } from "lucide-react";
+import { Fingerprint, HandCoins, ReceiptText, UsersRound } from "lucide-react";
 import { Badge, Button, EmptyState, Input, Money, Panel, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { useApi } from "../data/hooks";
@@ -44,7 +44,7 @@ export function StaffMoney() {
         </>} />
       {!s.data ? <PageState loading={s.loading} error={s.error} onRetry={s.reload} /> : <div className="stack">
         <Panel title="الموظفين" sub="«عليه» = السلف والمديونيات من الأول ناقص اللي سدّده." flush>
-          <div className="table-wrap"><table className="table">
+          {!people.length ? <EmptyState icon={<UsersRound />} title="مفيش موظفين" body={<>ضيف ملف لكل موظف من <Link to="/staff">الموظفين</Link>، وبعدها سجّل حركاته من هنا.</>} /> : <div className="table-wrap"><table className="table">
             <thead><tr><th>الاسم</th><th>الصفة</th><th className="num">سلف الشهر</th><th className="num">مديونيات الشهر</th><th className="num">سداد الشهر</th><th className="num">مصروفات الشهر</th><th className="num">خصومات الشهر</th><th className="num">حوافز الشهر</th><th className="num">عليه</th><th /></tr></thead>
             <tbody>{people.map((p) => (
               <tr key={p.employeeId}>
@@ -60,10 +60,10 @@ export function StaffMoney() {
                 <td><Button size="sm" variant="ghost" aria-label={`تسجيل حركة لـ ${p.name}`} onClick={() => setD({ who: p.employeeId })}>حركة</Button></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></div>}
         </Panel>
         <Panel title={<>حركات <span className="num">{f.s(month.replace("-", "/"))}</span></>} flush>
-          {!s.data.entries.length ? <p className="subtle" style={{ padding: 16 }}>مفيش حركات في الشهر ده.</p> : (
+          {!s.data.entries.length ? <EmptyState icon={<ReceiptText />} title="مفيش حركات في الشهر ده" body="السلف والمديونيات والسداد والمصروفات والخصومات والحوافز بتظهر هنا أول ما تتسجل." /> : (
             <div className="table-wrap"><table className="table table--compact">
               <thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>من الخزنة</th><th>ملاحظة</th><th className="num">المبلغ</th></tr></thead>
               <tbody>{s.data.entries.map((e) => (

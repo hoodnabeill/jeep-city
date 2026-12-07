@@ -97,7 +97,8 @@ export function ActivityLog() {
                 <td className="cell-main">{r.user ?? "—"}</td>
                 <td><Badge tone={tone(r.action)}>{ACTION[r.action] ?? r.action}</Badge></td>
                 <td>{e?.to && r.entityId ? <Link className="link" to={e.to(r.entityId)}>{e.label}</Link> : e?.label ?? r.entity ?? ""}</td>
-                <td className="muted" title={r.after ? JSON.stringify(r.after) : undefined} style={{ maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{details(r)}</td>
+                {/* overflowWrap: a long run without spaces (a permission list) breaks on a phone card instead of pushing the page sideways. */}
+                <td className="muted" title={r.after ? JSON.stringify(r.after) : undefined} style={{ maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", overflowWrap: "anywhere" }}>{details(r)}</td>
               </tr>
             );
           })}</tbody>

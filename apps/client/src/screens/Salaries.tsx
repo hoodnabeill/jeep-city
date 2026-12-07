@@ -1,5 +1,5 @@
 /** المرتبات: the monthly salary sheet. The rows are the payroll report (the same numbers print and Excel use); paying and cancelling go through the server. */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Banknote, FileSpreadsheet, Printer } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Money, Panel, Switch, useFmt, useToast } from "@jc/ui";
 import { salaryLine, toPt, uuidv7 } from "@jc/core";
@@ -8,7 +8,7 @@ import { api, isQueued } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, Link } from "../lib";
 import { downloadCsv, type ReportData } from "./Reports";
-import { NONE, today } from "./StaffEntry";
+import { NONE, submitWith, today, useBusy } from "./StaffEntry";
 
 type Row = {
   employeeId: string; name: string; job: string; basePt: number; bonusPt: number; deductionPt: number; monthAdvancePt: number; owedPt: number;
@@ -29,6 +29,8 @@ function PayDialog({ row, month, onClose, onSaved }: { row: Row; month: string; 
   const toast = useToast();
   const [d, setD] = useState({ advance: String(row.advancePt / 100), debt: "0", date: today(), note: "", fromCash: true });
   const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer pays once (phase F)
+  const [busy, once] = useBusy();
+  const htmlId = useId();
   const advancePt = d.advance.trim() === "" ? 0 : toPt(d.advance), debtPt = d.debt.trim() === "" ? 0 : toPt(d.debt);
   const line = Number.isFinite(advancePt + debtPt)
     ? salaryLine({ basePt: row.basePt, bonusPt: row.bonusPt, deductionPt: row.deductionPt, advancePt, debtPt, owedPt: row.owedPt })
@@ -49,8 +51,8 @@ function PayDialog({ row, month, onClose, onSaved }: { row: Row; month: string; 
 
   return (
     <Dialog open onClose={onClose} title={`قبض مرتب ${row.name}`}
-      footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={!!line.error || badDate} onClick={pay}>قبض</Button></>}>
-      <div className="stack" style={{ gap: 16 }}>
+      footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" type="submit" form={htmlId} disabled={busy || !!line.error || badDate}>قبض</Button></>}>
+      <form id={htmlId} onSubmit={submitWith(once, pay)} className="stack" style={{ gap: 16 }}>
         <div className="totals">
           <div className="totals__rows">
             <TRow label="الأساسي" pt={row.basePt} strong />
@@ -78,7 +80,7 @@ function PayDialog({ row, month, onClose, onSaved }: { row: Row; month: string; 
           <Field label="ملاحظة"><Input value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} /></Field>
         </div>
         <Switch checked={d.fromCash} onChange={(v) => setD({ ...d, fromCash: v })}>خرج من خزنة المحل</Switch>
-      </div>
+      </form>
     </Dialog>
   );
 }
@@ -91,6 +93,7 @@ export function StaffSalaries() {
   const q = useApi<ReportData>(`/reports/payroll?from=${from}&to=${to}`);
   const [paying, setPaying] = useState<Row | null>(null);
   const [cancelling, setCancelling] = useState<Row | null>(null);
+  const [cancelBusy, onceCancel] = useBusy();
   const r = q.data;
   const rows = (r?.rows ?? []) as unknown as Row[];
   const t = r?.totals ?? {};
@@ -155,7 +158,7 @@ export function StaffSalaries() {
       {paying && <PayDialog row={paying} month={month} onClose={() => setPaying(null)} onSaved={() => { setPaying(null); q.reload(); }} />}
       {cancelling && (
         <Dialog open onClose={() => setCancelling(null)} title={`إلغاء قبض ${cancelling.name}`}
-          footer={<><Button onClick={() => setCancelling(null)}>رجوع</Button><Button variant="danger" onClick={cancel}>إلغاء القبض</Button></>}>
+          footer={<><Button onClick={() => setCancelling(null)}>رجوع</Button><Button variant="danger" disabled={cancelBusy} onClick={() => onceCancel(cancel)}>إلغاء القبض</Button></>}>
           <p>المبلغ هيرجع الخزنة والخصومات هترجع على الموظف. بعدها تقدر تقبض الشهر ده من جديد.</p>
         </Dialog>
       )}

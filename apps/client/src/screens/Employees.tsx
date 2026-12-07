@@ -2,7 +2,7 @@
  * الموظفين (the list) and ملف الموظف: one file per person who works at the shop, with the base salary, the debt ledger
  * (كشف حساب المديونية, running balance) and the salaries paid. Engineers' login accounts stay under المستخدمين.
  */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Banknote, HandCoins, NotebookTabs, Pencil, ReceiptText, UserPlus } from "lucide-react";
 import { Badge, Button, DL, Dialog, EmptyState, Field, Input, Money, Panel, Switch, useFmt } from "@jc/ui";
 import { toPt, whatsappLink } from "@jc/core";
@@ -10,7 +10,7 @@ import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, Link } from "../lib";
-import { EntryDialog, KIND, ltrMonths, NONE, today, type Kind } from "./StaffEntry";
+import { EntryDialog, KIND, ltrMonths, NONE, submitWith, today, useBusy, type Kind } from "./StaffEntry";
 
 type Employee = {
   id: string; name: string; job: string | null; phone: string | null; hireDate: string | null; baseSalaryPt: number; notes: string | null; active: boolean; archivedAt: string | null;
@@ -34,6 +34,8 @@ function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: ()
     base: file ? String(file.baseSalaryPt / 100) : "", notes: file?.notes ?? "", asTechnician: false, active: file?.active ?? true,
   });
   const [confirming, setConfirming] = useState(false);
+  const [busy, once] = useBusy();
+  const htmlId = useId();
   const set = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => setD({ ...d, [k]: v });
   const basePt = d.base.trim() === "" ? 0 : toPt(d.base);
   const bad = d.name.trim().length < 2 || !Number.isFinite(basePt) || basePt < 0;
@@ -53,7 +55,7 @@ function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: ()
   // A file with money still on it: archiving hides that money from the lists, so ask first (same dialog, second step).
   if (file && confirming) return (
     <Dialog open onClose={onClose} title={`أرشفة ملف ${file.name}`}
-      footer={<><Button onClick={() => setConfirming(false)}>رجوع</Button><Button variant="danger" onClick={archive}>أرشفة برضه</Button></>}>
+      footer={<><Button onClick={() => setConfirming(false)}>رجوع</Button><Button variant="danger" disabled={busy} onClick={() => once(archive)}>أرشفة برضه</Button></>}>
       <p>{file.owedPt > 0 ? "عليه" : "ليه"} <Money pt={Math.abs(file.owedPt)} strong /> {file.owedPt > 0 ? "للمحل" : "عند المحل"}. الأرشفة هتخفيه من القوايم.</p>
       <p className="hint-line">ومش هتقدر تسجّل له سداد ولا أي حركة غير لما ترجّع الملف من الأرشيف.</p>
     </Dialog>
@@ -62,10 +64,10 @@ function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: ()
   return (
     <Dialog open onClose={onClose} title={file ? `تعديل ملف ${file.name}` : "إضافة موظف"}
       footer={<>
-        {file && <Button variant="danger" onClick={() => (file.archivedAt || !file.owedPt ? archive() : setConfirming(true))} style={{ marginInlineEnd: "auto" }}>{file.archivedAt ? "إلغاء الأرشفة" : "أرشفة"}</Button>}
-        <Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={bad} onClick={save}>حفظ</Button>
+        {file && <Button variant="danger" disabled={busy} onClick={() => (file.archivedAt || !file.owedPt ? once(archive) : setConfirming(true))} style={{ marginInlineEnd: "auto" }}>{file.archivedAt ? "إلغاء الأرشفة" : "أرشفة"}</Button>}
+        <Button onClick={onClose}>رجوع</Button><Button variant="primary" type="submit" form={htmlId} disabled={busy || bad}>حفظ</Button>
       </>}>
-      <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+      <form id={htmlId} onSubmit={submitWith(once, save)} className="form-grid" style={{ ["--cols" as string]: 2 }}>
         <Field label="الاسم" required><Input value={d.name} onChange={(e) => set("name", e.target.value)} /></Field>
         <Field label="الوظيفة"><Input list="jobs" value={d.job} onChange={(e) => set("job", e.target.value)} /></Field>
         <datalist id="jobs">{JOBS.map((j) => <option key={j} value={j} />)}</datalist>
@@ -76,7 +78,7 @@ function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: ()
         {!file?.technicianId && <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.asTechnician} onChange={(v) => set("asTechnician", v)}>بيظهر كفني على أوامر الشغل</Switch></div>}
         {file && <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.active} onChange={(v) => set("active", v)}>{d.active ? "شغّال" : "موقوف (بيختفي من اختيار الفنيين على أوامر الشغل)"}</Switch></div>}
         {file && <p className="hint-line" style={{ gridColumn: "1 / -1" }}>تغيير المرتب الأساسي مش بيغيّر شهر اتقبض. التعديل بيتسجل في سجل العمليات.</p>}
-      </div>
+      </form>
     </Dialog>
   );
 }
@@ -96,7 +98,7 @@ export function StaffEmployees() {
           <span className="hint-line">حسابات دخول المهندسين بتتدار من <Link to="/users">المستخدمين والصلاحيات</Link>. الملف هنا بس مربوط بيها.</span>
           <Switch checked={all} onChange={setAll}>عرض المؤرشفين</Switch>
         </div>}>
-          <div className="table-wrap"><table className="table">
+          {!rows.length ? <EmptyState icon={<UserPlus />} title="مفيش موظفين" body="اضغط «إضافة موظف» وابدأ بملف أول واحد." /> : <div className="table-wrap"><table className="table">
             <thead><tr><th>الاسم</th><th>الوظيفة</th><th>الموبايل</th><th>تاريخ التعيين</th><th className="num">المرتب الأساسي</th><th className="num">عليه</th></tr></thead>
             <tbody>{rows.map((e) => {
               const wa = e.phone ? whatsappLink(e.phone) : null;
@@ -113,8 +115,7 @@ export function StaffEmployees() {
                 </tr>
               );
             })}</tbody>
-          </table></div>
-          {!rows.length && <EmptyState icon={<UserPlus />} title="مفيش موظفين" body="اضغط «إضافة موظف» وابدأ بملف أول واحد." />}
+          </table></div>}
         </Panel>
       )}
       {adding && <EmployeeForm onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); if (id) go(`/staff/employee/${id}`); }} />}

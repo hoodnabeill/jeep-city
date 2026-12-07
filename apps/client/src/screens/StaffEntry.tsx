@@ -1,5 +1,5 @@
 /** One dialog for every staff money entry (سلفة، مديونية، سداد، مصروف، خصم، حافز): used by السلف والمصروفات and by the employee file. */
-import { useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { Button, Dialog, Field, Input, Select, Switch } from "@jc/ui";
 import { toPt, uuidv7 } from "@jc/core";
 import { api } from "../data/api";
@@ -35,10 +35,30 @@ export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "A
 export const ltrMonths = (note: string) => note.split(/(\d{4}[-/]\d{2})/).map((p, i) => (i % 2 ? <bdi key={i} dir="ltr">{p}</bdi> : p));
 const takesCash = (k: Kind) => k === "advance" || k === "repayment" || k === "expense";
 
+/**
+ * One save at a time (phase G): `busy` greys the save button while a save runs, and a second click or Enter in that time does nothing.
+ * A dialog's save button is `type="submit" form={id}` and its fields sit in `<form id={id} onSubmit>`: Enter submits only while the button is enabled.
+ */
+export function useBusy() {
+  const running = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const once = useCallback(async (fn: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true; setBusy(true);
+    try { await fn(); } finally { running.current = false; setBusy(false); }
+  }, []);
+  return [busy, once] as const;
+}
+/** The submit handler of a dialog form: no page reload, one save at a time. */
+export const submitWith = (once: (fn: () => Promise<unknown>) => Promise<void>, save: () => Promise<unknown>) =>
+  (e: React.FormEvent) => { e.preventDefault(); void once(save); };
+
 export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }: { people: Who[]; who?: string; kind?: Kind; onClose: () => void; onSaved: (at: string) => void }) {
   const canBonus = useCan("bonus.manage");
   const run = useAction();
   const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer is saved once (phase F)
+  const [busy, once] = useBusy();
+  const htmlId = useId();
   const [d, setD] = useState({ who: who ?? (people.find((p) => p.active) ?? people[0])?.employeeId ?? "", kind, amount: "", date: today(), fromCash: takesCash(kind), note: "" });
 
   async function save() {
@@ -51,8 +71,8 @@ export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }:
 
   return (
     <Dialog open onClose={onClose} title="تسجيل حركة موظف"
-      footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={!d.who || !(toPt(d.amount) > 0)} onClick={save}>حفظ</Button></>}>
-      <div className="form-grid" style={{ ["--cols" as string]: 2, alignItems: "start" }}>
+      footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" type="submit" form={htmlId} disabled={busy || !d.who || !(toPt(d.amount) > 0)}>حفظ</Button></>}>
+      <form id={htmlId} onSubmit={submitWith(once, save)} className="form-grid" style={{ ["--cols" as string]: 2, alignItems: "start" }}>
         {/* Opened from one file: the person is fixed, so no one-option picker. */}
         {people.length === 1 ? <Field label="الموظف"><span className="cell-main" style={{ lineHeight: "40px" }}>{people[0].name}</span></Field> : <Field label="الموظف"><Select value={d.who} onChange={(e) => setD({ ...d, who: e.target.value })}>{people.map((p) => <option key={p.employeeId} value={p.employeeId}>{p.name}{p.role ? ` · ${p.role}` : ""}</option>)}</Select></Field>}
         <Field label="النوع" hint={KIND_HINT[d.kind]}>
@@ -65,7 +85,7 @@ export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }:
         <div style={{ gridColumn: "1 / -1" }}><Field label={d.kind === "bonus" ? "السبب" : "ملاحظة"}><Input value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} /></Field></div>
         {takesCash(d.kind) && <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.fromCash} onChange={(v) => setD({ ...d, fromCash: v })}>{d.kind === "repayment" ? "دخل خزنة المحل (يظهر في صندوق الكاش)" : "خرج من خزنة المحل (يظهر في صندوق الكاش)"}</Switch></div>}
         <p className="hint-line" style={{ gridColumn: "1 / -1" }}>الحركة مش بتتعدل ولا تتمسح بعد الحفظ. {KIND_FIX[d.kind]}</p>
-      </div>
+      </form>
     </Dialog>
   );
 }

@@ -23,8 +23,8 @@ export function Statements() {
   return (
     <div>
       <PageHead title="بيانات العملاء" sub={capped
-        ? <>آخر {f.n(rows.length)} بيان · الإجمالي <Money pt={total} /> · ابحث برقم البيان أو العميل أو اللوحة لأي بيان أقدم</>
-        : <>{f.n(rows.length)} بيانات · الإجمالي <Money pt={total} /></>}
+        ? <>آخر {f.n(rows.length)} بيان · إجمالي البيانات المعروضة <Money pt={total} /> · ابحث برقم البيان أو العميل أو اللوحة لأي بيان أقدم</>
+        : <>{f.n(rows.length)} بيانات · إجمالي البيانات المعروضة <Money pt={total} /></>}
         actions={<Button variant="primary" icon={<Plus />} onClick={() => go("/reception")}>بيان من أمر شغل</Button>} />
       <div className="toolbar">
         <div className="input-group grow"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="رقم البيان، العميل أو اللوحة" aria-label="بحث في البيانات" /><span className="input-group__end"><SearchTools onText={setQ} /></span></div>

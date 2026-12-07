@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Lock, Minus, Plus, Unlock } from "lucide-react";
+import { useId, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, History, Lock, Minus, Plus, Unlock } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Money, Panel, Segmented, Select, Textarea, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import type { CashCurrent } from "../data/types";
 import { toPt, uuidv7 } from "@jc/core";
+import { submitWith, useBusy } from "./StaffEntry";
 
 const KIND: Record<string, string> = {
   statement_payment: "دفعة بيان", debt_payment: "تحصيل مديونية", refund: "رد مبلغ لعميل", expense: "مصروف", supplier_payment: "دفعة لمورد",
@@ -26,8 +27,11 @@ export function CashDrawer() {
   // `id`: the form id, made when the dialog opens and kept until a save succeeds, so a retry or a double tap is applied once (phase F).
   const [exp, setExp] = useState<{ id: string; categoryId: string; amount: string; paidBy: string; notes: string } | null>(null);
   const [mov, setMov] = useState<{ id: string; kind: "deposit" | "withdrawal"; amount: string; note: string } | null>(null);
+  const [busy, once] = useBusy(); // one dialog at a time, so one guard for every save on this screen
+  const ids = { open: useId(), close: useId(), exp: useId(), mov: useId() };
   const c = cur.data;
-  if (!c) return <PageState loading={cur.loading} error={cur.error} onRetry={cur.reload} />;
+  if (!c) return <div className="stack"><PageHead title="صندوق الكاش" /><PageState loading={cur.loading} error={cur.error} onRetry={cur.reload} /></div>;
+  const closed = (sessions.data ?? []).filter((s) => s.closedAt);
   const countedPt = toPt(counted) || 0;
   const diff = c.open && counted ? countedPt - c.expectedPt : 0;
   return (
@@ -41,10 +45,10 @@ export function CashDrawer() {
 
       {!c.open ? (
         <Panel title="فتح يومية جديدة">
-          <div className="row" style={{ alignItems: "flex-end" }}>
+          <form id={ids.open} className="row" style={{ alignItems: "flex-end" }} onSubmit={submitWith(once, () => run(() => api("/cash/open", { method: "POST", body: { openingPt: toPt(openAmt) } }), "تم فتح اليومية."))}>
             <Field label="رصيد الافتتاح (الموجود في الدرج الآن)"><Input num type="number" min={0} value={openAmt} onChange={(e) => setOpenAmt(e.target.value)} style={{ width: 220 }} /></Field>
-            <Button variant="primary" icon={<Unlock />} disabled={openAmt === ""} onClick={() => run(() => api("/cash/open", { method: "POST", body: { openingPt: toPt(openAmt) } }), "تم فتح اليومية.")}>فتح اليومية</Button>
-          </div>
+            <Button variant="primary" type="submit" icon={<Unlock />} disabled={busy || openAmt === ""}>فتح اليومية</Button>
+          </form>
         </Panel>
       ) : (
         <>
@@ -56,7 +60,7 @@ export function CashDrawer() {
           </div>
           <Panel title="حركات اليومية" flush>
             {c.movements.length ? (
-              <table className="table">
+              <div className="table-wrap"><table className="table">
                 <thead><tr><th>الوقت</th><th>الحركة</th><th>ملاحظة</th><th>بواسطة</th><th className="num">المبلغ</th></tr></thead>
                 <tbody>
                   {c.movements.map((m) => (
@@ -69,17 +73,17 @@ export function CashDrawer() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             ) : <EmptyState icon={<ArrowDownLeft />} title="لا توجد حركات بعد" body="دفعات الكاش من البيانات والمصروفات تظهر هنا تلقائيًا." />}
           </Panel>
         </>
       )}
 
       <Panel title="آخر اليوميات" flush>
-        <table className="table table--compact">
+        {!sessions.data ? <PageState loading={sessions.loading} error={sessions.error} onRetry={sessions.reload} /> : !closed.length ? <EmptyState icon={<History />} title="مفيش يوميات اتقفلت لسه" body="كل يومية بتتقفل بتظهر هنا بالمفروض والفعلي والفرق." /> : <div className="table-wrap"><table className="table table--compact">
           <thead><tr><th>الفتح</th><th>الإقفال</th><th className="num">المفروض</th><th className="num">الفعلي</th><th className="num">الفرق</th><th>ملاحظة</th></tr></thead>
           <tbody>
-            {(sessions.data ?? []).filter((s) => s.closedAt).map((s) => (
+            {closed.map((s) => (
               <tr key={s.id}>
                 <td><When iso={s.openedAt} /></td><td><When iso={s.closedAt!} /></td>
                 <td className="num"><Money pt={s.expectedPt ?? 0} cur={false} /></td>
@@ -89,15 +93,15 @@ export function CashDrawer() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>}
       </Panel>
 
       <Dialog open={closeOpen} onClose={() => setCloseOpen(false)} title="إقفال يومية الصندوق"
-        footer={<><Button onClick={() => setCloseOpen(false)}>رجوع</Button><Button variant="primary" disabled={!counted || (diff !== 0 && !note.trim())} onClick={async () => {
+        footer={<><Button onClick={() => setCloseOpen(false)}>رجوع</Button><Button variant="primary" type="submit" form={ids.close} disabled={busy || !counted || (diff !== 0 && !note.trim())}>إقفال اليومية</Button></>}>
+        {c.open && <form id={ids.close} className="stack" style={{ gap: 16 }} onSubmit={submitWith(once, async () => {
           const r = await run(() => api("/cash/close", { method: "POST", body: { countedPt, note: note || undefined } }), "تم إقفال اليومية وحفظ الفرق في السجل.");
           if (r) setCloseOpen(false);
-        }}>إقفال اليومية</Button></>}>
-        {c.open && <div className="stack" style={{ gap: 16 }}>
+        })}>
           <div className="odo" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
             <div><span className="odo__label">المفروض</span><span className="odo__val"><Money pt={c.expectedPt} cur={false} /></span></div>
             <div><label className="odo__label" htmlFor="counted">العدّ الفعلي</label><input id="counted" className="input num" inputMode="decimal" value={counted} autoFocus placeholder="0" onChange={(e) => setCounted(e.target.value.replace(/[^\d.]/g, ""))} /></div>
@@ -105,32 +109,32 @@ export function CashDrawer() {
           </div>
           {counted && diff !== 0 && <Field label="سبب الفرق" required hint="يُسجل في سجل المراجعة باسمك."><Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder={diff < 0 ? "مثال: فكة ناقصة 100 جنيه" : "مثال: دفعة عميل لم تُسجل"} /></Field>}
           {counted && diff === 0 && <p style={{ color: "var(--ok)", fontWeight: 700 }}>الصندوق مطابق.</p>}
-        </div>}
+        </form>}
       </Dialog>
 
       <Dialog open={!!exp} onClose={() => setExp(null)} title="تسجيل مصروف من الصندوق"
-        footer={<><Button onClick={() => setExp(null)}>رجوع</Button><Button variant="primary" disabled={!exp?.amount || !exp.categoryId} onClick={async () => {
-          const r = await run(() => api("/expenses", { method: "POST", body: { id: exp!.id, categoryId: exp!.categoryId, amountPt: toPt(exp!.amount), paidBy: exp!.paidBy || undefined, notes: exp!.notes || undefined, fromCash: true } }), "سُجل المصروف وخُصم من الصندوق.");
+        footer={<><Button onClick={() => setExp(null)}>رجوع</Button><Button variant="primary" type="submit" form={ids.exp} disabled={busy || !exp?.amount || !exp.categoryId}>حفظ المصروف</Button></>}>
+        {exp && <form id={ids.exp} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={submitWith(once, async () => {
+          const r = await run(() => api("/expenses", { method: "POST", body: { id: exp.id, categoryId: exp.categoryId, amountPt: toPt(exp.amount), paidBy: exp.paidBy || undefined, notes: exp.notes || undefined, fromCash: true } }), "سُجل المصروف وخُصم من الصندوق.");
           if (r) setExp(null);
-        }}>حفظ المصروف</Button></>}>
-        {exp && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+        })}>
           <Field label="البند" required hint="البنود تتعدل من الإعدادات"><Select value={exp.categoryId} onChange={(e) => setExp({ ...exp, categoryId: e.target.value })}>{(cats.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></Field>
           <Field label="المبلغ" required><Input num type="number" min={0} value={exp.amount} onChange={(e) => setExp({ ...exp, amount: e.target.value })} /></Field>
           <Field label="دفعه"><Input value={exp.paidBy} onChange={(e) => setExp({ ...exp, paidBy: e.target.value })} /></Field>
           <Field label="ملاحظات"><Input value={exp.notes} onChange={(e) => setExp({ ...exp, notes: e.target.value })} /></Field>
-        </div>}
+        </form>}
       </Dialog>
 
       <Dialog open={!!mov} onClose={() => setMov(null)} title="إيداع أو سحب من الصندوق"
-        footer={<><Button onClick={() => setMov(null)}>رجوع</Button><Button variant="primary" disabled={!mov?.amount || (mov?.note.trim().length ?? 0) < 2} onClick={async () => {
-          const r = await run(() => api("/cash/movements", { method: "POST", body: { id: mov!.id, kind: mov!.kind, amountPt: toPt(mov!.amount), note: mov!.note } }), "سُجلت الحركة.");
+        footer={<><Button onClick={() => setMov(null)}>رجوع</Button><Button variant="primary" type="submit" form={ids.mov} disabled={busy || !mov?.amount || (mov?.note.trim().length ?? 0) < 2}>حفظ</Button></>}>
+        {mov && <form id={ids.mov} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={submitWith(once, async () => {
+          const r = await run(() => api("/cash/movements", { method: "POST", body: { id: mov.id, kind: mov.kind, amountPt: toPt(mov.amount), note: mov.note } }), "سُجلت الحركة.");
           if (r) setMov(null);
-        }}>حفظ</Button></>}>
-        {mov && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+        })}>
           <Field label="النوع" className="span-all"><Segmented label="النوع" value={mov.kind} onChange={(k) => setMov({ ...mov, kind: k })} options={[{ value: "deposit", label: "إيداع في الدرج" }, { value: "withdrawal", label: "سحب من الدرج" }]} /></Field>
           <Field label="المبلغ" required><Input num type="number" min={0} value={mov.amount} onChange={(e) => setMov({ ...mov, amount: e.target.value })} /></Field>
           <Field label="السبب" required><Input value={mov.note} onChange={(e) => setMov({ ...mov, note: e.target.value })} placeholder="مثال: توريد للبنك" /></Field>
-        </div>}
+        </form>}
       </Dialog>
     </div>
   );

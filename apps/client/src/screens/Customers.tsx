@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { firstName, toPt, uuidv7 } from "@jc/core";
-import { Banknote, CarFront, Gauge, History as HistoryIcon, Plus, Search, UserPlus } from "lucide-react";
-import { Button, Chip, DL, Dialog, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
+import { Banknote, CarFront, Gauge, History as HistoryIcon, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
+import { Button, Chip, DL, Dialog, EmptyState, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
@@ -20,6 +20,9 @@ export function Customers() {
   const [newOpen, setNewOpen] = useState(false);
   const [nc, setNc] = useState({ name: "", mobile: "", address: "" });
   const [all, setAll] = useState(false);
+  const saving = useRef(false); // a second Enter while the first save runs writes nothing
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (newOpen) nameRef.current?.focus(); }, [newOpen]); // the dialog is already open here, so the field can take focus
   const list = useApi<{ rows: Customer[]; total: number }>(`/customers?${qs({ q: q.trim() || undefined, debt: debt ? "1" : undefined, limit: all ? 20000 : undefined })}`);
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
@@ -32,7 +35,14 @@ export function Customers() {
         {seeBalance && <Chip pressed={debt} onToggle={() => setDebt(!debt)}>عليهم مديونية</Chip>}
       </div>
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
-      <div className="panel">
+      {list.data && rows.length === 0 && (
+        <div className="panel">
+          <EmptyState icon={q.trim() ? <SearchX /> : <Users />} title={q.trim() ? "لا يوجد عميل بهذا البحث" : debt ? "مفيش عملاء عليهم مديونية" : "لا يوجد عملاء بعد"}
+            body={q.trim() ? "جرّب جزءًا من الاسم أو آخر أرقام الموبايل أو اللوحة." : undefined}
+            action={!q.trim() && !debt ? <Button variant="primary" icon={<UserPlus />} onClick={() => setNewOpen(true)}>عميل جديد</Button> : undefined} />
+        </div>
+      )}
+      {rows.length > 0 && <div className="panel">
         <div className="table-wrap">
           <table className="table">
             <thead><tr><th>العميل</th><th>الموبايل</th><th>السيارات</th><th>عميل منذ</th>{seeBalance && <th className="num">المديونية</th>}<th><span className="sr-only">واتساب</span></th></tr></thead>
@@ -50,7 +60,7 @@ export function Customers() {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
       {total > rows.length && !list.loading && (
         <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
           <Button onClick={() => setAll(true)}>عرض كل العملاء ({f.n(total)})</Button>
@@ -58,15 +68,22 @@ export function Customers() {
         </div>
       )}
       <Dialog open={newOpen} onClose={() => setNewOpen(false)} title="عميل جديد"
-        footer={<><Button onClick={() => setNewOpen(false)}>رجوع</Button><Button variant="primary" disabled={nc.name.trim().length < 2} onClick={async () => {
-          const r = await run(() => api<{ id: string }>("/customers", { method: "POST", body: { name: nc.name, mobile: nc.mobile || null, whatsapp: nc.mobile || null, address: nc.address || null } }), "تمت إضافة العميل.");
-          if (r) { setNewOpen(false); go(`/customers/${r.id}`); }
-        }}>حفظ</Button></>}>
+        footer={<><Button onClick={() => setNewOpen(false)}>رجوع</Button><Button type="submit" form="new-customer" variant="primary" disabled={nc.name.trim().length < 2}>حفظ</Button></>}>
+        <form id="new-customer" onSubmit={async (e) => {
+          e.preventDefault();
+          if (saving.current || nc.name.trim().length < 2) return;
+          saving.current = true;
+          try {
+            const r = await run(() => api<{ id: string }>("/customers", { method: "POST", body: { name: nc.name, mobile: nc.mobile || null, whatsapp: nc.mobile || null, address: nc.address || null } }), "تمت إضافة العميل.");
+            if (r) { setNewOpen(false); go(`/customers/${r.id}`); }
+          } finally { saving.current = false; }
+        }}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
-          <Field label="الاسم" required><Input value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></Field>
+          <Field label="الاسم" required><Input ref={nameRef} value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></Field>
           <Field label="الموبايل" hint="يُستخدم للواتساب"><Input num value={nc.mobile} onChange={(e) => setNc({ ...nc, mobile: e.target.value })} placeholder="010xxxxxxxx" /></Field>
           <Field label="العنوان" className="span-all"><Input value={nc.address} onChange={(e) => setNc({ ...nc, address: e.target.value })} /></Field>
         </div>
+        </form>
       </Dialog>
     </div>
   );

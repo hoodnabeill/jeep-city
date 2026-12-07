@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { PackageSearch, Pencil, Plus, QrCode, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import {
   Badge, Button, Chip, DL, Dialog, EmptyState, Field, GradeBadge, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When,
@@ -19,6 +19,24 @@ const MOVE_LABEL: Record<string, string> = {
   sale_out: "بيع مباشر", sales_return: "مرتجع مبيعات", adjustment: "تسوية", count: "جرد", statement_edit: "تعديل بيان", statement_cancel: "إلغاء بيان",
 };
 const isLow = (v: Variant) => v.minQtyMilli > 0 && v.qtyMilli <= v.minQtyMilli;
+/** A scanner ends its code with Enter: inside a dialog form that must not save the form. */
+export const noEnter = (e: { key: string; preventDefault: () => void }) => { if (e.key === "Enter") e.preventDefault(); };
+
+/**
+ * A dialog form's submit: Enter in a field or the save button runs the save once. Nothing runs while the form is not
+ * valid or while a save is in flight, so a double Enter or a double click writes one row (phase G).
+ */
+export function useSubmitOnce() {
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const submit = (ok: unknown, save: () => Promise<unknown>) => async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ok || busy.current) return;
+    busy.current = true; setSaving(true);
+    try { await save(); } finally { busy.current = false; setSaving(false); }
+  };
+  return { saving, submit };
+}
 
 export function Items() {
   const f = useFmt();
@@ -35,8 +53,8 @@ export function Items() {
   const rows = list.data ?? [];
   return (
     <div>
-      <PageHead title="المخزن والأصناف" sub={<>{f.n(rows.length)} صنف في هذه القائمة · مخزن رئيسي واحد</>}
-        actions={<><Button icon={<QrCode />} onClick={() => go("/labels")}>ملصقات QR</Button>{canManage && <Button variant="primary" icon={<Plus />} onClick={() => setNewOpen(true)}>صنف جديد</Button>}</>} />
+      <PageHead title="الأصناف والأرصدة" sub={list.data ? <>{f.n(rows.length)} صنف في هذه القائمة · مخزن رئيسي واحد</> : "مخزن رئيسي واحد"}
+        actions={<><Button icon={<QrCode />} onClick={() => go("/labels")}>ملصقات الأصناف</Button>{canManage && <Button variant="primary" icon={<Plus />} onClick={() => setNewOpen(true)}>صنف جديد</Button>}</>} />
       <div className="toolbar">
         <div className="input-group grow"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && rows.length === 1) go(`/items/${rows[0].id}`); }} placeholder="اسم الصنف، الكود، الاسم الإنجليزي أو امسح الباركود" aria-label="بحث في الأصناف" /><span className="input-group__end"><SearchTools onText={setQ} voice={false} /></span></div>
         <Segmented label="نوع الصنف" value={type} onChange={setType} options={[{ value: "all", label: "الكل" }, ...(["part", "oil", "material", "labor"] as const).map((t) => ({ value: t, label: TYPE_LABEL[t] }))]} />
@@ -47,6 +65,11 @@ export function Items() {
         <Chip pressed={low} onToggle={() => setLow(!low)}>تحت الحد الأدنى فقط</Chip>
       </div>
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
+      {list.data && (rows.length === 0 ? (
+        !q.trim() && type === "all" && !low && !shelf
+          ? <EmptyState icon={<PackageSearch />} title="مفيش أصناف لسه" body="ضيف أول صنف برصيده الافتتاحي، أو استنى لما بيانات البرنامج القديم تتنقل." action={canManage ? <Button icon={<Plus />} onClick={() => setNewOpen(true)}>صنف جديد</Button> : undefined} />
+          : <EmptyState icon={<PackageSearch />} title="لا يوجد صنف بهذا البحث" body="لو الصنف جديد على المخزن، الإدارة تضيفه من «صنف جديد». الباركود الممسوح يجب أن يطابق الكود كاملًا." />
+      ) : (
       <div className="panel">
         <div className="table-wrap">
           <table className="table">
@@ -77,8 +100,8 @@ export function Items() {
             </tbody>
           </table>
         </div>
-        {list.data && rows.length === 0 && <EmptyState icon={<PackageSearch />} title="لا يوجد صنف بهذا البحث" body="لو الصنف جديد على المخزن، الإدارة تضيفه من «صنف جديد». الباركود الممسوح يجب أن يطابق الكود كاملًا." />}
       </div>
+      ))}
       {newOpen && <ItemDialog onClose={() => setNewOpen(false)} />}
     </div>
   );
@@ -91,6 +114,8 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const [vs, setVs] = useState<VariantDraft[]>(item?.variants.map((v) => ({ id: v.id, grade: v.grade ?? "", price: String((v.sellPricePt ?? 0) / 100), min: String(v.minQtyMilli / 1000), barcode: v.barcode ?? "", opening: "", cost: "" })) ?? [{ grade: "original", price: "", min: "0", barcode: "", opening: "", cost: "" }]);
   const [formId] = useState(uuidv7); // a new item's id, made when the dialog opens: a retry adds it once (phase F)
   const setV = (i: number, p: Partial<VariantDraft>) => setVs(vs.map((v, k) => (k === i ? { ...v, ...p } : v)));
+  const fid = useId();
+  const { saving, submit } = useSubmitOnce();
   const save = async () => {
     const body = {
       ...(item ? {} : { id: formId }), ...d, nameEn: d.nameEn || null, location: d.location || null,
@@ -105,8 +130,8 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const valid = d.code.trim() && d.nameAr.trim().length >= 2 && vs.every((v) => v.price !== "" && Number(v.price) >= 0);
   return (
     <Dialog open onClose={onClose} title={item ? `تعديل ${item.nameAr}` : "صنف جديد"} wide
-      footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={!valid} onClick={save}>حفظ</Button></>}>
-      <div className="stack" style={{ gap: 16 }}>
+      footer={<><Button onClick={onClose}>رجوع</Button><Button type="submit" form={fid} variant="primary" disabled={!valid || saving}>{saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
+      <form id={fid} className="stack" style={{ gap: 16 }} onSubmit={submit(valid, save)}>
         <div className="form-grid" style={{ ["--cols" as string]: 3 }}>
           <Field label="الكود" required><Input className="lat" dir="ltr" value={d.code} onChange={(e) => setD({ ...d, code: e.target.value })} placeholder="P-2201" /></Field>
           <Field label="الاسم بالعربي" required><Input value={d.nameAr} onChange={(e) => setD({ ...d, nameAr: e.target.value })} /></Field>
@@ -123,7 +148,7 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
                 <td><Select size="sm" value={v.grade} onChange={(e) => setV(i, { grade: e.target.value as Grade | "" })}><option value="">—</option>{(["original", "copy", "used"] as const).map((g) => <option key={g} value={g}>{GRADE_LABEL[g]}</option>)}</Select></td>
                 <td><Input size="sm" num type="number" min={0} value={v.price} onChange={(e) => setV(i, { price: e.target.value })} /></td>
                 <td><Input size="sm" num type="number" min={0} value={v.min} onChange={(e) => setV(i, { min: e.target.value })} /></td>
-                <td><Input size="sm" className="lat" dir="ltr" value={v.barcode} onChange={(e) => setV(i, { barcode: e.target.value })} /></td>
+                <td><Input size="sm" className="lat" dir="ltr" value={v.barcode} onKeyDown={noEnter} onChange={(e) => setV(i, { barcode: e.target.value })} /></td>
                 {!item && <td><Input size="sm" num type="number" min={0} value={v.opening} onChange={(e) => setV(i, { opening: e.target.value })} /></td>}
                 {!item && <td><Input size="sm" num type="number" min={0} value={v.cost} onChange={(e) => setV(i, { cost: e.target.value })} /></td>}
                 <td>{!v.id && vs.length > 1 && <IconButton size="sm" label="حذف الجودة" onClick={() => setVs(vs.filter((_, k) => k !== i))}><Trash2 /></IconButton>}</td>
@@ -132,7 +157,7 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
           </tbody>
         </table>
         {vs.length < 3 && <Button size="sm" variant="ghost" icon={<Plus />} onClick={() => setVs([...vs, { grade: "copy", price: "", min: "0", barcode: "", opening: "", cost: "" }])}>إضافة جودة</Button>}
-      </div>
+      </form>
     </Dialog>
   );
 }
@@ -149,6 +174,8 @@ export function ItemDetail({ id }: { id: string }) {
   const [g, setG] = useState(0);
   const [edit, setEdit] = useState(false);
   const [adj, setAdj] = useState<{ id: string; qty: string; reason: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
+  const adjForm = useId();
+  const { saving, submit } = useSubmitOnce();
   const it = q.data;
   if (!it) return <PageState loading={q.loading} error={q.error} onRetry={q.reload} />;
   const v = it.variants[Math.min(g, it.variants.length - 1)];
@@ -158,9 +185,10 @@ export function ItemDetail({ id }: { id: string }) {
   const st = it.stats.find((s) => s.variantId === v.id);
   const perDay = (st?.used90Milli ?? 0) / 90;
   const coverDays = perDay > 0 ? Math.floor(v.qtyMilli / perDay) : null;
+  const adjOk = !!adj?.qty && Number(adj.qty) !== 0 && adj.reason.trim().length >= 3;
   return (
     <div className="stack">
-      <PageHead back={{ to: "/items", label: "المخزن والأصناف" }}
+      <PageHead back={{ to: "/items", label: "الأصناف والأرصدة" }}
         title={<>{it.nameAr}<span className="lat muted" style={{ fontSize: 18, fontWeight: 600 }}>{it.code}</span></>}
         sub={<>{TYPE_LABEL[it.type]}{it.nameEn && <> · <span className="lat">{it.nameEn}</span></>}</>}
         actions={<>
@@ -237,15 +265,15 @@ export function ItemDetail({ id }: { id: string }) {
       </div>
       {edit && <ItemDialog item={it} onClose={() => setEdit(false)} />}
       <Dialog open={!!adj} onClose={() => setAdj(null)} title={`تسوية رصيد · ${it.nameAr}${v.grade ? ` (${GRADE_LABEL[v.grade]})` : ""}`}
-        footer={<><Button onClick={() => setAdj(null)}>رجوع</Button><Button variant="primary" disabled={!adj?.qty || Number(adj.qty) === 0 || (adj?.reason.trim().length ?? 0) < 3} onClick={async () => {
+        footer={<><Button onClick={() => setAdj(null)}>رجوع</Button><Button type="submit" form={adjForm} variant="primary" disabled={!adjOk || saving}>{saving ? "جاري الحفظ…" : "حفظ التسوية"}</Button></>}>
+        <form id={adjForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={submit(adjOk, async () => {
           const r = await run(() => api("/stock/adjust", { method: "POST", body: { id: adj!.id, variantId: v.id, qtyMilli: toMilli(adj!.qty), reason: adj!.reason } }), "تمت التسوية وسُجلت في سجل المراجعة.");
           if (r) setAdj(null);
-        }}>حفظ التسوية</Button></>}>
-        <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+        })}>
           <Field label="الرصيد الحالي"><Input num readOnly value={f.n(v.qtyMilli / 1000)} /></Field>
           <Field label="الكمية (+ زيادة / − عجز)" required><Input num value={adj?.qty ?? ""} onChange={(e) => setAdj({ ...adj!, qty: e.target.value })} placeholder="-1" /></Field>
           <Field label="السبب" required className="span-all"><Input value={adj?.reason ?? ""} onChange={(e) => setAdj({ ...adj!, reason: e.target.value })} placeholder="مثال: عجز جرد" /></Field>
-        </div>
+        </form>
       </Dialog>
     </div>
   );

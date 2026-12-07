@@ -71,7 +71,13 @@ export function LabelMaker() {
   const price = seePrice && priceOn; // without the shelf price the labels never carry one
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const found = useApi<Item[]>(q.trim().length >= 2 ? `/items?${qs({ q: q.trim() })}` : null);
+  const term = q.trim();
+  const found = useApi<Item[]>(term.length >= 2 ? `/items?${qs({ q: term })}` : null);
+  // The query the shown results belong to: results of an older query are hidden while the new one loads,
+  // and a live reload of the same query does not blink back to «بيدوّر…».
+  const [doneQ, setDoneQ] = useState("");
+  useEffect(() => { if (!found.loading && found.data && !found.error) setDoneQ(term); }, [found.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hits = doneQ === term ? (found.data ?? []).slice(0, 12) : [];
   useEffect(() => { try { sessionStorage.setItem(KEY, JSON.stringify({ rows: sel, price })); } catch { /* private mode */ } }, [sel, price]);
   const add = (r: LabelRow) => setSel((s) => (s.some((x) => x.variantId === r.variantId) ? s.map((x) => (x.variantId === r.variantId ? { ...x, copies: x.copies + 1 } : x)) : [...s, r]));
   const onScan = async (code: string) => {
@@ -83,7 +89,7 @@ export function LabelMaker() {
   const total = sel.reduce((a, r) => a + r.copies, 0);
   return (
     <div className="stack">
-      <PageHead back={{ to: "/items", label: "المخزن والأصناف" }} title="صانع ملصقات QR" sub={`مقاس الملصق ${f.n(size.w)}×${f.n(size.h)} مم · يتغير من الإعدادات ← الأجهزة والطباعة`}
+      <PageHead back={{ to: "/items", label: "الأصناف والأرصدة" }} title="ملصقات الأصناف" sub={`مقاس الملصق ${f.n(size.w)}×${f.n(size.h)} مم · يتغير من الإعدادات ← الأجهزة والطباعة`}
         actions={<Button variant="primary" icon={<Printer />} disabled={!total || busy} onClick={async () => {
           // Items without a barcode get one now, so every QR is plain ASCII that any scanner types back.
           setBusy(true);
@@ -102,7 +108,11 @@ export function LabelMaker() {
               <ScanInput onScan={onScan} placeholder="وضع الماسح: امسح الباركود هنا" />
               {msg && <p className="hint-line">{msg}</p>}
               <div className="input-group"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="أو اكتب اسم الصنف أو كوده" aria-label="بحث عن صنف" /></div>
-              {(found.data ?? []).slice(0, 12).flatMap((it) => it.variants.map((v) => (
+              {term.length >= 2 && (found.error && !found.loading
+                ? <p className="hint-line" role="alert">تعذر البحث. <button type="button" className="link" style={{ border: 0, background: "none", padding: 0 }} onClick={found.reload}>حاول مرة أخرى</button></p>
+                : doneQ !== term ? <p className="hint-line" aria-live="polite">بيدوّر…</p>
+                : !hits.length && <p className="hint-line" aria-live="polite">مفيش صنف بالاسم ده.</p>)}
+              {term.length >= 2 && hits.flatMap((it) => it.variants.map((v) => (
                 <button key={v.id} type="button" className="pop__item" style={{ border: "1px solid var(--line)" }} onClick={() => add(rowOf(it, v))}>
                   <span style={{ flex: 1, textAlign: "start" }}><b>{it.nameAr}</b> <span className="lat muted">{it.code}{v.grade ? ` · ${GRADE_LABEL[v.grade]}` : ""}</span></span>
                   {seePrice && <span className="num">{f.pt(v.sellPricePt ?? 0)}</span>}

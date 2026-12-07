@@ -275,7 +275,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   const ref = useRef<HTMLDialogElement>(null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
-  const [hits, setHits] = useState<Hit[]>([]);
+  const [res, setRes] = useState<{ q: string; hits: Hit[] } | null>(null); // the answer, tagged with the query it answers
   const f = useFmt();
   const seeSuppliers = useCan("supplier.manage");
   const userId = useSession().user?.id;
@@ -292,7 +292,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   ];
   useEffect(() => {
     const text = q.trim();
-    if (text.length < 2) { setHits([]); return; }
+    if (text.length < 2) { setRes(null); return; }
     let alive = true;
     const t = setTimeout(async () => {
       const [cars, custs, items, sts, wos, sups] = await Promise.all([
@@ -316,7 +316,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
       wos.forEach((w) => out.push({ key: w.id, group: "أوامر الشغل", title: `أمر شغل ${f.s(w.number)}`, sub: w.customer.name, to: `/work-orders/${w.id}`, lead: <Wrench /> }));
       sts.forEach((s) => out.push({ key: s.id, group: "البيانات", title: `${s.kind === "direct_sale" ? "بيع مباشر" : s.kind === "byte" ? "بيان بايت" : "بيان"} ${f.s(s.number)}`, sub: s.customer.name, to: `/statements/${s.id}`, lead: <FileText /> }));
       sups.slice(0, 4).forEach((s) => out.push({ key: s.id, group: "الموردين", title: s.name, sub: <span className="num">{s.phone}</span>, to: `/suppliers?id=${s.id}`, lead: <Truck /> }));
-      setHits(out);
+      setRes({ q: text, hits: out });
       setSel(0);
     }, 180);
     return () => { alive = false; clearTimeout(t); };
@@ -324,7 +324,10 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
 
   // Empty search: the pages this user opened last, then the quick actions.
   const recent: Hit[] = open ? readMem<Recent[]>(userId, "recent", []).map((r) => ({ key: "r" + r.to, group: "فتحتها مؤخرًا", title: r.title, sub: r.sub, to: r.to, lead: <History /> })) : [];
-  const shown = q.trim().length < 2 ? [...recent, ...actions] : hits;
+  const text = q.trim();
+  // Hits of an older query are dropped; until the answer for this query lands the palette says it is searching.
+  const searching = text.length >= 2 && res?.q !== text;
+  const shown = text.length < 2 ? [...recent, ...actions] : res?.q === text ? res.hits : [];
   const pick = (h?: Hit) => { if (!h) return; onClose(); go(h.to); };
   const groups = [...new Set(shown.map((h) => h.group))];
   let idx = -1;
@@ -344,7 +347,8 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
         <Kbd>Esc</Kbd>
       </div>
       <div className="palette__results">
-        {q.trim().length >= 2 && shown.length === 0 && (
+        {searching && <div className="palette__empty" role="status"><p><b>بيدوّر…</b></p></div>}
+        {text.length >= 2 && !searching && shown.length === 0 && (
           <div className="palette__empty">
             <p><b>لا توجد نتائج لـ «{q}»</b></p>
             <p className="muted">جرّب جزءًا من رقم اللوحة أو آخر 6 أرقام من الشاسيه. البحث يتجاهل الهمزات والتشكيل.</p>

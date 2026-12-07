@@ -172,6 +172,9 @@ function ScanBox({ id, d, last, setLast, setQty }: { id: string; d: Count; last:
           </tbody></table>
         </div>
       ) : <p className="hint-line">مفيش صنف بيتخزن بالاسم ده.</p>)}
+      {q.length >= 2 && q === scan.trim() && !found.data && (found.error
+        ? <p className="hint-line" role="alert">تعذر البحث بالاسم. <button type="button" className="link" style={{ border: 0, background: "none", padding: 0 }} onClick={found.reload}>حاول مرة أخرى</button></p>
+        : found.loading && <p className="hint-line" aria-live="polite">بيدوّر…</p>)}
 
       {pickItem ? (
         <div className="cnt-pick" role="group" aria-label={`جودات ${pickItem.nameAr}`}>

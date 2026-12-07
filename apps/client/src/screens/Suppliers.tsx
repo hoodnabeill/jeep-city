@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Banknote, FilePlus2, Plus, RotateCcw, Search, Trash2, UserPlus, X } from "lucide-react";
-import { Button, Dialog, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When } from "@jc/ui";
+import { useEffect, useId, useState } from "react";
+import { Banknote, FilePlus2, Plus, RotateCcw, Search, Trash2, Truck, UserPlus, X } from "lucide-react";
+import { Button, Dialog, EmptyState, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When } from "@jc/ui";
 import { uuidv7, toPt, toMilli } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { queryParam } from "../lib";
@@ -8,7 +8,9 @@ import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { CatalogHit, LedgerRow, PaymentMethod, Supplier } from "../data/types";
 import { WhatsAppButton } from "./common";
+import { noEnter, useSubmitOnce } from "./Items";
 
+const NO_SUPPLIER = { name: "", contact: "", phone: "", whatsapp: "", address: "" };
 const LEDGER_LABEL: Record<string, string> = { opening: "رصيد افتتاحي", purchase: "فاتورة مشتريات", payment: "دفعة", purchase_return: "مرتجع مشتريات", refund_received: "رد نقدي من المورد" };
 
 export function Suppliers() {
@@ -19,28 +21,37 @@ export function Suppliers() {
   const [doc, setDoc] = useState<"purchase" | "return" | null>(null);
   const [pay, setPay] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
   const [newOpen, setNewOpen] = useState(false);
-  const [ns, setNs] = useState({ name: "", contact: "", phone: "", whatsapp: "", address: "" });
+  const [ns, setNs] = useState(NO_SUPPLIER);
+  const payForm = useId(), newForm = useId();
+  const paySubmit = useSubmitOnce(), newSubmit = useSubmitOnce();
   const list = useApi<Supplier[]>(`/suppliers?${qs({ q: q.trim() || undefined })}`);
   const methods = useApi<PaymentMethod[]>("/payment-methods");
   const rows = list.data ?? [];
   const s = rows.find((x) => x.id === sel) ?? null;
   const ledger = useApi<LedgerRow[]>(s ? `/suppliers/${s.id}/ledger` : null);
   const owed = rows.reduce((a, x) => a + x.balancePt, 0);
+  // Why the purchase buttons are greyed out: no supplier at all, or none left by the search.
+  const why = !list.data || rows.length ? "" : q.trim() ? "امسح البحث واختار مورد الأول" : "ضيف مورد الأول";
+  // The 460px side panel only beside the table on a wide screen; narrower, the grid stacks (app.css).
+  const wide = typeof matchMedia !== "undefined" && matchMedia("(min-width: 1101px)").matches;
   return (
     <div>
-      <PageHead title="الموردين والمشتريات" sub={<>علينا للموردين <Money pt={owed} /></>}
+      <PageHead title="الموردين والمشتريات" sub={why ? <span role="status">{why}: فاتورة المشتريات والمرتجع بيتعملوا على مورد.</span> : <>علينا للموردين <Money pt={owed} /></>}
         actions={<>
           <Button icon={<UserPlus />} onClick={() => setNewOpen(true)}>مورد جديد</Button>
-          <Button icon={<RotateCcw />} disabled={!rows.length} onClick={() => setDoc("return")}>مرتجع مشتريات</Button>
-          <Button variant="primary" icon={<FilePlus2 />} disabled={!rows.length} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button>
+          <Button icon={<RotateCcw />} disabled={!rows.length} title={why || undefined} onClick={() => setDoc("return")}>مرتجع مشتريات</Button>
+          <Button variant="primary" icon={<FilePlus2 />} disabled={!rows.length} title={why || undefined} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button>
         </>} />
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
-      <div className={s ? "grid-main-side" : ""} style={s ? { gridTemplateColumns: "minmax(0, 1fr) 460px" } : undefined}>
+      <div className={s ? "grid-main-side" : ""} style={s && wide ? { gridTemplateColumns: "minmax(0, 1fr) 460px" } : undefined}>
         <div>
           <div className="toolbar">
             <div className="input-group grow"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="اسم المورد أو التليفون" aria-label="بحث في الموردين" /></div>
           </div>
-          <div className="panel">
+          {list.data && !rows.length ? (q.trim()
+            ? <EmptyState icon={<Search />} title="مفيش مورد بالاسم ده" body="جرّب جزء من الاسم أو رقم التليفون." action={<Button onClick={() => setQ("")}>مسح البحث</Button>} />
+            : <EmptyState icon={<Truck />} title="مفيش موردين لسه" body="ضيف المورد الأول، وبعدها تقدر تسجّل فواتير المشتريات والمرتجعات والدفعات." action={<Button icon={<UserPlus />} onClick={() => setNewOpen(true)}>مورد جديد</Button>} />
+          ) : list.data && <div className="panel"><div className="table-wrap">
             <table className="table">
               <thead><tr><th>المورد</th><th>التليفون</th><th>آخر شراء</th><th className="num">الرصيد المستحق</th><th>واتساب</th></tr></thead>
               <tbody>
@@ -55,7 +66,7 @@ export function Suppliers() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </div></div>}
         </div>
         {s && (
           <aside className="sticky-side">
@@ -83,28 +94,28 @@ export function Suppliers() {
 
       {doc && <PurchaseDialog kind={doc} suppliers={rows} supplierId={s?.id ?? rows[0]?.id} methods={methods.data ?? []} onClose={() => setDoc(null)} />}
       <Dialog open={!!pay} onClose={() => setPay(null)} title={`دفعة للمورد · ${s?.name ?? ""}`}
-        footer={<><Button onClick={() => setPay(null)}>رجوع</Button><Button variant="primary" disabled={!pay?.amount || !s} onClick={async () => {
-          const r = await run(() => api(`/suppliers/${s!.id}/payments`, { method: "POST", body: { id: pay!.id, methodId: pay!.methodId, amountPt: toPt(pay!.amount), reference: pay!.reference || undefined } }), "سُجلت الدفعة.");
+        footer={<><Button onClick={() => setPay(null)}>رجوع</Button><Button type="submit" form={payForm} variant="primary" disabled={!pay?.amount || !s || paySubmit.saving}>{paySubmit.saving ? "جاري الحفظ…" : "حفظ الدفعة"}</Button></>}>
+        {pay && <form id={payForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={paySubmit.submit(pay.amount && s, async () => {
+          const r = await run(() => api(`/suppliers/${s!.id}/payments`, { method: "POST", body: { id: pay.id, methodId: pay.methodId, amountPt: toPt(pay.amount), reference: pay.reference || undefined } }), "سُجلت الدفعة.");
           if (r) setPay(null);
-        }}>حفظ الدفعة</Button></>}>
-        {pay && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+        })}>
           <Field label="المبلغ" required><Input num type="number" min={0} value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></Field>
           <Field label="طريقة الدفع" hint="الكاش يُخصم من الصندوق"><Select value={pay.methodId} onChange={(e) => setPay({ ...pay, methodId: e.target.value })}>{(methods.data ?? []).filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
           <Field label="رقم المرجع" className="span-all"><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field>
-        </div>}
+        </form>}
       </Dialog>
       <Dialog open={newOpen} onClose={() => setNewOpen(false)} title="مورد جديد"
-        footer={<><Button onClick={() => setNewOpen(false)}>رجوع</Button><Button variant="primary" disabled={ns.name.trim().length < 2} onClick={async () => {
+        footer={<><Button onClick={() => setNewOpen(false)}>رجوع</Button><Button type="submit" form={newForm} variant="primary" disabled={ns.name.trim().length < 2 || newSubmit.saving}>{newSubmit.saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
+        <form id={newForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={newSubmit.submit(ns.name.trim().length >= 2, async () => {
           const r = await run(() => api<{ id: string }>("/suppliers", { method: "POST", body: { name: ns.name, contact: ns.contact || null, phone: ns.phone || null, whatsapp: ns.whatsapp || null, address: ns.address || null } }), "تمت إضافة المورد.");
-          if (r) { setNewOpen(false); setSel(r.id); }
-        }}>حفظ</Button></>}>
-        <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+          if (r) { setNewOpen(false); setNs(NO_SUPPLIER); setQ(""); setSel(r.id); }
+        })}>
           <Field label="اسم المورد" required><Input value={ns.name} onChange={(e) => setNs({ ...ns, name: e.target.value })} /></Field>
           <Field label="المسؤول"><Input value={ns.contact} onChange={(e) => setNs({ ...ns, contact: e.target.value })} /></Field>
           <Field label="التليفون"><Input num value={ns.phone} onChange={(e) => setNs({ ...ns, phone: e.target.value })} /></Field>
           <Field label="واتساب" hint="موبايل مصري"><Input num value={ns.whatsapp} onChange={(e) => setNs({ ...ns, whatsapp: e.target.value })} /></Field>
           <Field label="العنوان" className="span-all"><Input value={ns.address} onChange={(e) => setNs({ ...ns, address: e.target.value })} /></Field>
-        </div>
+        </form>
       </Dialog>
     </div>
   );
@@ -123,6 +134,8 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<CatalogHit[]>([]);
   const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer sends the same id (phase F)
+  const fid = useId();
+  const { saving, submit } = useSubmitOnce();
   useEffect(() => {
     if (!q.trim()) { setHits([]); return; }
     const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim(), kind: "parts" })}`).then((r) => setHits(r.filter((h) => h.trackStock))).catch(() => {}), 150);
@@ -140,8 +153,8 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const valid = sup && lines.length && lines.every((l) => Number(l.qty) > 0 && Number(l.cost) >= 0) && (kind === "purchase" || ref.trim().length >= 3);
   return (
     <Dialog open wide onClose={onClose} title={kind === "purchase" ? "فاتورة مشتريات" : "مرتجع مشتريات"}
-      footer={<><span className="hint-line" style={{ marginInlineEnd: "auto" }}>الإجمالي <b><Money pt={total} /></b></span><Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={!valid} onClick={save}>حفظ</Button></>}>
-      <div className="stack" style={{ gap: 16 }}>
+      footer={<><span className="hint-line" style={{ marginInlineEnd: "auto" }}>الإجمالي <b><Money pt={total} /></b></span><Button onClick={onClose}>رجوع</Button><Button type="submit" form={fid} variant="primary" disabled={!valid || saving}>{saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
+      <form id={fid} className="stack" style={{ gap: 16 }} onSubmit={submit(valid, save)}>
         <div className="form-grid" style={{ ["--cols" as string]: 3 }}>
           <Field label="المورد" required><Select value={sup} onChange={(e) => setSup(e.target.value)}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
           <Field label="التاريخ" hint="سنة-شهر-يوم"><Input num value={date} onChange={(e) => setDate(e.target.value)} /></Field>
@@ -167,7 +180,7 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
           </tbody>
         </table>
         <div style={{ position: "relative" }}>
-          <div className="input-group"><Plus /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="أضف صنفًا: اسم، كود أو باركود" aria-label="إضافة صنف" /></div>
+          <div className="input-group"><Plus /><Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={noEnter} placeholder="أضف صنفًا: اسم، كود أو باركود" aria-label="إضافة صنف" /></div>
           {hits.length > 0 && (
             <div className="picker" role="listbox">
               {hits.map((h) => (
@@ -181,7 +194,7 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
             </div>
           )}
         </div>
-      </div>
+      </form>
     </Dialog>
   );
 }

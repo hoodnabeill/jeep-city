@@ -247,12 +247,12 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
                 </div>
               )}
             </div>
-            <div className="pay__sum" style={{ fontWeight: 600 }}><span>المدفوع</span><Money pt={paid} /></div>
-            {credit > 0 && <div className="pay__sum debt"><span>آجل على العميل</span><Money pt={credit} /></div>}
+            <div className="pay__sum" style={{ fontWeight: 600 }}><span>المدفوع</span><Money pt={paid} cur={false} /></div>
+            {credit > 0 && <div className="pay__sum debt"><span>آجل على العميل</span><Money pt={credit} cur={false} /></div>}
             {remaining > 0 ? (
-              <div className="pay__sum debt"><span><TriangleAlert size={16} style={{ display: "inline", verticalAlign: -3 }} /> متبقي بدون طريقة دفع</span><Money pt={remaining} /></div>
+              <div className="pay__sum debt"><span><TriangleAlert size={16} style={{ display: "inline", verticalAlign: -3 }} /> متبقي بدون طريقة دفع</span><Money pt={remaining} cur={false} /></div>
             ) : remaining < 0 ? (
-              <div className="pay__sum debt"><span>المدفوع أكثر من المطلوب</span><Money pt={-remaining} /></div>
+              <div className="pay__sum debt"><span>المدفوع أكثر من المطلوب</span><Money pt={-remaining} cur={false} /></div>
             ) : (
               <div className="pay__sum done"><span><CircleCheck size={16} style={{ display: "inline", verticalAlign: -3 }} /> تم تسجيل المبلغ بالكامل</span><span /></div>
             )}
@@ -288,7 +288,9 @@ function HistoryDialog({ id, number, onClose }: { id: string; number: number; on
   const label: Record<string, string> = { "statement.create": "إنشاء البيان", "statement.edit": "تعديل", "statement.cancel": "إلغاء", "salesReturn.create": "مرتجع" };
   return (
     <Dialog open onClose={onClose} title={`سجل البيان ${f.s(number)}`} wide>
-      <table className="table">
+      <PageState loading={q.loading && !q.data} error={q.error} onRetry={q.reload} />
+      {q.data && !q.data.length && <p className="hint-line">مفيش حركات مسجلة على البيان ده.</p>}
+      {!!q.data?.length && <div className="table-wrap"><table className="table">
         <thead><tr><th>الوقت</th><th>بواسطة</th><th>الإجراء</th><th>التفاصيل</th></tr></thead>
         <tbody>
           {(q.data ?? []).map((r) => (
@@ -296,7 +298,7 @@ function HistoryDialog({ id, number, onClose }: { id: string; number: number; on
               <td>{r.before?.amountDuePt !== undefined && r.after?.amountDuePt !== undefined && r.before.amountDuePt !== r.after.amountDuePt && <>المطلوب: <s className="muted">{f.pt(r.before.amountDuePt)}</s> ← <b>{f.pt(r.after.amountDuePt)}</b>. </>}{r.after?.reason && <>السبب: {r.after.reason}</>}</td></tr>
           ))}
         </tbody>
-      </table>
+      </table></div>}
     </Dialog>
   );
 }

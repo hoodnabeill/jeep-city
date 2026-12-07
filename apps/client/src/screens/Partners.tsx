@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { HandCoins, Plus, Trash2, UsersRound } from "lucide-react";
 import { Button, Dialog, EmptyState, Field, Input, Money, Panel, Select, Switch, useFmt } from "@jc/ui";
 import { BP, toPt } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
+import { submitWith, useBusy } from "./StaffEntry";
 
 type Partner = { id: string; name: string; shareBp: number };
 type Row = Partner & { sharePt: number; monthTakenPt: number; earnedPt: number; allTakenPt: number; balancePt: number };
@@ -25,6 +26,8 @@ export function PartnersScreen() {
   const [shares, setShares] = useState<{ id?: string; name: string; pct: string }[] | null>(null);
   const [take, setTake] = useState<{ partnerId: string; amount: string; date: string; fromCash: boolean; note: string } | null>(null);
   const run = useAction();
+  const [busy, once] = useBusy();
+  const ids = { shares: useId(), take: useId() };
   const p = s.data?.profit;
   const rows = s.data?.partners ?? [];
   const pctTotal = (shares ?? []).reduce((a, x) => a + (Number(x.pct) || 0), 0);
@@ -85,11 +88,11 @@ export function PartnersScreen() {
 
       <Dialog open={!!shares} onClose={() => setShares(null)} title="الشركاء والنسب"
         footer={<><span className="muted" style={{ marginInlineEnd: "auto" }}>المجموع: {f.n(pctTotal)}%</span><Button onClick={() => setShares(null)}>رجوع</Button>
-          <Button variant="primary" disabled={Math.round(pctTotal * 100) !== BP || shares?.some((x) => x.name.trim().length < 2)} onClick={async () => {
-            const r = await run(() => api("/partners", { method: "PUT", body: shares!.map((x) => ({ id: x.id, name: x.name.trim(), shareBp: Math.round(Number(x.pct) * 100) })) }), "تم حفظ الشركاء والنسب.");
+          <Button variant="primary" type="submit" form={ids.shares} disabled={busy || Math.round(pctTotal * 100) !== BP || shares?.some((x) => x.name.trim().length < 2)}>حفظ</Button></>}>
+        {shares && <form id={ids.shares} className="stack" style={{ gap: 10 }} onSubmit={submitWith(once, async () => {
+            const r = await run(() => api("/partners", { method: "PUT", body: shares.map((x) => ({ id: x.id, name: x.name.trim(), shareBp: Math.round(Number(x.pct) * 100) })) }), "تم حفظ الشركاء والنسب.");
             if (r) { setShares(null); s.reload(); }
-          }}>حفظ</Button></>}>
-        {shares && <div className="stack" style={{ gap: 10 }}>
+          })}>
           {shares.map((x, i) => (
             <div key={i} className="row" style={{ gap: 8, alignItems: "end" }}>
               <Field label="اسم الشريك"><Input value={x.name} onChange={(e) => setShares(shares.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} /></Field>
@@ -99,22 +102,22 @@ export function PartnersScreen() {
           ))}
           <Button size="sm" variant="ghost" icon={<Plus />} onClick={() => setShares([...shares, { name: "", pct: "0" }])}>إضافة شريك</Button>
           <p className="hint-line">تغيير النسب يُحسب على كل الأرباح السابقة في الرصيد المستحق. كل تغيير يُسجل في سجل العمليات.</p>
-        </div>}
+        </form>}
       </Dialog>
 
       <Dialog open={!!take} onClose={() => setTake(null)} title="تسجيل مسحوبات شريك"
-        footer={<><Button onClick={() => setTake(null)}>رجوع</Button><Button variant="primary" disabled={!take || !toPt(take.amount)} onClick={async () => {
-          const r = await run(() => api("/partners/withdrawals", { method: "POST", body: { partnerId: take!.partnerId, amountPt: toPt(take!.amount), takenAt: take!.date, fromCash: take!.fromCash, note: take!.note || undefined } }), "تم تسجيل المسحوبات.");
+        footer={<><Button onClick={() => setTake(null)}>رجوع</Button><Button variant="primary" type="submit" form={ids.take} disabled={busy || !take || !toPt(take.amount)}>حفظ</Button></>}>
+        {take && <form id={ids.take} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={submitWith(once, async () => {
+          const r = await run(() => api("/partners/withdrawals", { method: "POST", body: { partnerId: take.partnerId, amountPt: toPt(take.amount), takenAt: take.date, fromCash: take.fromCash, note: take.note || undefined } }), "تم تسجيل المسحوبات.");
           if (r) { setTake(null); s.reload(); }
-        }}>حفظ</Button></>}>
-        {take && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+        })}>
           <Field label="الشريك"><Select value={take.partnerId} onChange={(e) => setTake({ ...take, partnerId: e.target.value })}>{rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
           <Field label="المبلغ" hint="بالسالب لو الشريك رجّع مبلغ"><Input num value={take.amount} onChange={(e) => setTake({ ...take, amount: e.target.value })} /></Field>
           <Field label="التاريخ"><Input type="date" value={take.date} onChange={(e) => setTake({ ...take, date: e.target.value })} /></Field>
           <Field label="ملاحظة"><Input value={take.note} onChange={(e) => setTake({ ...take, note: e.target.value })} /></Field>
           <div style={{ gridColumn: "1 / -1" }}><Switch checked={take.fromCash} onChange={(v) => setTake({ ...take, fromCash: v })}>خرج من خزنة المحل (يظهر في صندوق الكاش)</Switch></div>
           <p className="hint-line" style={{ gridColumn: "1 / -1" }}>المسحوبات لا تُعدل ولا تُحذف بعد الحفظ. للتصحيح سجّل نفس المبلغ بالسالب.</p>
-        </div>}
+        </form>}
       </Dialog>
     </div>
   );

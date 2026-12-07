@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ClipboardCheck, Plus } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, GRADE_LABEL, Input, Segmented, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
@@ -7,6 +7,7 @@ import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import type { Grade } from "../data/types";
 import { type ReportCol, type ReportData } from "./Reports";
+import { useSubmitOnce } from "./Items";
 
 type Scope = "free" | "all" | "category" | "location";
 /** scopeTotal and scopeCounted come only for open scoped counts; closedBy is who approved. */
@@ -71,6 +72,9 @@ export function StockCounts() {
   });
   const options = start?.scope === "category" ? (cats.data ?? []).map((c) => ({ v: c.id, l: c.name })) : (shelves.data ?? []).map((s) => ({ v: s, l: s }));
   const needsValue = start?.scope === "category" || start?.scope === "location";
+  const startOk = !!start?.note.trim() && (!needsValue || !!start?.value);
+  const startForm = useId();
+  const { saving, submit } = useSubmitOnce();
   return (
     <div>
       <PageHead title="الجرد" sub="اعمل جرد للمخزن كله أو لمجموعة أو لرف: امسح الملصقات أو اكتب العدد، والإدارة تعتمد الفروق."
@@ -103,11 +107,11 @@ export function StockCounts() {
         )}
       </>}
       <Dialog open={start !== null} onClose={() => setStart(null)} title="جرد جديد"
-        footer={<><Button onClick={() => setStart(null)}>رجوع</Button><Button variant="primary" disabled={!start?.note.trim() || (needsValue && !start?.value)} onClick={async () => {
-          const r = await run(() => api<{ id: string }>("/stock-counts", { method: "POST", body: { note: start!.note, scope: start!.scope, scopeValue: needsValue ? start!.value : undefined } }));
+        footer={<><Button onClick={() => setStart(null)}>رجوع</Button><Button type="submit" form={startForm} variant="primary" disabled={!startOk || saving}>{saving ? "جاري البدء…" : "ابدأ الجرد"}</Button></>}>
+        {start && <form id={startForm} className="stack" style={{ gap: 16 }} onSubmit={submit(startOk, async () => {
+          const r = await run(() => api<{ id: string }>("/stock-counts", { method: "POST", body: { note: start.note, scope: start.scope, scopeValue: needsValue ? start.value : undefined } }));
           if (r) { setStart(null); go(`/stock-counts/${r.id}`); }
-        }}>ابدأ الجرد</Button></>}>
-        {start && <div className="stack" style={{ gap: 16 }}>
+        })}>
           <Field label="هتعدّ إيه؟">
             <Segmented label="نطاق الجرد" value={start.scope} onChange={(s) => pick(s, "")} options={SCOPES} />
           </Field>
@@ -126,7 +130,7 @@ export function StockCounts() {
           <Field label="اسم الجرد" hint="بيتكتب لوحده من النطاق والتاريخ، وتقدر تغيّره.">
             <Input value={start.note} onChange={(e) => setStart({ ...start, note: e.target.value, named: true })} />
           </Field>
-        </div>}
+        </form>}
       </Dialog>
     </div>
   );

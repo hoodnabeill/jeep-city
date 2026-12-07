@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
-  Lock, Building2, Cpu, DatabaseBackup, Hash, IdCard, MessageCircle, Percent, Printer, Receipt, ScanLine, Settings2, Wallet, ArrowUp, ArrowDown,
+  Lock, Building2, Cpu, UserPlus, UsersRound, DatabaseBackup, Hash, IdCard, MessageCircle, Percent, Printer, Receipt, ScanLine, Settings2, Wallet, ArrowUp, ArrowDown,
 } from "lucide-react";
-import { Badge, Button, Dialog, Field, Input, Panel, Segmented, Select, Switch, Textarea, useDigits, useFmt } from "@jc/ui";
+import { Badge, Button, Dialog, EmptyState, Field, Input, Panel, Segmented, Select, Switch, Textarea, useDigits, useFmt } from "@jc/ui";
 import { PERMISSION_INFO, roleDefaults, SECTION_LABEL, type Action, type Category, type Role, type Section } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
@@ -11,6 +11,7 @@ import { useSession } from "../lib";
 import type { PaymentMethod, PlateType, User } from "../data/types";
 import { loadPlateTypes } from "../data/plates";
 import { CarPlate } from "./common";
+import { submitWith, useBusy } from "./StaffEntry";
 
 const SECTIONS = [
   { id: "shop", label: "بيانات المحل", icon: Building2 },
@@ -85,7 +86,7 @@ function NumbersSec() {
   const LABEL: Record<string, string> = { work_order: "أوامر الشغل", statement: "بيانات العملاء", direct_sale: "البيع المباشر", purchase: "فواتير المشتريات" };
   return (
     <Panel title="الترقيم" sub="الرقم القادم لكل نوع. لا يمكن الرجوع لرقم مستخدم من قبل.">
-      {!q.data ? <PageState loading={q.loading} error={q.error} /> : (
+      {!q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : (
         <div className="stack" style={{ gap: 12 }}>
           {q.data.filter((x) => LABEL[x.series]).map((x) => (
             <div key={x.series} className="row" style={{ alignItems: "flex-end" }}>
@@ -109,7 +110,7 @@ function PaySec() {
   return (
     <Panel title="طرق الدفع" sub="الترتيب هنا هو ترتيبها في شاشة البيان. الترتيب النهائي يُراجع مع المحاسب."
       footer={<Button variant="primary" disabled={!list} onClick={async () => { const r = await run(() => api("/payment-methods", { method: "PUT", body: rows.map(({ id, label, needsReference, isCredit, isCash, active }) => ({ id, label, needsReference, isCredit, isCash, active })) }), "تم حفظ طرق الدفع."); if (r) setList(null); }}>حفظ</Button>}>
-      <ul className="order-list">
+      {!list && !q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : <ul className="order-list">
         {rows.map((m, i) => (
           <li key={m.id}>
             <span className="row" style={{ gap: 0, flexDirection: "column" }}>
@@ -121,7 +122,7 @@ function PaySec() {
             <Switch checked={m.active} onChange={(v) => set(i, { active: v })}>مفعّلة</Switch>
           </li>
         ))}
-      </ul>
+      </ul>}
     </Panel>
   );
 }
@@ -142,7 +143,7 @@ function PlatesSec() {
   return (
     <Panel title="أنواع اللوحات" sub="لون الشريط العلوي ولون الكتابة لكل نوع. الأنواع المكتوب عليها «للتأكيد» تحتاج تأكيد اللون من الورشة قبل تفعيلها."
       footer={<Button variant="primary" disabled={!list} onClick={save}>حفظ</Button>}>
-      <ul className="order-list">
+      {!list && !q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : <ul className="order-list">
         {rows.map((t, i) => (
           <li key={t.id}>
             <span className="row" style={{ gap: 0, flexDirection: "column" }}>
@@ -163,7 +164,7 @@ function PlatesSec() {
             <Switch checked={t.active} onChange={(v) => set(i, { active: v })}>مفعّل</Switch>
           </li>
         ))}
-      </ul>
+      </ul>}
     </Panel>
   );
 }
@@ -276,12 +277,7 @@ function PermissionSwitches({ value, onChange }: { value: Action[]; onChange: (v
 
 /** The Users section of the home screen (moved out of Settings). */
 export function UsersScreen() {
-  return (
-    <div>
-      <PageHead title="المستخدمين والصلاحيات" sub="كل مستخدم له صلاحياته: اختار نوع الحساب ثم شغّل أو اقفل أي صلاحية." />
-      <div className="stack"><UsersSec /></div>
-    </div>
-  );
+  return <div><UsersSec /></div>;
 }
 
 function UsersSec() {
@@ -290,10 +286,31 @@ function UsersSec() {
   const me = useSession().user;
   const [nu, setNu] = useState<UserDraft | null>(null);
   const [pw, setPw] = useState<{ id: string; name: string; password: string } | null>(null);
+  const [busy, once] = useBusy();
+  const ids = { nu: useId(), pw: useId() };
+  const add = () => setNu({ username: "", displayName: "", role: "engineer", password: "", perms: roleDefaults("engineer") });
+  const nuOk = !!nu && nu.displayName.length >= 2 && (!!nu.id || ((nu.username ?? "").length >= 3 && (nu.password ?? "").length >= 8));
+  async function saveNu() {
+    const { id, perms, ...rest } = nu!;
+    // Unchanged role defaults are stored as null, so later default changes still reach this user.
+    const permissions = sameSet(perms, roleDefaults(nu!.role)) ? null : perms;
+    // Only the name changed: send just the name, the one user change that can wait offline (phase F).
+    const old = users.data?.find((u) => u.id === id);
+    const renameOnly = !!old && old.role === rest.role && sameSet(perms, (old.permissions as Action[] | null | undefined) ?? roleDefaults(old.role));
+    const body = renameOnly ? { displayName: rest.displayName } : { displayName: rest.displayName, role: rest.role, permissions };
+    const r = await run(() => id ? api(`/users/${id}`, { method: "PATCH", body }) : api("/users", { method: "POST", body: { ...rest, permissions } }), id ? (renameOnly ? "تم حفظ الاسم." : "تم حفظ الصلاحيات.") : "تمت إضافة المستخدم.");
+    if (r) setNu(null);
+  }
   return (
     <>
-      <Panel title="المستخدمون" flush actions={<Button size="sm" onClick={() => setNu({ username: "", displayName: "", role: "engineer", password: "", perms: roleDefaults("engineer") })}>مستخدم جديد</Button>}>
-        <table className="table">
+      <PageHead title="المستخدمين والصلاحيات" sub="كل مستخدم له صلاحياته: اختار نوع الحساب ثم شغّل أو اقفل أي صلاحية."
+        actions={<Button variant="primary" icon={<UserPlus />} onClick={add}>مستخدم جديد</Button>} />
+      {!users.data ? <PageState loading={users.loading} error={users.error} onRetry={users.reload} /> : !users.data.length ? (
+        // The server list always has the signed-in admin, so an empty list means none reached this PC (offline, nothing synced yet).
+        <EmptyState icon={<UsersRound />} title="مفيش مستخدمين ظاهرين" body="القايمة وصلت فاضية، غالبًا الجهاز مش متصل بالخادم." action={<Button onClick={users.reload}>حاول مرة أخرى</Button>} />
+      ) : (
+      <Panel title="المستخدمون" flush>
+        <div className="table-wrap"><table className="table">
           <thead><tr><th>الاسم</th><th>اسم الدخول</th><th>الصلاحية</th><th>الحالة</th><th /></tr></thead>
           <tbody>
             {(users.data ?? []).map((u) => (
@@ -307,21 +324,12 @@ function UsersSec() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </Panel>
+      )}
       <Dialog open={!!nu} onClose={() => setNu(null)} title={nu?.id ? `صلاحيات · ${nu.displayName}` : "مستخدم جديد"} wide
-        footer={<><Button onClick={() => setNu(null)}>رجوع</Button><Button variant="primary" disabled={!nu || nu.displayName.length < 2 || (!nu.id && ((nu.username ?? "").length < 3 || (nu.password ?? "").length < 8))} onClick={async () => {
-          const { id, perms, ...rest } = nu!;
-          // Unchanged role defaults are stored as null, so later default changes still reach this user.
-          const permissions = sameSet(perms, roleDefaults(nu!.role)) ? null : perms;
-          // Only the name changed: send just the name, the one user change that can wait offline (phase F).
-          const old = users.data?.find((u) => u.id === id);
-          const renameOnly = !!old && old.role === rest.role && sameSet(perms, (old.permissions as Action[] | null | undefined) ?? roleDefaults(old.role));
-          const body = renameOnly ? { displayName: rest.displayName } : { displayName: rest.displayName, role: rest.role, permissions };
-          const r = await run(() => id ? api(`/users/${id}`, { method: "PATCH", body }) : api("/users", { method: "POST", body: { ...rest, permissions } }), id ? (renameOnly ? "تم حفظ الاسم." : "تم حفظ الصلاحيات.") : "تمت إضافة المستخدم.");
-          if (r) setNu(null);
-        }}>حفظ</Button></>}>
-        {nu && <div className="stack" style={{ gap: 16 }}>
+        footer={<><Button onClick={() => setNu(null)}>رجوع</Button><Button variant="primary" type="submit" form={ids.nu} disabled={busy || !nuOk}>حفظ</Button></>}>
+        {nu && <form id={ids.nu} className="stack" style={{ gap: 16 }} onSubmit={submitWith(once, saveNu)}>
           <div className="form-grid" style={{ ["--cols" as string]: nu.id ? 2 : 4 }}>
             <Field label="الاسم" required><Input value={nu.displayName} onChange={(e) => setNu({ ...nu, displayName: e.target.value })} /></Field>
             {!nu.id && <Field label="اسم الدخول" required hint="حروف إنجليزية وأرقام"><Input className="lat" dir="ltr" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} /></Field>}
@@ -329,11 +337,13 @@ function UsersSec() {
             {!nu.id && <Field label="كلمة المرور" required hint="8 حروف على الأقل"><Input type="password" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} /></Field>}
           </div>
           <PermissionSwitches value={nu.perms} onChange={(perms) => setNu({ ...nu, perms })} />
-        </div>}
+        </form>}
       </Dialog>
       <Dialog open={!!pw} onClose={() => setPw(null)} title={`كلمة مرور جديدة · ${pw?.name ?? ""}`}
-        footer={<><Button onClick={() => setPw(null)}>رجوع</Button><Button variant="primary" disabled={(pw?.password.length ?? 0) < 8} onClick={async () => { const r = await run(() => api(`/users/${pw!.id}`, { method: "PATCH", body: { password: pw!.password } }), "تم تغيير كلمة المرور."); if (r) setPw(null); }}>حفظ</Button></>}>
-        <Field label="كلمة المرور الجديدة" hint="8 حروف على الأقل"><Input type="password" value={pw?.password ?? ""} onChange={(e) => setPw({ ...pw!, password: e.target.value })} /></Field>
+        footer={<><Button onClick={() => setPw(null)}>رجوع</Button><Button variant="primary" type="submit" form={ids.pw} disabled={busy || (pw?.password.length ?? 0) < 8}>حفظ</Button></>}>
+        <form id={ids.pw} onSubmit={submitWith(once, async () => { const r = await run(() => api(`/users/${pw!.id}`, { method: "PATCH", body: { password: pw!.password } }), "تم تغيير كلمة المرور."); if (r) setPw(null); })}>
+          <Field label="كلمة المرور الجديدة" hint="8 حروف على الأقل"><Input type="password" value={pw?.password ?? ""} onChange={(e) => setPw({ ...pw!, password: e.target.value })} /></Field>
+        </form>
       </Dialog>
     </>
   );
