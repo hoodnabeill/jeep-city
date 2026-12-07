@@ -97,17 +97,17 @@ describe("customers, vehicles, work orders", () => {
     ids.wo = ok.json().id;
   });
 
-  it("work order numbers from a device block are accepted once", async () => {
+  it("work order numbers always come from the server in arrival order, even for a job made offline", async () => {
     const blk = (await call("POST", "/numbers/blocks", t.engineerToken, { series: "work_order", size: 3 })).json();
-    const wo = await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: blk.from, type: "inquiry" });
-    expect(wo.json().number).toBe(blk.from);
-    expect((await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: blk.from })).statusCode).toBe(409);
-    // A number outside this device's blocks (stale block after the owner reset numbering) gets the next server number.
-    const stale = await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: 99999, type: "inquiry" });
-    expect(stale.statusCode).toBe(201);
-    expect(stale.json().number).toBe(blk.to + 1);
-    await call("PATCH", `/work-orders/${wo.json().id}`, t.adminToken, { status: "closed" });
-    await call("PATCH", `/work-orders/${stale.json().id}`, t.adminToken, { status: "closed" });
+    expect(blk.from).toBeGreaterThanOrEqual(900000);
+    // Two offline jobs carrying temporary (or stale) numbers get the next two real numbers, no gap, no clash.
+    const a = await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: blk.from, type: "inquiry" });
+    const b = await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: blk.from, type: "inquiry" });
+    expect(a.statusCode).toBe(201);
+    expect(a.json().number).toBe(13550);
+    expect(b.json().number).toBe(13551);
+    await call("PATCH", `/work-orders/${a.json().id}`, t.adminToken, { status: "closed" });
+    await call("PATCH", `/work-orders/${b.json().id}`, t.adminToken, { status: "closed" });
   });
 
   it("lines: catalog issue, quantity change and removal move stock; free prices are Admin only", async () => {

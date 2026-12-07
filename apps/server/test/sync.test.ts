@@ -39,7 +39,7 @@ describe("two PCs offline at the same time", () => {
     await stockIn(t.db, filter, 1, egp(1320)); // only ONE on the shelf
     carA = (await makeCustomerCar(t.db)).vehicleId;
     carB = (await makeCustomerCar(t.db)).vehicleId;
-    // While online, each PC reserves its own work-order numbers.
+    // While online, each PC gets temporary work-order numbers to show on jobs made offline.
     blockA = await block(t.engineerToken, "pc-a");
     blockB = await block(tokenB, "pc-b");
     batchA = offlineVisit(carA, blockA.from, filter, "cash", egp(1850), 1000);
@@ -51,8 +51,10 @@ describe("two PCs offline at the same time", () => {
     const ra = await push(t.engineerToken, "pc-a", batchA);
     expect(rb.json().results.map((r: { status: string }) => r.status)).toEqual(["ok", "ok", "ok"]);
     expect(ra.json().results.map((r: { status: string }) => r.status)).toEqual(["ok", "ok", "ok"]);
-    expect(rb.json().results[0].body.number).toBe(blockB.from);
-    expect(ra.json().results[0].body.number).toBe(blockA.from);
+    // Work-order numbers come only from the server too: the temporary device numbers are replaced, in arrival order.
+    expect(blockA.from).toBe(900000);
+    expect(rb.json().results[0].body.number).toBeLessThan(900000);
+    expect(ra.json().results[0].body.number).toBe(rb.json().results[0].body.number + 1);
     // Statement numbers come only from the server: consecutive, in arrival order, no gap.
     expect(rb.json().results[2].body.number).toBe(9309);
     expect(ra.json().results[2].body.number).toBe(9310);

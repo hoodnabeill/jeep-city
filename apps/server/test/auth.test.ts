@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { createUser } from "../src/bootstrap";
 import { auditLog, numberBlocks, sessions, users } from "../src/db/schema";
-import { reserveBlock } from "../src/modules/numbering";
+import { reserveBlock, TEMP_WO } from "../src/modules/numbering";
 import { ADMIN, ENGINEER, setup } from "./helpers";
 
 let t: Awaited<ReturnType<typeof setup>>;
@@ -117,14 +117,16 @@ describe("auth", () => {
 });
 
 describe("numbering", () => {
-  it("device blocks never overlap and do not touch statement numbers", async () => {
+  it("device blocks are temporary numbers only: no real work-order number is reserved, so numbers never skip", async () => {
     const a = await t.db.transaction((tx) => reserveBlock(tx, "work_order", "pc-1", 20));
     const b = await t.db.transaction((tx) => reserveBlock(tx, "work_order", "pc-2", 20));
-    expect(a).toEqual({ from: 13548, to: 13567 });
-    expect(b).toEqual({ from: 13568, to: 13587 });
+    expect(a).toEqual(TEMP_WO);
+    expect(b).toEqual(TEMP_WO);
     const r = await t.app.inject({ method: "POST", url: "/numbers/blocks", headers: t.as(t.engineerToken), payload: { series: "work_order", size: 5 } });
-    expect(r.json()).toEqual({ from: 13588, to: 13592 });
-    expect((await t.db.select().from(numberBlocks)).length).toBe(3);
+    expect(r.json()).toEqual(TEMP_WO);
+    expect((await t.db.select().from(numberBlocks)).length).toBe(0);
+    const [wo] = ((await t.db.execute(sql`select next_value from number_series where series = 'work_order'`)) as unknown as { rows: { next_value: string }[] }).rows;
+    expect(Number(wo.next_value)).toBe(13548);
     const [st] = ((await t.db.execute(sql`select next_value from number_series where series = 'statement'`)) as unknown as { rows: { next_value: string }[] }).rows;
     expect(Number(st.next_value)).toBe(9309);
   });
