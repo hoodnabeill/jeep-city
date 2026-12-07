@@ -1,7 +1,7 @@
 /**
  * Set the shop's owners. The ONLY way to make or remove an owner: the app has no button for it, so a stolen admin
  * login can never become an owner. Owners hold every permission and nobody else can change their accounts.
- * Usage on the shop server:  docker compose exec api npx tsx src/tools/set-owners.ts <username> [<username>]
+ * Usage on the shop server:  docker compose exec api npx tsx src/tools/set-owners.ts <username> [<username>] [<username>]
  * (locally: PGLITE_DIR=./.data/byte npx tsx src/tools/set-owners.ts ahmed). Everyone not listed stops being an owner.
  */
 import { inArray, not } from "drizzle-orm";
@@ -11,7 +11,7 @@ import { openDb } from "../db/client";
 import { auditLog, users } from "../db/schema";
 
 const names = process.argv.slice(2).map((n) => n.trim().toLowerCase()).filter(Boolean);
-if (names.length < 1 || names.length > 2) { console.error("Give 1 or 2 usernames: npx tsx src/tools/set-owners.ts <username> [<username>]"); process.exit(1); }
+if (names.length < 1 || names.length > 3) { console.error("Give 1 to 3 usernames: npx tsx src/tools/set-owners.ts <username> [<username>] [<username>]"); process.exit(1); }
 
 const cfg = loadConfig();
 const { db, close } = await openDb({ databaseUrl: cfg.databaseUrl, dataDir: cfg.pgliteDir });
