@@ -21,7 +21,8 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } =
   // Newer Chromium (Windows WebView2, Android WebView) asks before an app reaches a private address like 192.168.1.24:
   // say yes, so the shop LAN works and the apps need not fall back to the tunnel.
   app.addHook("onRequest", async (req, reply) => { if (req.headers["access-control-request-private-network"]) reply.header("access-control-allow-private-network", "true"); });
-  await app.register(cors, { origin: APP_ORIGINS, allowedHeaders: ["authorization", "content-type", "x-device-id"], maxAge: 86400 });
+  // @fastify/cors 11 allows only GET/HEAD/POST by default: the apps' PATCH/PUT/DELETE were refused and looked like "no connection".
+  await app.register(cors, { origin: APP_ORIGINS, methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], allowedHeaders: ["authorization", "content-type", "x-device-id"], maxAge: 86400 });
   app.setErrorHandler(errorHandler);
   /** Health check for Docker and the README: database reachable, age of the last good backup. */
   app.get("/health", async (_req, reply) => {

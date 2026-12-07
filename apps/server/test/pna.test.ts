@@ -12,4 +12,11 @@ describe("private network access", () => {
     expect(r.headers["access-control-allow-private-network"]).toBe("true");
     expect(r.headers["access-control-allow-origin"]).toBe("http://tauri.localhost");
   });
+
+  it("allows every write method the apps use (a refused preflight looks like no connection)", async () => {
+    for (const m of ["PATCH", "PUT", "DELETE"]) {
+      const r = await t.app.inject({ method: "OPTIONS", url: "/users/x", headers: { origin: "tauri://localhost", "access-control-request-method": m, "access-control-request-headers": "authorization,content-type,x-device-id" } });
+      expect(r.headers["access-control-allow-methods"]).toContain(m);
+    }
+  });
 });
