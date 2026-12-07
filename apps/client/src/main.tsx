@@ -4,9 +4,10 @@ import { DigitsProvider, ToastProvider } from "@jc/ui";
 import "./app.css";
 import "./print/print.css";
 import { App } from "./App";
-import { applyUiScale, SessionProvider } from "./lib";
+import { applyTheme, applyUiScale, SessionProvider } from "./lib";
 import { setUpNativeShell } from "./native";
 
+applyTheme();
 setUpNativeShell();
 applyUiScale();
 // Web version only (the Windows and phone apps carry their own files): installable on a phone, opens offline.

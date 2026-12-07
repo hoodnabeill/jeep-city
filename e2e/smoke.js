@@ -143,6 +143,7 @@ async function resetKarim() {
     const qtyBox = a.page.getByRole("textbox", { name: `عدد ${itemName}` }).first();
     await qtyBox.waitFor({ timeout: 8000 });
     await qtyBox.fill(sysQty.replace(/[^0-9.]/g, "") || "0");
+    check(await a.page.getByRole("button", { name: `احفظ عدد ${itemName}` }).first().isVisible(), "count: a typed number shows its save button");
     await qtyBox.press("Enter");
     await a.page.getByRole("textbox", { name: `المعدود من ${itemName}` }).first().waitFor({ timeout: 8000 });
     check((await a.page.locator(".strip__cell", { hasText: "فيها فرق" }).locator(".strip__value").innerText()).trim() === "0", "count: counting the system quantity shows no difference");

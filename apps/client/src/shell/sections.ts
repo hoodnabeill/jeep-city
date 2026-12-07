@@ -1,4 +1,4 @@
-import { Banknote, BarChart3, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Banknote, BarChart3, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, Receipt, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
 import { can, type Action, type PermissionHolder, type Section } from "@jc/core";
 
 export type NavItem = { to: string; label: string; icon: LucideIcon; perm?: Action; count?: true };
@@ -31,6 +31,7 @@ export const SECTIONS: AppSection[] = [
       { to: "/finance/daily", label: "التقرير اليومي", icon: CalendarDays, perm: "report.view" },
       { to: "/finance/income", label: "قائمة الدخل", icon: Scale, perm: "report.view" },
       { to: "/cash", label: "صندوق الكاش", icon: Wallet, perm: "cash.manage" },
+      { to: "/shop-costs", label: "مصاريف المحل", icon: Receipt, perm: "cash.manage" },
       { to: "/reports", label: "كل التقارير", icon: BarChart3, perm: "report.view" },
       { to: "/partners", label: "الشركاء", icon: Handshake, perm: "partners.manage" },
     ],

@@ -1,10 +1,10 @@
-/* Jeep City design tokens — Paper theme of the brand system, light only. */
+/* Jeep City design tokens — Paper theme of the brand system, with a dark screen palette (prints stay light). */
 @import "@fontsource-variable/cairo/wght.css";
 @import "@fontsource/barlow/latin-500.css";
 @import "@fontsource/barlow/latin-600.css";
 @import "@fontsource/barlow/latin-700.css";
 
-:root {
+:root, .print-stage {
   color-scheme: light;
 
   /* Brand */
@@ -27,6 +27,14 @@
   --text-subtle: #6F6C64;
   --accent-ink: #7A5C00;
   --on-yellow: #0B0B0B;
+  --line-input: #949085;
+  /* Ink: selected segments/chips/tabs, hover borders, focus rings (black on paper, inverted in dark) */
+  --ink: #0B0B0B;
+  --on-ink: #FFFFFF;
+  /* Dark button, ink badge, dark avatar */
+  --dark-fill: #0B0B0B;
+  --dark-fill-hover: #262624;
+  --scrim: rgb(11 11 11 / 0.5);
 
   /* Navigation rail (brand black ground) */
   --rail-bg: #0B0B0B;
@@ -50,6 +58,14 @@
   --plate-band: #8DC2EC;
   --plate-ink: #0B0B0B;
 
+  /* Depth: only for floating layers */
+  --shadow-pop: 0 10px 28px -8px rgb(11 11 11 / 0.22), 0 2px 6px rgb(11 11 11 / 0.08);
+  --shadow-dialog: 0 24px 60px -12px rgb(11 11 11 / 0.35);
+}
+/* Prints sit on light paper even when the screen is dark: the stage takes the light tokens back. */
+.print-stage { color: var(--text); }
+
+:root {
   /* Type */
   --font-ar: "Cairo Variable", "Cairo", "Segoe UI", Tahoma, sans-serif;
   --font-lat: "Barlow", "Segoe UI", Arial, sans-serif;
@@ -76,12 +92,48 @@
   --rail-w: 232px;
   --topbar-h: 64px;
 
-  /* Depth: only for floating layers */
-  --shadow-pop: 0 10px 28px -8px rgb(11 11 11 / 0.22), 0 2px 6px rgb(11 11 11 / 0.08);
-  --shadow-dialog: 0 24px 60px -12px rgb(11 11 11 / 0.35);
-
   /* Motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --t-fast: 120ms;
   --t-med: 200ms;
+}
+
+/* Dark screen palette (data-theme on <html>, set by applyTheme). Screen only, so paper always prints light.
+   Warm charcoal paper; text pairs are at least 4.5:1 on every surface and state tint. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --jc-yellow-tint: #3A3215;
+
+    --surface: #1A1915;
+    --surface-raised: #232220;
+    --surface-hover: #201F1C;
+    --surface-sunken: #2C2B27;
+    --line: #393731;
+    --line-strong: #57544C;
+    --line-input: #7A766D;
+    --text: #F2F0EA;
+    --text-muted: #B5B1A7;
+    --text-subtle: #A29E94;
+    --accent-ink: #E8BF45;
+    --ink: #F2F0EA;
+    --on-ink: #0B0B0B;
+    --dark-fill: #46433C;
+    --dark-fill-hover: #57544C;
+    --scrim: rgb(0 0 0 / 0.65);
+
+    --rail-raised: #1E1E1C;
+
+    --ok: #74D29C;      --ok-bg: #15301F;
+    --warn: #F2B65E;    --warn-bg: #352713;
+    --bad: #FF8F85;     --bad-bg: #3D1714;
+    --work: #EBC74E;    --work-bg: #342C0F;
+
+    --grade-copy-bg: #2A3340;      --grade-copy: #CBD5E2;
+    --grade-used-bg: #3A2B1D;      --grade-used: #E6CBA9;
+
+    --shadow-pop: 0 10px 28px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
+    --shadow-dialog: 0 24px 60px -12px rgb(0 0 0 / 0.75);
+  }
 }

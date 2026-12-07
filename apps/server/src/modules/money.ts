@@ -97,6 +97,9 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const [cat] = await tx.select().from(expenseCategories).where(eq(expenseCategories.id, e.categoryId));
       if (!cat) throw notFound("بند المصروف");
       const at = e.spentAt ? new Date(e.spentAt) : new Date();
+      // A cash expense dated before the open session would fall outside the drawer's expected total (phase J).
+      const s = e.fromCash && e.spentAt ? await openSession(tx) : null;
+      if (s && at < s.openedAt) throw new AppError(400, "before_session", "مصروف من الصندوق لازم يكون بتاريخ النهارده بعد فتح اليومية. لو اتدفع قبل كده سجله «من برا الصندوق».");
       await tx.insert(expenses).values({ id, categoryId: e.categoryId, amountPt: e.amountPt, spentAt: at, paidBy: e.paidBy ?? null, notes: e.notes ?? null, fromCash: e.fromCash, fileId: e.fileId ?? null, createdBy: actor.id });
       if (e.fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -e.amountPt, kind: "expense", refType: "expense", refId: id, note: cat.name, movedAt: at, createdBy: actor.id });
       await audit(tx, actor, "expense.create", "expense", id, null, e);

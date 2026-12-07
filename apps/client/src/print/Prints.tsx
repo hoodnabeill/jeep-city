@@ -3,12 +3,13 @@ import QRCode from "qrcode";
 import { ArrowRight, Printer } from "lucide-react";
 import { Button, GRADE_LABEL, Segmented, useFmt } from "@jc/ui";
 import { CarPlate } from "../screens/common";
-import { useApi } from "../data/hooks";
+import { useApi, useSetting } from "../data/hooks";
 import { api } from "../data/api";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type WorkOrder } from "../data/types";
 import { PageState } from "../shell/Shell";
-import { seesShelfPrice } from "@jc/core";
+import { amountInWords, seesBillPrice, seesShelfPrice } from "@jc/core";
 import { queryParam, useSession } from "../lib";
+import { NO_VAT, totalsOf, type Vat } from "../screens/lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
 import { CHECK_LABEL, type Condition } from "../screens/ConditionReport";
 import { ReportTable, useCell, type ReportData } from "../screens/Reports";
@@ -213,11 +214,10 @@ function PTable({ rows, kind }: { rows: Line[]; kind: "labor" | "parts" }) {
     <table className="p-table">
       <thead>
         <tr>
-          <th style={{ width: "13%" }}>كود الصنف</th><th>اسم الصنف</th>
+          <th style={{ width: kind === "labor" ? "14%" : "13%" }}>كود الصنف</th><th>اسم الصنف</th>
           {kind === "parts" && <th style={{ width: "9%" }}>الجودة</th>}
-          <th style={{ width: "10%" }}>{kind === "labor" ? "الوقت / الكمية" : "الكمية"}</th>
-          <th style={{ width: "11%" }}>السعر</th><th style={{ width: "12%" }}>القيمة</th>
-          {kind === "labor" && <th style={{ width: "11%" }}>انتهاء العمل</th>}
+          <th style={{ width: kind === "labor" ? "14%" : "10%" }}>{kind === "labor" ? "الوقت / الكمية" : "الكمية"}</th>
+          <th style={{ width: kind === "labor" ? "14%" : "11%" }}>السعر</th><th style={{ width: kind === "labor" ? "15%" : "12%" }}>القيمة</th>
         </tr>
       </thead>
       <tbody>
@@ -226,14 +226,76 @@ function PTable({ rows, kind }: { rows: Line[]; kind: "labor" | "parts" }) {
             <td className="lat">{l.code}</td><td>{l.name}</td>
             {kind === "parts" && <td>{l.grade ? <span className={`p-grade p-grade--${l.grade}`}>{GRADE_LABEL[l.grade]}</span> : "—"}</td>}
             <td className="lat c">{f.n(l.qtyMilli / 1000)}</td><td className="lat c">{f.pt(l.unitPricePt)}</td><td className="lat c">{f.pt(value(l))}</td>
-            {kind === "labor" && <td>{l.finishedAt ? f.time(l.finishedAt) : ""}</td>}
           </tr>
         ))}
-        {rows.length === 0 && <tr><td colSpan={6} className="c">—</td></tr>}
+        {rows.length === 0 && <tr><td colSpan={kind === "parts" ? 6 : 5} className="c">—</td></tr>}
       </tbody>
-      {/* both tables have 6 columns: labor has «انتهاء العمل» after the value, parts has «الجودة» before the quantity */}
-      <tfoot><tr><td colSpan={kind === "parts" ? 5 : 4}>الإجمالي</td><td className="lat c">{f.pt(sum)}</td>{kind === "labor" && <td />}</tr></tfoot>
+      {/* labor has 5 columns, parts has 6 (the extra «الجودة» before the quantity) */}
+      <tfoot><tr><td colSpan={kind === "parts" ? 5 : 4}>الإجمالي</td><td className="lat c">{f.pt(sum)}</td></tr></tfoot>
     </table>
+  );
+}
+
+/** Draft statement «بيان مبدئي»: the open work order's lines and total for the customer to review. GET only; no number, no QR, nothing saved. */
+export function PrintDraftStatement({ id }: { id: string }) {
+  const { user } = useSession();
+  const allowed = seesBillPrice(user);
+  const q = useApi<WorkOrder>(allowed ? `/work-orders/${id}` : null);
+  const vat = useSetting<Vat>("vat", NO_VAT);
+  const shop = useShop();
+  const f = useFmt();
+  const sheet = useRef<HTMLElement>(null);
+  useFitSheet(sheet, 277, [!!q.data && !!shop]);
+  if (!allowed) return <div className="print-stage"><PageState loading={false} error={{ message: "ما عندكش صلاحية تشوف الأسعار." }} /></div>;
+  if (!q.data || !shop) return <div className="print-stage"><PageState loading={!q.error} error={q.error} /></div>;
+  const wo = q.data, v = wo.vehicle;
+  const t = totalsOf(wo.lines, {}, vat);
+  const T = ({ l, pt }: { l: string; pt: number }) => <tr><th>{l}</th><td className="lat">{f.pt(pt)}</td></tr>;
+  return (
+    <Stage page="@page { size: A4; margin: 10mm; } .p-watermark { font-size: 44pt; white-space: nowrap; }" back="رجوع لأمر الشغل">
+      <article className="sheet" ref={sheet}>
+        <div className="p-watermark" aria-hidden><span>بيان مبدئي - غير مدفوع</span></div>
+        <DocHeader shop={shop} title="بيان مبدئي - غير مدفوع" no="—" noLabel="رقم البيان" />
+        <section className="p-grid p-grid--4">
+          <Cell l="رقم أمر الشغل" v={<span className="lat">{f.s(wo.number)}</span>} />
+          <Cell l="تاريخ الدخول" v={<span className="lat">{f.date(wo.enteredAt)}</span>} />
+          <Cell l="وقت الدخول" v={f.time(wo.enteredAt)} />
+          <Cell l="رقم اللوحة" v={<PlateText v={v} />} />
+          <Cell l="اسم العميل" v={wo.customer.name} span={2} />
+          <Cell l="الموبايل" v={<span className="lat">{f.s(wo.customer.mobile ?? "—")}</span>} span={2} />
+          <Cell l="رقم الشاسيه" v={<span className="lat">{v?.chassis ?? "—"}</span>} span={2} />
+          <Cell l="طراز السيارة" v={<span className="lat">{v ? [v.make?.toUpperCase(), v.variant ?? v.model?.toUpperCase()].filter(Boolean).join(" ") : "—"}</span>} />
+          <Cell l="عداد كم" v={<span className="lat">{wo.odometerIn != null ? f.n(wo.odometerIn) : "—"}</span>} />
+        </section>
+
+        <h2 className="p-h2">المصنعيات</h2>
+        <PTable rows={wo.lines.filter((l) => l.category === "labor")} kind="labor" />
+        <h2 className="p-h2">قطع الغيار</h2>
+        <PTable rows={wo.lines.filter((l) => l.category !== "labor")} kind="parts" />
+
+        <section className="p-bottom">
+          <div className="p-notes">
+            <div className="p-box"><span className="p-cell__l">ملاحظة</span><p>هذا بيان مبدئي للمراجعة فقط، غير مدفوع ولا يُعتبر فاتورة. الأسعار والإجمالي قابلة للتغيير حتى إصدار البيان النهائي.</p></div>
+          </div>
+          <div className="p-totals">
+            <table>
+              <tbody>
+                <T l="إجمالي المصنعيات" pt={t.gross.labor} />
+                <T l="إجمالي قطع الغيار" pt={t.gross.part} />
+                <T l="الزيوت والخامات" pt={t.gross.oil + t.gross.material + t.gross.paint} />
+                {vat.enabled && <T l="الضريبة" pt={t.taxPt} />}
+              </tbody>
+            </table>
+            <div className="p-due"><span>الإجمالي حتى الآن</span><b className="lat">{f.pt(t.amountDuePt)} <small>ج.م</small></b></div>
+            <p className="p-words">{amountInWords(t.amountDuePt)}</p>
+          </div>
+        </section>
+        <footer className="p-foot">
+          <span className="lat">EL REHAB · NEW CAIRO</span>
+          <span className="p-foot__mode">بيان مبدئي · طُبع {f.date(new Date().toISOString())}</span>
+        </footer>
+      </article>
+    </Stage>
   );
 }
 

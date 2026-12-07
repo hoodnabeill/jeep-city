@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCheck, ClipboardCheck, FileSpreadsheet, ListChecks, Minus, PackageSearch, Plus, Printer, ScanLine, Trash2, XCircle } from "lucide-react";
+import { Check, CheckCheck, ClipboardCheck, FileSpreadsheet, ListChecks, Minus, PackageSearch, Plus, Printer, Save, ScanLine, Trash2, XCircle } from "lucide-react";
 import { Badge, Button, Dialog, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, useToast, When } from "@jc/ui";
 import { cairoDay, toMilli } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, useCan } from "../lib";
-import { api, ApiError } from "../data/api";
+import { api, ApiError, isQueued } from "../data/api";
 import { invalidateAll, qs, useAction, useApi } from "../data/hooks";
+import { useSyncState } from "../data/sync";
 import type { Item } from "../data/types";
 import { SearchTools } from "./SearchTools";
 import { downloadCsv } from "./Reports";
@@ -20,6 +21,10 @@ const NO_SHELF = "\u0001";
 const signed = (f: Fmt, milli: number) => `${milli > 0 ? "+" : milli < 0 ? "−" : ""}${f.n(Math.abs(milli) / 1000)}`;
 const diffColor = (m: number | null) => (m === null || m === 0 ? undefined : m < 0 ? "var(--bad)" : "var(--ok)");
 
+/** What the last save of a row did. The waiting numbers are read from the outbox, so «مستني النت» turns into «اتحفظ» once they are sent. */
+type RowSave = { s: "pending" | "saved" | "queued"; v: string };
+type RowSaves = { typed: Record<string, string>; type: (variantId: string, v: string) => void; st: Record<string, RowSave>; dirty: Line[]; save: (rows: Line[]) => Promise<boolean> };
+
 /** The text after the user stops typing for `ms`: a scanner types the whole code and presses Enter before that. */
 function useDebounced(v: string, ms: number) {
   const [d, setD] = useState(v);
@@ -27,21 +32,61 @@ function useDebounced(v: string, ms: number) {
   return d;
 }
 
+/** Typed-but-unsaved counts per row. They live above the table, so a refresh of the sheet never resets what was typed, and a row stays «احفظ» until it is saved. */
+function useRowSaves(d: Count, setQty: SetQty): RowSaves {
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [st, setSt] = useState<Record<string, RowSave>>({});
+  const busy = useRef(new Map<string, { v: string; p: Promise<boolean> }>());
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const type = (variantId: string, v: string) => setTyped((t) => ({ ...t, [variantId]: v }));
+  // A typed text goes once the sheet shows the same number (it is then on the server, or in this device's queue).
+  useEffect(() => setTyped((t) => {
+    const keep = Object.entries(t).filter(([k, v]) => toMilli(v) !== d.lines.find((l) => l.variantId === k)?.countedQtyMilli);
+    return keep.length === Object.keys(t).length ? t : Object.fromEntries(keep);
+  }), [d.lines]);
+  const dirty = d.lines.filter((l) => { const t = typed[l.variantId]; return t !== undefined && t.trim() !== "" && toMilli(t) !== l.countedQtyMilli && st[l.variantId]?.v !== t; });
+  /** One save after the other (offline each save patches the same cached sheet); the same number twice (blur, then the row's «احفظ» or Enter) is sent once. */
+  const saveOne = (l: Line): Promise<boolean> => {
+    const v = typed[l.variantId], cur = busy.current.get(l.variantId);
+    if (v === undefined) return Promise.resolve(false);
+    if (cur?.v === v) return cur.p;
+    setSt((s) => ({ ...s, [l.variantId]: { s: "pending", v } }));
+    const p = chain.current.then(async () => {
+      const r = await setQty(l.variantId, v);
+      setSt((s) => { const { [l.variantId]: _, ...rest } = s; return r === null ? rest : { ...rest, [l.variantId]: { s: isQueued(r) ? "queued" : "saved", v } }; });
+      return r !== null;
+    });
+    const entry = { v, p };
+    chain.current = p;
+    busy.current.set(l.variantId, entry);
+    void p.then(() => { if (busy.current.get(l.variantId) === entry) busy.current.delete(l.variantId); });
+    return p;
+  };
+  /** False when a row did not save. Also waits for saves already running (a blur save), so approve sees every number. */
+  const save = async (rows: Line[]) => {
+    const mine = rows.map(saveOne);
+    return (await Promise.all([...mine, ...[...busy.current.values()].map((e) => e.p)])).every(Boolean);
+  };
+  return { typed, type, st, dirty, save };
+}
+
 export function StockCountDetail({ id }: { id: string }) {
+  const c = useApi<Count>(`/stock-counts/${id}`);
+  return c.data ? <CountSheet id={id} d={c.data} /> : <PageState loading={c.loading} error={c.error} onRetry={c.reload} />;
+}
+
+function CountSheet({ id, d }: { id: string; d: Count }) {
   const f = useFmt();
   const run = useAction();
   const toast = useToast();
   const canApprove = useCan("stockCount.approve");
   const seeCost = useCan("cost.view");
-  const c = useApi<Count>(`/stock-counts/${id}`);
   const [last, setLast] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [shelf, setShelf] = useState("");
   const [filter, setFilter] = useState("");
   const [confirm, setConfirm] = useState<"approve" | "cancel" | null>(null);
   const [printing, setPrinting] = useState(false);
-  const d = c.data;
-  if (!d) return <PageState loading={c.loading} error={c.error} onRetry={c.reload} />;
   const open = d.status === "open";
   const scoped = d.scope !== "free";
 
@@ -50,6 +95,7 @@ export function StockCountDetail({ id }: { id: string }) {
     if (!Number.isFinite(counted) || counted < 0) { toast("اكتب العدد رقم موجب.", "warn"); return Promise.resolve(null); }
     return run(() => api(`/stock-counts/${id}/lines`, { method: "PUT", body: { variantId, countedQtyMilli: counted } }));
   };
+  const rows = useRowSaves(d, setQty);
   const counted = d.lines.filter((l) => l.countedQtyMilli !== null);
   const todo = d.lines.filter((l) => l.countedQtyMilli === null);
   const diffs = counted.filter((l) => l.diffMilli !== 0);
@@ -67,13 +113,17 @@ export function StockCountDetail({ id }: { id: string }) {
           <Button icon={<FileSpreadsheet />} onClick={excel}>Excel</Button>
           {open && canApprove && <>
             <Button icon={<XCircle />} onClick={() => setConfirm("cancel")}>إلغاء الجرد</Button>
-            <Button variant="primary" icon={<CheckCheck />} disabled={!d.lines.length} onClick={() => setConfirm("approve")}>اعتماد الفروق</Button>
+            <Button variant="primary" icon={<CheckCheck />} disabled={!d.lines.length} onClick={async () => {
+              // A typed number that is not saved yet is saved first, so the review below counts it; if one does not save, nothing is approved.
+              if (!(await rows.save(rows.dirty))) return;
+              setConfirm("approve");
+            }}>اعتماد الفروق</Button>
           </>}
         </>} />
 
       {open && <ScanBox id={id} d={d} last={last} setLast={setLast} setQty={setQty} />}
       <CountStrip d={d} counted={counted} todo={todo} diffs={diffs} />
-      <CountLines id={id} d={d} last={last} setQty={setQty} tab={tab} setTab={setTab} shelf={shelf} setShelf={setShelf} filter={filter} setFilter={setFilter}
+      <CountLines id={id} d={d} last={last} setQty={setQty} rows={rows} tab={tab} setTab={setTab} shelf={shelf} setShelf={setShelf} filter={filter} setFilter={setFilter}
         counted={counted} todo={todo} diffs={diffs} />
 
       <Dialog open={printing} onClose={() => setPrinting(false)} title="طباعة ورقة الجرد">
@@ -158,12 +208,7 @@ function ScanBox({ id, d, last, setLast, setQty }: { id: string; d: Count; last:
             {results.flatMap((i) => i.variants.filter((v) => v.active).map((v) => (
               <tr key={v.id}>
                 <td className="cell-main">{i.nameAr}{v.grade && <span className="muted"> · {GRADE_LABEL[v.grade]}</span>}{i.location && <> · <span className="lat muted">{i.location}</span></>}</td>
-                <td className="cnt-found__qty"><Input size="sm" num placeholder="العدد" aria-label={`عدد ${i.nameAr}`} inputMode="decimal" enterKeyHint="done" onKeyDown={async (e) => {
-                  if (e.key !== "Enter") return;
-                  e.preventDefault();
-                  const el = e.currentTarget, value = el.value;
-                  if (!value.trim()) return;
-                  el.value = "";
+                <td className="cnt-found__qty"><FoundQty name={i.nameAr} onSave={async (value) => {
                   setScan(""); setErr(""); scanRef.current?.focus();
                   if (await setQty(v.id, value)) setLast(v.id);
                 }} /></td>
@@ -204,6 +249,19 @@ function ScanBox({ id, d, last, setLast, setQty }: { id: string; d: Count; last:
   );
 }
 
+/** The count box of a name result: Enter or the «احفظ» button saves it. */
+function FoundQty({ name, onSave }: { name: string; onSave: (value: string) => void }) {
+  const [v, setV] = useState("");
+  const commit = () => { if (v.trim()) { onSave(v); setV(""); } };
+  return (
+    <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+      <Input size="sm" num placeholder="العدد" aria-label={`عدد ${name}`} inputMode="decimal" enterKeyHint="done" value={v} onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} />
+      {v.trim() !== "" && <Button variant="primary" size="sm" icon={<Check />} aria-label={`احفظ عدد ${name}`} onClick={commit}>احفظ</Button>}
+    </div>
+  );
+}
+
 function CountStrip({ d, counted, todo, diffs }: { d: Count; counted: Line[]; todo: Line[]; diffs: Line[] }) {
   const f = useFmt();
   const seeCost = useCan("cost.view");
@@ -235,13 +293,14 @@ function CountStrip({ d, counted, todo, diffs }: { d: Count; counted: Line[]; to
   );
 }
 
-function CountLines({ id, d, last, setQty, tab, setTab, shelf, setShelf, filter, setFilter, counted, todo, diffs }: {
-  id: string; d: Count; last: string | null; setQty: SetQty; tab: Tab; setTab: (t: Tab) => void; shelf: string; setShelf: (s: string) => void;
+function CountLines({ id, d, last, setQty, rows, tab, setTab, shelf, setShelf, filter, setFilter, counted, todo, diffs }: {
+  id: string; d: Count; last: string | null; setQty: SetQty; rows: RowSaves; tab: Tab; setTab: (t: Tab) => void; shelf: string; setShelf: (s: string) => void;
   filter: string; setFilter: (s: string) => void; counted: Line[]; todo: Line[]; diffs: Line[];
 }) {
   const f = useFmt();
   const run = useAction();
   const seeCost = useCan("cost.view");
+  const waiting = useSyncState().waiting;
   const [limit, setLimit] = useState(PAGE);
   const inputs = useRef(new Map<string, HTMLInputElement>());
   useEffect(() => setLimit(PAGE), [tab, filter, shelf]);
@@ -260,13 +319,6 @@ function CountLines({ id, d, last, setQty, tab, setTab, shelf, setShelf, filter,
     && (!shelf || (l.location ?? NO_SHELF) === shelf)
     && (!needle || [l.name, l.code, l.barcode, l.location].some((s) => s?.toLowerCase().includes(needle))));
 
-  const saveRow = (l: Line, el: HTMLInputElement) => {
-    if (el.value.trim() === "" || el.dataset.sent === el.value) return;
-    if (toMilli(el.value) === l.countedQtyMilli) return;
-    el.dataset.sent = el.value;
-    void setQty(l.variantId, el.value);
-  };
-
   return (
     <Panel title="أصناف الجرد" icon={<PackageSearch />} flush>
       <div className="toolbar cnt-tools">
@@ -278,13 +330,18 @@ function CountLines({ id, d, last, setQty, tab, setTab, shelf, setShelf, filter,
           </Select>
         )}
         <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="فلتر: اسم أو كود أو باركود أو رف" aria-label="فلتر الأصناف" />
+        {open && rows.dirty.length > 0 && <Button variant="primary" icon={<Save />} onClick={() => void rows.save(rows.dirty)}>احفظ الكل ({f.n(rows.dirty.length)})</Button>}
       </div>
       {!d.lines.length ? <p className="hint-line" style={{ padding: 16 }}>لسه مفيش أصناف معدودة. امسح أول ملصق.</p>
         : !shown.length ? <p className="hint-line" style={{ padding: 16 }}>مفيش أصناف هنا.</p> : (
         <div className="table-wrap"><table className="table cnt-lines">
           <thead><tr><th>المكان</th><th>الصنف</th><th className="num">في السيستم</th><th className="num">المعدود</th><th className="num">الفرق</th>{seeCost && <th className="num">قيمة الفرق</th>}{open && <th />}</tr></thead>
-          <tbody>{shown.slice(0, limit).map((l, i) => (
-            <tr key={l.variantId} className={l.variantId === last ? "is-selected" : undefined}>
+          <tbody>{shown.slice(0, limit).map((l, i) => {
+            const t = rows.typed[l.variantId], sv = rows.st[l.variantId];
+            const isDirty = rows.dirty.includes(l);
+            const queued = waiting.some((m) => m.method === "PUT" && m.path === `/stock-counts/${id}/lines` && m.body?.variantId === l.variantId);
+            return (
+            <tr key={l.variantId} data-variant={l.variantId} className={l.variantId === last ? "is-selected" : undefined}>
               <td className="lat muted cnt-c-loc">{l.location ?? "—"}</td>
               <td className="cnt-c-item">
                 <Link to={`/items/${l.itemId}`} className="cell-main">{l.name}</Link>
@@ -293,19 +350,25 @@ function CountLines({ id, d, last, setQty, tab, setTab, shelf, setShelf, filter,
               </td>
               <td className="num cnt-c-sys">{f.n(l.systemQtyMilli / 1000)}</td>
               <td className="num cnt-c-qty">{open
-                ? <Input key={l.countedQtyMilli ?? "none"} size="sm" num defaultValue={l.countedQtyMilli === null ? "" : String(l.countedQtyMilli / 1000)} placeholder="—"
-                  aria-label={`المعدود من ${l.name}`} inputMode="decimal" enterKeyHint="next" className="cnt-qty"
-                  ref={(el) => { if (el) inputs.current.set(l.variantId, el); else inputs.current.delete(l.variantId); }}
-                  onBlur={(e) => saveRow(l, e.currentTarget)}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter") return;
-                    e.preventDefault();
-                    const el = e.currentTarget;
-                    // The next row is picked before saving: on «لسه» the saved row leaves the list.
-                    const next = shown[i + 1] && inputs.current.get(shown[i + 1].variantId);
-                    saveRow(l, el);
-                    if (next) { next.focus(); next.select(); } else el.blur();
-                  }} />
+                ? <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center", justifyContent: "flex-end" }}>
+                  <Input size="sm" num value={t ?? (l.countedQtyMilli === null ? "" : String(l.countedQtyMilli / 1000))} onChange={(e) => rows.type(l.variantId, e.target.value)} placeholder="—"
+                    aria-label={`المعدود من ${l.name}`} inputMode="decimal" enterKeyHint="next" className="cnt-qty"
+                    ref={(el) => { if (el) inputs.current.set(l.variantId, el); else inputs.current.delete(l.variantId); }}
+                    onBlur={() => { if (isDirty) void rows.save([l]); }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter") return;
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      // The next row is picked before saving: on «لسه» the saved row leaves the list.
+                      const next = shown[i + 1] && inputs.current.get(shown[i + 1].variantId);
+                      if (isDirty) void rows.save([l]);
+                      if (next) { next.focus(); next.select(); } else el.blur();
+                    }} />
+                  {sv?.s === "pending" ? <Badge tone="neutral">بيحفظ…</Badge>
+                    : isDirty ? <Button variant="primary" size="sm" icon={<Check />} aria-label={`احفظ عدد ${l.name}`} onClick={() => void rows.save([l])}>احفظ</Button>
+                    : queued ? <Badge tone="warn">مستني النت</Badge>
+                    : sv && <Badge tone="ok">اتحفظ</Badge>}
+                </div>
                 : l.countedQtyMilli === null ? "—" : f.n(l.countedQtyMilli / 1000)}</td>
               <td className="num cnt-c-diff" style={{ fontWeight: 700, color: diffColor(l.diffMilli) }}>{l.diffMilli === null ? "—" : signed(f, l.diffMilli)}</td>
               {seeCost && <td className="num cnt-c-val">{l.diffValuePt === undefined ? "—" : <Money pt={l.diffValuePt} />}</td>}
@@ -313,7 +376,7 @@ function CountLines({ id, d, last, setQty, tab, setTab, shelf, setShelf, filter,
                 ? <Button variant="ghost" size="sm" onClick={() => void setQty(l.variantId, "0")}>مش موجود</Button>
                 : <IconButton label={`شيل ${l.name} من الجرد`} onClick={() => run(() => api(`/stock-counts/${id}/lines/${l.variantId}`, { method: "DELETE" }))}><Trash2 /></IconButton>}</td>}
             </tr>
-          ))}</tbody>
+          );})}</tbody>
         </table></div>
       )}
       {shown.length > limit && <div className="row" style={{ justifyContent: "center", padding: 12 }}><Button onClick={() => setLimit(limit + PAGE)}>اعرض 200 كمان ({f.n(limit)} من {f.n(shown.length)})</Button></div>}

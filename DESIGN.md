@@ -1,6 +1,6 @@
 ---
 name: Jeep City System
-description: Arabic RTL counter tool for one Jeep City service centre, in the brand's Paper theme (black rail, white work surface, yellow as fill only).
+description: Arabic RTL counter tool for one Jeep City service centre, in the brand's Paper theme (black rail, white work surface, yellow as fill only), with a warm dark screen palette; prints stay light.
 colors:
   jc-yellow: "#F5C518"
   jc-yellow-hover: "#E9B900"
@@ -201,7 +201,7 @@ The system is the workshop's paper forms rebuilt as a counter tool. A black bran
 
 Brand yellow is scarce on purpose. It fills; it never writes on white. One yellow primary button per screen, the yellow active nav block, the yellow rule under a printed header. Where yellow meets black (the amount-due figure, the أصلي grade chip) it is the brand's own pairing. Every corner is square except one 45° cut, cut out with clip-path, which is the system's only shape gesture. Each car appears as a small Egyptian licence plate, the thread from search to car file to statement.
 
-The world rejects the grey admin template with a blue accent and rows of toolbar icons (the old YAZSYS program). Light mode only, Arabic RTL, the brand Paper theme pinned by the owner's brief.
+The world rejects the grey admin template with a blue accent and rows of toolbar icons (the old YAZSYS program). Arabic RTL, the brand Paper theme pinned by the owner's brief, with a dark screen palette each device can choose (prints are always light paper).
 
 **Key Characteristics:**
 - Black rail (#0B0B0B) beside a white work surface, warm-grey raised panels, hairline rules.
@@ -245,6 +245,19 @@ A pinned brand pair (yellow, black) on warm paper neutrals, with muted functiona
 **The One Yellow Button Rule.** Each screen has at most one yellow primary button, in the page head (dialogs carry their own single primary). Every other action is secondary, ghost or dark.
 
 **The State-Is-Not-Brand Rule.** Green, amber, red and ochre mean status only. They never decorate, and yellow never signals status.
+
+### Dark screen palette
+Each device picks «تلقائي / فاتح / غامق» in the user menu, next to the screen size (`jc.theme` in local storage, default «تلقائي», which follows the system). `applyTheme()` sets `data-theme` on `<html>`; an inline script in `index.html` sets it before the first paint, so a dark screen never flashes white. The `theme-color` meta and the phone status bar follow it.
+- **Where it lives:** `:root[data-theme="dark"]` in `tokens.css`, inside `@media screen`. Components use the same role tokens in both modes; a few rules that tokens cannot carry sit at the end of `components.css` and `app.css` under the same selector.
+- **Charcoal Paper** surfaces: Surface #1A1915, Raised #232220, Hover #201F1C, Sunken #2C2B27. Hairline #393731, Strong Line #57544C, Input Line #7A766D (3.9:1 on the surface, still reads as a control).
+- **Ink** #F2F0EA for body text; Muted Ink #B5B1A7 and Subtle Ink #A29E94; Gold Ink #E8BF45. Every text colour is at least 4.5:1 on every surface and state tint (the lowest pair, Subtle Ink on the selected-row tint, is 4.8:1).
+- **The ink role** (`--ink` / `--on-ink`) carries what Brand Black does on paper: selected segments, chips, tabs and switches, hover borders, focus rings, the count bar. On paper it is black on white; in dark it inverts to Ink #F2F0EA with black text.
+- **Brand black grounds stay black:** the rail, the phone tab bar, the amount-due band, toasts, the login brand panel, the أصلي chip, the active-nav and job-number badges (yellow on black). Where they sit on the dark surface, a 1px line separates them.
+- **Dark fill** (`--dark-fill`) for the dark button, ink badge and admin avatar: #46433C with white text (9.9:1), hover #57544C, and an Input Line stroke on the dark button so it stands off the surface.
+- **State pairs:** Done Green #74D29C on #15301F, Watch Amber #F2B65E on #352713, Fault Red #FF8F85 on #3D1714, In-Work Ochre #EBC74E on #342C0F. Red as a fill under white text (notification count, error toast, damage pin) keeps the paper red #B42318.
+- **Grades:** كوبي #CBD5E2 on #2A3340, مستعمل #E6CBA9 on #3A2B1D, أصلي unchanged. Selected row tint #3A3215.
+- **Stays paper in dark:** the plate chip, the signature pad, label previews and every print page. `.print-stage` declares the light tokens again, and the dark block is screen-only, so the sheet looks the same in both modes on screen and on paper.
+- **Scrim** rgb(0 0 0 / 0.65) and black shadows at higher alpha, so floating layers still lift.
 
 ## Typography
 
@@ -304,9 +317,9 @@ The brand gesture is a single 45° cut on the bottom end corner (bottom-left in 
 Firm, bold and quiet until they are the one that matters.
 - **Shape:** square, 44px tall (34px small, 52px large), 18px side padding, Cairo 700 at 0.94rem, 18px icons.
 - **Primary:** Jeep City Yellow fill, black text, 10px cut corner. Hover Yellow, then Press Yellow.
-- **Focus:** an inset double ring (2px black, then 2px of the button's own fill); on the dark button a 2px yellow inset ring.
+- **Focus:** an inset double ring (2px ink, then 2px of the button's own fill); on the dark button a 2px yellow inset ring.
 - **Secondary (default):** white with an Input Line stroke; hover goes to black stroke on Hover Paper.
-- **Dark:** black fill, white text, hover #262624. **Ghost:** no stroke, Raised Paper on hover. **Danger:** white with red stroke and text, red tint on hover. **WhatsApp:** white with a green stroke (#9BC9AE, text #12603A).
+- **Dark:** black fill, white text, hover #262624 (dark screens: Dark Fill #46433C, hover #57544C, Input Line stroke). **Ghost:** no stroke, Raised Paper on hover. **Danger:** white with red stroke and text, red tint on hover. **WhatsApp:** white with a green stroke (#9BC9AE, text #12603A).
 - **Keyboard hint:** a Kbd chip (Barlow 600, 11px, 2px bottom border) inside the button, e.g. Ctrl S.
 - **Disabled:** 45% opacity.
 

@@ -23,12 +23,13 @@ import { Items, ItemDetail } from "./screens/Items";
 import { Suppliers } from "./screens/Suppliers";
 import { Customers, CustomerFile } from "./screens/Customers";
 import { CashDrawer } from "./screens/CashDrawer";
+import { ShopCosts } from "./screens/ShopCosts";
 import { Reports } from "./screens/Reports";
 import { Alerts } from "./screens/Alerts";
 import { SettingsScreen, UsersScreen } from "./screens/Settings";
 import { NoAccess } from "./screens/NoAccess";
 import { DirectSale } from "./screens/DirectSale";
-import { PrintStatement, PrintJobCard, PrintCondition, PrintReceipt, PrintReport, PrintLabels, PrintStockCount } from "./print/Prints";
+import { PrintStatement, PrintDraftStatement, PrintJobCard, PrintCondition, PrintReceipt, PrintReport, PrintLabels, PrintStockCount } from "./print/Prints";
 import { LabelMaker } from "./screens/Labels";
 import { PublicStatus } from "./screens/PublicStatus";
 
@@ -56,6 +57,7 @@ const routes: Route[] = [
   { path: "/cars/:id", render: (p) => <CustomerFile vehicleId={p.id} /> },
   { path: "/suppliers", render: () => <Suppliers />, perm: "supplier.manage" },
   { path: "/cash", render: () => <CashDrawer />, perm: "cash.manage" },
+  { path: "/shop-costs", render: () => <ShopCosts />, perm: "cash.manage" },
   { path: "/reports", render: () => <Reports />, perm: "report.view" },
   { path: "/alerts", render: () => <Alerts /> },
   { path: "/partners", render: () => <PartnersScreen />, perm: "partners.manage" },
@@ -69,6 +71,7 @@ const routes: Route[] = [
   { path: "/staff/attendance", render: () => <StaffAttendance />, perm: "staff.manage" },
   { path: "/settings", render: () => <SettingsScreen />, perm: "settings.manage" },
   { path: "/print/statement/:id", render: (p) => <PrintStatement id={p.id} />, bare: true },
+  { path: "/print/draft-statement/:id", render: (p) => <PrintDraftStatement id={p.id} />, bare: true },
   { path: "/print/receipt/:id", render: (p) => <PrintReceipt id={p.id} />, bare: true },
   { path: "/print/job-card/:id", render: (p) => <PrintJobCard id={p.id} />, bare: true },
   { path: "/print/condition/:id", render: (p) => <PrintCondition id={p.id} />, bare: true },

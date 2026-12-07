@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { PageState } from "../shell/Shell";
-import { go, Link, useCan, useHotkey, useRecordRecent } from "../lib";
+import { go, Link, useCan, useHotkey, useRecordRecent, useSession } from "../lib";
 import { api } from "../data/api";
 import { useAction, useApi, useSetting } from "../data/hooks";
 import type { CatalogHit, Line, Package, Technician, User, WorkOrder, WOStatus } from "../data/types";
@@ -12,7 +12,7 @@ import { ItemPicker, JobCard, jobsOf, NO_VAT, totalsOf, type Vat } from "./lines
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "./CarDiagram";
 import { CarPhotos } from "./CarPhotos";
 import { carName, CarPlate, CopyButton, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
-import { fillTemplate, firstName, toPt, whatsappLink } from "@jc/core";
+import { fillTemplate, firstName, seesBillPrice, toPt, whatsappLink } from "@jc/core";
 
 
 export function WorkOrderScreen({ id }: { id: string }) {
@@ -36,6 +36,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const users = useApi<User[]>(staff ? "/users" : null);
   const [sig, setSig] = useState<string | null>(null);
   const canDelete = useCan("workOrder.delete");
+  const billPrice = seesBillPrice(useSession().user);
   const canFreeLabor = useCan("labor.free"), canPrice = useCan("item.manage");
   const [del, setDel] = useState<string | null>(null);
   const [rem, setRem] = useState({ dueDate: "", dueKm: "", note: "" });
@@ -104,6 +105,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
               : wo.type === "repair" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
             <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
               { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
+              ...(billPrice ? [{ label: "اطبع بيان مبدئي", icon: <ReceiptText />, onSelect: () => go(`/print/draft-statement/${wo.id}`) }] : []),
               { label: "رسالة واتساب", icon: <MessageCircle />, onSelect: () => setWaOpen(true) },
               ...(wo.vehicle ? [{ label: "تذكير صيانة", icon: <BellRing />, onSelect: () => setRemOpen(true) }] : []),
               { label: "توقيع العميل", icon: <FileSignature />, onSelect: () => { setSig(null); setSigOpen(true); } },

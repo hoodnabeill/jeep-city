@@ -113,6 +113,13 @@
       "when": 1796615062504,
       "tag": "0015_byte_statement_cairo_date",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796617897906,
+      "tag": "0016_fixed_expense_categories",
+      "breakpoints": true
     }
   ]
 }

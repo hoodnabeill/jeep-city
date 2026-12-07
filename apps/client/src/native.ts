@@ -1,7 +1,7 @@
 /**
  * Phone app (Capacitor) behaviour that a web page cannot do on its own. Does nothing in the browser or on the desktop app.
  * - Android back button: closes an open sheet or menu first, then goes back a page, and leaves the app from the home page.
- * - Status bar: white with dark icons, under the app bar, not drawn over it.
+ * - Status bar: under the app bar, not drawn over it, in the screen's colour (white with dark icons, or dark with light icons).
  * - Over-the-air updates: every GitHub release carries web.zip (the built screens) and web.json ({version, sha256}).
  *   On start and on return to the app, a newer version downloads quietly and switches in the next time the app goes to
  *   the background. A bundle that fails to start is rolled back on the next launch (notifyAppReady never ran).
@@ -32,8 +32,13 @@ export function setUpNativeShell() {
   if (!Capacitor.isNativePlatform()) return;
   document.documentElement.classList.add("is-native");
   StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
-  StatusBar.setStyle({ style: Style.Light }).catch(() => {});
-  StatusBar.setBackgroundColor({ color: "#FFFFFF" }).catch(() => {});
+  const paintStatusBar = () => {
+    const dark = document.documentElement.dataset.theme === "dark";
+    StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: dark ? "#1A1915" : "#FFFFFF" }).catch(() => {}); // = --surface
+  };
+  paintStatusBar();
+  new MutationObserver(paintStatusBar).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 
   CapacitorUpdater.notifyAppReady().catch(() => {});
   const update = () => { checkForUpdate().catch(() => {}); }; // offline or no release yet: try again next time

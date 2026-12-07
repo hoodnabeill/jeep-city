@@ -8,6 +8,8 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#ffffff" />
+    <!-- Light or dark before the first paint, so a dark screen never flashes white (applyTheme in lib.tsx keeps it in step). -->
+    <script>try { var t = localStorage.getItem("jc.theme"); var d = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches); document.documentElement.dataset.theme = d ? "dark" : "light"; if (d) document.querySelector('meta[name="theme-color"]').content = "#1A1915"; } catch (e) {}</script>
     <!-- iPhone: "Add to Home Screen" opens it full screen like an app, with its own name and icon. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />

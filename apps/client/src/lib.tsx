@@ -162,6 +162,20 @@ export const uiScale = (): number => { try { const v = Number(localStorage.getIt
 export const applyUiScale = (v = uiScale()) => { document.documentElement.style.zoom = String(v / 100); };
 export const setUiScale = (v: number) => { try { localStorage.setItem("jc.uiScale", String(v)); } catch { /* private mode */ } applyUiScale(v); };
 
+/* ---------- Light / dark (per device) ---------- */
+// «تلقائي» follows the system. index.html sets data-theme before the first paint; applyTheme also keeps the browser bar and the phone status bar in step.
+export const THEMES = [["auto", "تلقائي"], ["light", "فاتح"], ["dark", "غامق"]] as const;
+export type Theme = (typeof THEMES)[number][0];
+const darkQuery = typeof window !== "undefined" ? matchMedia("(prefers-color-scheme: dark)") : null;
+export const theme = (): Theme => { try { const v = localStorage.getItem("jc.theme"); if (v === "light" || v === "dark") return v; } catch { /* default */ } return "auto"; };
+export const applyTheme = (t = theme()) => {
+  const dark = t === "dark" || (t === "auto" && !!darkQuery?.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1A1915" : "#FFFFFF"); // = --surface
+};
+export const setTheme = (t: Theme) => { try { if (t === "auto") localStorage.removeItem("jc.theme"); else localStorage.setItem("jc.theme", t); } catch { /* private mode */ } applyTheme(t); };
+darkQuery?.addEventListener("change", () => { if (theme() === "auto") applyTheme(); });
+
 /** True while focus is in a text field or a dialog is open: single-key shortcuts must not fire then. */
 export const typingOrDialog = (e: KeyboardEvent) => {
   const el = e.target as HTMLElement | null;
