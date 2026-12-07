@@ -128,7 +128,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
         isNull(workOrders.archivedAt),
         q.status === "in_shop" ? inArray(workOrders.status, ["open", "ready"]) : q.status ? eq(workOrders.status, q.status) : undefined,
         q.engineerId ? eq(workOrders.receptionUserId, q.engineerId) : undefined,
-        q.from ? gte(workOrders.enteredAt, new Date(q.from)) : undefined, q.to ? lte(workOrders.enteredAt, new Date(`${q.to}T23:59:59Z`)) : undefined,
+        q.from ? sql`(${workOrders.enteredAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${workOrders.enteredAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined,
         key ? or(sql`${workOrders.number}::text like ${"%" + key + "%"}`, ilike(vehicles.plateKey, `%${key}%`), ilike(vehicles.chassis, `%${q.q!.trim().toUpperCase()}%`), ilike(customers.nameKey, `%${key}%`)) : undefined,
       )).orderBy(desc(workOrders.enteredAt)).limit(q.limit);
     return rows.map(({ wo, v, c, engineer }) => ({

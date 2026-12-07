@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, divRound, searchKey, uuidv7 } from "@jc/core";
+import { amountInWords, cairoDay, divRound, searchKey, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -65,7 +65,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const methods = await validatePayments(tx, d.payments, totals.amountDuePt);
       const number = await nextNumber(tx, "direct_sale");
       const now = new Date();
-      await tx.insert(statements).values({ id: d.id, number, kind: "direct_sale", customerId: d.customerId, statementDate: now.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }), exitAt: now, discounts: {}, totals, amountDuePt: totals.amountDuePt, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+      await tx.insert(statements).values({ id: d.id, number, kind: "direct_sale", customerId: d.customerId, statementDate: cairoDay(now), exitAt: now, discounts: {}, totals, amountDuePt: totals.amountDuePt, createdBy: actor.id, deviceId: actor.deviceId ?? null });
       for (const l of lines) {
         const lineId = uuidv7();
         await tx.insert(docLines).values({ id: lineId, statementId: d.id, category: l.i.type, itemId: l.i.id, variantId: l.v.id, code: l.i.code, name: l.i.nameAr, grade: l.v.grade, unit: l.i.unit, qtyMilli: l.qtyMilli, unitPricePt: l.v.sellPricePt, stockQtyMilli: l.i.trackStock ? l.qtyMilli : 0, createdBy: actor.id });

@@ -1,0 +1,4 @@
+[
+ { "name": "فلتر زيت تجربة", "code": "TP-1", "grp": "فلاتر", "unit": "قطعة", "price": 300, "cost": 200, "minQty": 0, "stock": "[{\"qty\":2}]" },
+ { "name": "تيل فرامل تجربة", "code": "TP-2", "grp": "فرامل", "unit": "طقم", "price": 900, "cost": 600, "minQty": 1, "stock": "[]" }
+]

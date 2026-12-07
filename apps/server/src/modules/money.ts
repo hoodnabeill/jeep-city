@@ -2,7 +2,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { can, uuidv7 } from "@jc/core";
+import { cairoDay, can, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -87,7 +87,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/expenses", { preHandler: cash }, async (req) => {
     const q = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() }).parse(req.query);
     return db.select({ e: expenses, category: expenseCategories.name }).from(expenses).innerJoin(expenseCategories, eq(expenseCategories.id, expenses.categoryId))
-      .where(and(q.from ? gte(expenses.spentAt, new Date(q.from)) : undefined, q.to ? lte(expenses.spentAt, new Date(`${q.to}T23:59:59Z`)) : undefined)).orderBy(desc(expenses.spentAt)).limit(500);
+      .where(and(q.from ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined)).orderBy(desc(expenses.spentAt)).limit(500);
   });
   app.post("/expenses", { preHandler: cash }, async (req, reply) => {
     const e = z.object({ id: z.uuid().optional(), categoryId: z.uuid(), amountPt: int.positive(), spentAt: z.iso.datetime().optional(), paidBy: z.string().trim().max(60).optional(), notes: z.string().max(500).optional(), fromCash: z.boolean().default(true), fileId: z.uuid().optional() }).parse(req.body);
@@ -108,7 +108,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
 
   app.get("/bonuses", { preHandler: [auth, requirePerm("bonus.manage")] }, async (req) => {
     const q = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() }).parse(req.query);
-    const where = and(q.from ? gte(bonuses.givenAt, new Date(q.from)) : undefined, q.to ? lte(bonuses.givenAt, new Date(`${q.to}T23:59:59Z`)) : undefined);
+    const where = and(q.from ? sql`(${bonuses.givenAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${bonuses.givenAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined);
     const rows = await db.select({ b: bonuses, emp: employees.name, user: users.displayName, tech: technicians.name }).from(bonuses).leftJoin(employees, eq(employees.id, bonuses.employeeId)).leftJoin(users, eq(users.id, bonuses.userId)).leftJoin(technicians, eq(technicians.id, bonuses.technicianId)).where(where).orderBy(desc(bonuses.givenAt));
     const totals = new Map<string, number>();
     for (const r of rows) { const name = r.emp ?? r.user ?? r.tech ?? "—"; totals.set(name, (totals.get(name) ?? 0) + r.b.amountPt); }
@@ -128,7 +128,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   /* Home dashboard: Admin and engineer see different numbers (D-20). */
   app.get("/dashboard", { preHandler: auth }, async (req) => {
     const actor = actorOf(req);
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+    const today = cairoDay();
     const inShop = await db.select({ status: workOrders.status, n: sql<number>`count(*)::int`, mine: sql<number>`count(*) filter (where ${workOrders.receptionUserId} = ${actor.id})::int` }).from(workOrders).where(inArray(workOrders.status, ["open", "ready"])).groupBy(workOrders.status);
     const low = await db.select({ n: sql<number>`count(*)::int` }).from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
       .where(and(isNull(itemVariants.archivedAt), eq(items.trackStock, true), sql`${itemVariants.minQtyMilli} > 0 and coalesce(${stockLevels.qtyMilli}, 0) <= ${itemVariants.minQtyMilli}`));

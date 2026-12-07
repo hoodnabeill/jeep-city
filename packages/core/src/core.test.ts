@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords, salaryLine, suggestedAdvance,
-  fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, seesBillPrice, seesShelfPrice, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
+  cairoDay, fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, seesBillPrice, seesShelfPrice, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
 } from "./index";
 
 describe("money", () => {
@@ -293,5 +293,13 @@ describe("salary line", () => {
     expect(suggestedAdvance(egp(1000), egp(400))).toBe(egp(400));
     expect(suggestedAdvance(egp(1000), -egp(50))).toBe(0);
     expect(suggestedAdvance(0, egp(400))).toBe(0);
+  });
+});
+
+describe("cairoDay", () => {
+  it("uses the Cairo calendar day, winter and summer", () => {
+    expect(cairoDay(new Date("2026-03-10T22:30:00Z"))).toBe("2026-03-11");
+    expect(cairoDay(new Date("2026-03-10T21:30:00Z"))).toBe("2026-03-10");
+    expect(cairoDay(new Date("2026-07-10T21:30:00Z"))).toBe("2026-07-11");
   });
 });

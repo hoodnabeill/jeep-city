@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cairoDay } from "@jc/core";
 import { ArrowDown, ArrowUp, FileSpreadsheet, Printer, Table2, BarChart3 } from "lucide-react";
 import { Button, Input, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
@@ -16,7 +17,6 @@ const SERIES = [
 ] as const;
 const DOW = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
-const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
 const shift = (iso: string, days: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 /** The day after the same date n months ago, so "3 months" ends today and covers exactly 3 months. */
 function monthsBack(t: string, n: number) {
@@ -27,7 +27,7 @@ function monthsBack(t: string, n: number) {
 }
 
 function presetRange(p: string): [string, string] {
-  const t = cairoToday();
+  const t = cairoDay();
   if (p === "day") return [t, t];
   if (p === "week") return [shift(t, -6), t];
   if (p === "3m" || p === "6m" || p === "12m") return [monthsBack(t, Number(p.slice(0, -1))), t];
@@ -131,7 +131,7 @@ export function Reports({ fixed, preset: start = "month" }: { fixed?: string; pr
   const pick = (p: string) => { setAuto(false); setFellBack(false); setPreset(p); if (p !== "custom") setRange(presetRange(p)); };
   const setDates = (x: [string, string]) => { setAuto(false); setFellBack(false); setRange(x); };
   const cur = q.loading ? undefined : r;
-  const look = useApi<ReportData>(auto && id === "sales" && cur && !cur.rows.length ? `/reports/sales?from=${presetRange("12m")[0]}&to=${cairoToday()}` : null);
+  const look = useApi<ReportData>(auto && id === "sales" && cur && !cur.rows.length ? `/reports/sales?from=${presetRange("12m")[0]}&to=${cairoDay()}` : null);
   const past = look.loading ? undefined : look.data;
   useEffect(() => {
     if (!auto || !cur) return;

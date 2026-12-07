@@ -6,7 +6,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { salaryLine, suggestedAdvance, uuidv7 } from "@jc/core";
+import { cairoDay, salaryLine, suggestedAdvance, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -137,7 +137,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const actor = actorOf(req);
     const id = b.id ?? uuidv7();
     const r = await once(db, actor, salaryPayments, b.id, async (tx) => {
-      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+      const today = cairoDay();
       if (b.month > today.slice(0, 7)) throw new AppError(422, "future_month", "الشهر ده لسه مجاش.");
       // A future date would count the salary in a later month's profit.
       if (b.paidAt && b.paidAt > today) throw new AppError(422, "future_date", "تاريخ القبض لسه مجاش.");

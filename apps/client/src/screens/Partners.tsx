@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { HandCoins, Plus, Trash2, UsersRound } from "lucide-react";
 import { Button, Dialog, EmptyState, Field, Input, Money, Panel, Select, Switch, useFmt } from "@jc/ui";
-import { BP, toPt } from "@jc/core";
+import { BP, cairoDay, toPt } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
@@ -16,8 +16,8 @@ type Summary = {
   withdrawals: { id: string; partner: string; amountPt: number; takenAt: string; fromCash: boolean; note: string | null }[];
 };
 
-const thisMonth = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }).slice(0, 7);
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+const thisMonth = () => cairoDay().slice(0, 7);
+const today = () => cairoDay();
 
 export function PartnersScreen() {
   const f = useFmt();

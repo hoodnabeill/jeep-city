@@ -1,0 +1,4 @@
+[
+ { "name": "عميل تجربة أول", "mobile": "01001000001", "home": null, "work": null, "plate": "س ط ر 1111", "chassis": "TESTVIN0001", "kind": "JEEP WK2", "year": "2015", "color": "أسود", "storedAt": "2025-01-10" },
+ { "name": "عميل تجربة ثاني", "mobile": "01001000002", "home": null, "work": null, "plate": "ب ج د 2222", "chassis": "TESTVIN0002", "kind": "JEEP KL", "year": "2016", "color": "أبيض", "storedAt": "2025-02-10" }
+]

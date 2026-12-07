@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { cairoDay } from "@jc/core";
 import { ClipboardCheck, Plus } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, GRADE_LABEL, Input, Segmented, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
@@ -34,7 +35,6 @@ const VIEWS: { value: View; label: string; has: (c: CountRow) => boolean }[] = [
 ];
 export const scopeText = (c: { scope: Scope; scopeLabel: string | null }) =>
   c.scope === "all" ? "كل المخزن" : c.scope === "category" ? `مجموعة: ${c.scopeLabel ?? "—"}` : c.scope === "location" ? `رف: ${c.scopeLabel ?? "—"}` : "أصناف بعينها";
-export const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
 
 /** The count sheet as report data: the same columns on the print and in Excel. blind drops the system, difference and value columns. */
 export function countReport(d: Count, blind = false): ReportData {
@@ -68,7 +68,7 @@ export function StockCounts() {
   const pick = (scope: Scope, value: string) => setStart((s) => {
     if (!s) return s;
     const label = scope === "all" ? "كل المخزن " : scope === "category" ? `مجموعة ${cats.data?.find((c) => c.id === value)?.name ?? ""} ` : scope === "location" ? `رف ${value} ` : "";
-    return { ...s, scope, value, note: s.named ? s.note : `جرد ${label}${f.date(cairoToday())}`.replace(/\s+/g, " ") };
+    return { ...s, scope, value, note: s.named ? s.note : `جرد ${label}${f.date(cairoDay())}`.replace(/\s+/g, " ") };
   });
   const options = start?.scope === "category" ? (cats.data ?? []).map((c) => ({ v: c.id, l: c.name })) : (shelves.data ?? []).map((s) => ({ v: s, l: s }));
   const needsValue = start?.scope === "category" || start?.scope === "location";
@@ -78,7 +78,7 @@ export function StockCounts() {
   return (
     <div>
       <PageHead title="الجرد" sub="اعمل جرد للمخزن كله أو لمجموعة أو لرف: امسح الملصقات أو اكتب العدد، والإدارة تعتمد الفروق."
-        actions={<Button variant="primary" icon={<Plus />} onClick={() => setStart({ scope: "free", value: "", note: `جرد ${f.date(cairoToday())}`, named: false })}>جرد جديد</Button>} />
+        actions={<Button variant="primary" icon={<Plus />} onClick={() => setStart({ scope: "free", value: "", note: `جرد ${f.date(cairoDay())}`, named: false })}>جرد جديد</Button>} />
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
       {list.data && !list.data.length && <EmptyState icon={<ClipboardCheck />} title="مفيش جرد لسه" body="ابدأ بجرد رف واحد: «جرد جديد» واختار الرف." />}
       {!!list.data?.length && <>

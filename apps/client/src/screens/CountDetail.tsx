@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCheck, ClipboardCheck, FileSpreadsheet, ListChecks, Minus, PackageSearch, Plus, Printer, ScanLine, Trash2, XCircle } from "lucide-react";
 import { Badge, Button, Dialog, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, useToast, When } from "@jc/ui";
-import { toMilli } from "@jc/core";
+import { cairoDay, toMilli } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
@@ -9,7 +9,7 @@ import { invalidateAll, qs, useAction, useApi } from "../data/hooks";
 import type { Item } from "../data/types";
 import { SearchTools } from "./SearchTools";
 import { downloadCsv } from "./Reports";
-import { cairoToday, countReport, scopeText, STATUS, type Count, type Line } from "./Counts";
+import { countReport, scopeText, STATUS, type Count, type Line } from "./Counts";
 
 type Tab = "all" | "todo" | "diff" | "match";
 type Fmt = ReturnType<typeof useFmt>;
@@ -53,7 +53,7 @@ export function StockCountDetail({ id }: { id: string }) {
   const counted = d.lines.filter((l) => l.countedQtyMilli !== null);
   const todo = d.lines.filter((l) => l.countedQtyMilli === null);
   const diffs = counted.filter((l) => l.diffMilli !== 0);
-  const excel = () => { const day = d.createdAt.slice(0, 10); downloadCsv(countReport(d), day, open ? cairoToday() : (d.approvedAt ?? d.createdAt).slice(0, 10)); };
+  const excel = () => { const day = d.createdAt.slice(0, 10); downloadCsv(countReport(d), day, open ? cairoDay() : (d.approvedAt ?? d.createdAt).slice(0, 10)); };
 
   return (
     <div className="stack cnt">

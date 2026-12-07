@@ -170,4 +170,15 @@ describe("live events", () => {
     const flagged = await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.offline_over_issue")));
     expect(flagged.length).toBe(1);
   });
+
+  it("sends the CORS headers on the hijacked stream", async () => {
+    const address = t.app.server.listening ? `http://127.0.0.1:${(t.app.server.address() as { port: number }).port}` : await t.app.listen({ port: 0, host: "127.0.0.1" });
+    const ac = new AbortController();
+    const res = await fetch(`${address}/sync/events`, { headers: { authorization: `Bearer ${t.engineerToken}`, origin: "http://tauri.localhost" }, signal: ac.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect(res.headers.get("access-control-allow-origin")).toBe("http://tauri.localhost");
+    await res.body!.cancel();
+    ac.abort();
+  });
 });

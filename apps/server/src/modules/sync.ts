@@ -8,7 +8,7 @@
  */
 import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import type { ServerResponse } from "node:http";
+import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { z } from "zod";
 import { seesBillPrice, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
@@ -165,7 +165,7 @@ export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
   app.get("/sync/events", { preHandler: auth }, async (req, reply) => {
     reply.hijack();
     const res = reply.raw;
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
+    res.writeHead(200, { ...(reply.getHeaders() as OutgoingHttpHeaders), "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write(`event: seq\ndata: ${await currentSeq(db)}\n\n`);
     streams.add(res);
     const ping = setInterval(() => res.write(": ping\n\n"), 25_000);

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
@@ -50,10 +50,10 @@ export function authenticate(db: Db, cfg: Config) {
   return async (req: FastifyRequest) => {
     const h = req.headers.authorization;
     if (!h?.startsWith("Bearer ")) throw new AppError(401, "not_logged_in", "سجّل الدخول أولًا.");
-    let sub: string, role: Role;
+    let sub: string, role: Role, sid: string | undefined;
     try {
       const { payload } = await jwtVerify(h.slice(7), cfg.jwtSecret, { algorithms: ["HS256"] });
-      sub = payload.sub!; role = payload.role as Role;
+      sub = payload.sub!; role = payload.role as Role; sid = payload.sid as string | undefined;
     } catch {
       throw SESSION_ENDED();
     }
@@ -62,8 +62,15 @@ export function authenticate(db: Db, cfg: Config) {
     if (!u || !u.active) throw SESSION_ENDED();
     // A password an admin typed (or one from before the owners release) must be replaced before anything else works.
     if (u.mustChangePassword && !PASSWORD_FREE.has(req.routeOptions.url ?? "")) throw new AppError(403, "password_change_required", "غيّر كلمة المرور الأول عشان تكمل.");
-    req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, owner: u.isOwner, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
+    req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, owner: u.isOwner, sid, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
   };
+}
+
+/** Ends the user's logins after a password change; `keepSid` keeps that session's whole family (the caller's device). */
+export async function revokeSessions(db: Db, userId: string, keepSid?: string) {
+  const [keep] = keepSid ? await db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, keepSid)) : [];
+  await db.update(sessions).set({ revokedAt: new Date() })
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), keep ? ne(sessions.familyId, keep.familyId) : undefined));
 }
 
 /** preHandler: the server-side permission check (never trust the client). */
@@ -82,8 +89,9 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/auth/login", {
     config: {
       rateLimit: {
-        max: cfg.loginPerMin, timeWindow: "1 minute",
-        keyGenerator: (req: FastifyRequest) => `${req.ip}|${String((req.body as { username?: unknown } | undefined)?.username ?? "").toLowerCase()}`,
+        // Per username from any IP (X-Forwarded-For is trusted, so an IP key is easy to rotate); preHandler so the body is parsed.
+        max: cfg.loginPerMin, timeWindow: "1 minute", hook: "preHandler",
+        keyGenerator: (req: FastifyRequest) => String((req.body as { username?: unknown } | undefined)?.username ?? "").trim().toLowerCase(),
       },
     },
   }, async (req) => {
@@ -105,15 +113,20 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const [s] = await db.select().from(sessions).where(eq(sessions.tokenHash, sha256(refreshToken)));
     if (!s) throw SESSION_ENDED();
     if (s.revokedAt) {
-      // A rotated token was used again: treat as stolen and end the whole login family.
-      await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
-      await audit(db, { id: s.userId, ip: req.ip }, "auth.refresh_reuse", "session", s.familyId);
-      throw SESSION_ENDED();
+      // A lost refresh reply or a second tab re-sends the token it just rotated: allow it for 30 s while its family is still live.
+      const [live] = Date.now() - s.revokedAt.getTime() < 30_000
+        ? await db.select({ id: sessions.id }).from(sessions).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt))).limit(1) : [];
+      if (!live) {
+        // A rotated token was used again: treat as stolen and end the whole login family.
+        await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+        await audit(db, { id: s.userId, ip: req.ip }, "auth.refresh_reuse", "session", s.familyId);
+        throw SESSION_ENDED();
+      }
     }
     if (s.expiresAt.getTime() < Date.now()) throw SESSION_ENDED();
     const [u] = await db.select().from(users).where(eq(users.id, s.userId));
     if (!u || !u.active) throw SESSION_ENDED();
-    await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, s.id));
+    if (!s.revokedAt) await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, s.id));
     return issueTokens(db, cfg, u, s.deviceId, s.familyId);
   });
 
@@ -141,6 +154,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     }
     if (p.newPassword === p.currentPassword) throw new AppError(422, "same_password", "اختار كلمة مرور جديدة غير القديمة.");
     await db.update(users).set({ passwordHash: await hashPassword(p.newPassword), mustChangePassword: false, updatedAt: new Date() }).where(eq(users.id, a.id));
+    await revokeSessions(db, a.id, a.sid);
     await audit(db, a, "auth.password_change", "user", a.id);
     return { ok: true };
   });

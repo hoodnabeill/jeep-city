@@ -4,7 +4,7 @@ import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
 import { ACTIONS, can, uuidv7, type Action } from "@jc/core";
 import { audit } from "../audit";
-import { actorOf, hashPassword, requirePerm } from "../auth/auth";
+import { actorOf, hashPassword, requirePerm, revokeSessions } from "../auth/auth";
 import type { Db } from "../db/client";
 import { auditLog, employees, numberSeries, paymentMethods, plateTypes, purchases, settings, statements, technicians, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
@@ -123,6 +123,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         mustChangePassword: p.password ? id !== me.id : u.mustChangePassword,
       }).where(eq(users.id, id));
       // The user's file follows its on/off switch, like a technician's (GET /staff and the salary sheet read the file).
+      // A new password ends that user's logins; on your own account your device stays logged in.
+      if (p.password) await revokeSessions(tx, id, id === me.id ? me.sid : undefined);
       if (p.active !== undefined) await tx.update(employees).set({ active: p.active, updatedAt: new Date() }).where(eq(employees.userId, id));
       await audit(tx, actorOf(req), "user.update", "user", id, { displayName: u.displayName, role: u.role, permissions: u.permissions, active: u.active }, { ...p, password: p.password ? "(changed)" : undefined });
     });

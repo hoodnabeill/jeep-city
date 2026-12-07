@@ -203,6 +203,8 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
       const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, p.methodId));
       if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية (كاش، فيزا، تحويل).");
       if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
+      // Lock the customer row so two collectors at once cannot both pass the balance check.
+      await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, id)).for("update");
       const balance = await customerBalancePt(tx, id);
       if (p.amountPt > balance) throw new AppError(422, "over_payment", "المبلغ أكبر من مديونية العميل.", { balancePt: balance });
       const pid = p.id ?? uuidv7();

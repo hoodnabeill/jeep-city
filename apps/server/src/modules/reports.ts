@@ -6,7 +6,7 @@
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import type { Action } from "@jc/core";
+import { cairoDay, type Action } from "@jc/core";
 import { requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { AppError } from "../errors";
@@ -340,7 +340,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     async run(db, from) {
       const rs = (await payrollSheet(db, from.slice(0, 7))).map((r) => ({
         ...r, changedAfterPay: r.changedAfterPay ? 1 : 0, owedAfterPt: r.paymentId ? r.owedPt : r.owedPt - r.advancePt - r.debtPt,
-        status: r.paymentId ? `اتقبض ${new Date(r.paidAt as string).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }).replaceAll("-", "/")}` : "لسه",
+        status: r.paymentId ? `اتقبض ${cairoDay(new Date(r.paidAt as string)).replaceAll("-", "/")}` : "لسه",
       }));
       return {
         rows: rs, totals: sum(rs, ["basePt", "bonusPt", "deductionPt", "advancePt", "debtPt", "netPt", "owedAfterPt"]),

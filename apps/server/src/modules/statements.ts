@@ -5,7 +5,7 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { amountInWords, can, CATEGORIES, computeTotals, deniedMessage, uuidv7, type Category, type Discount } from "@jc/core";
+import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, uuidv7, type Category, type Discount } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import {
@@ -122,7 +122,7 @@ export async function finalizeStatement(db: Db, actor: Actor, raw: unknown) {
     const methods = await validatePayments(tx, input.payments, totals.amountDuePt);
     const number = await nextNumber(tx, "statement");
     const exitAt = input.exitAt ? new Date(input.exitAt) : new Date();
-    const cairoDate = exitAt.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+    const cairoDate = cairoDay(exitAt);
 
     await tx.insert(statements).values({
       id: input.id, number, workOrderId: wo.id, customerId: wo.customerId, vehicleId: wo.vehicleId, statementDate: cairoDate, exitAt,

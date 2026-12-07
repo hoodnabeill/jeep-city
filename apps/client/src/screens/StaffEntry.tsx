@@ -1,7 +1,7 @@
 /** One dialog for every staff money entry (سلفة، مديونية، سداد، مصروف، خصم، حافز): used by السلف والمصروفات and by the employee file. */
 import { useCallback, useId, useRef, useState } from "react";
 import { Button, Dialog, Field, Input, Select, Switch } from "@jc/ui";
-import { toPt, uuidv7 } from "@jc/core";
+import { cairoDay, toPt, uuidv7 } from "@jc/core";
 import { api } from "../data/api";
 import { useAction } from "../data/hooks";
 import { useCan } from "../lib";
@@ -30,7 +30,7 @@ const KIND_FIX: Record<Kind, string> = {
 export const NONE = <span className="muted" style={{ fontFamily: "var(--font-ar)" }}>—</span>;
 export type Who = { employeeId: string; name: string; role: string; active: boolean };
 
-export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+export const today = () => cairoDay();
 /** A month inside a note («خصم من مرتب 2026-11») stays left to right: after Arabic text the bidi algorithm flips it into 11-2026. */
 export const ltrMonths = (note: string) => note.split(/(\d{4}[-/]\d{2})/).map((p, i) => (i % 2 ? <bdi key={i} dir="ltr">{p}</bdi> : p));
 const takesCash = (k: Kind) => k === "advance" || k === "repayment" || k === "expense";

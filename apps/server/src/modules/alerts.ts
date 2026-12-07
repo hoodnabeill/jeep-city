@@ -5,7 +5,7 @@
  */
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { can, uuidv7 } from "@jc/core";
+import { cairoDay, can, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -14,7 +14,6 @@ import { getSetting } from "./settings";
 import { AppError } from "../errors";
 import { audit } from "../audit";
 
-const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
 const ReminderIn = z.object({
   id: z.uuid().optional(),
   kind: z.enum(["service", "note"]),
@@ -30,7 +29,7 @@ async function listReminders(db: Db, where: ReturnType<typeof sql>) {
   const r = (await db.execute(sql`select r.id, r.kind, r.due_date as "dueDate", r.due_km as "dueKm", r.note, r.done_at as "doneAt", r.vehicle_id as "vehicleId", r.customer_id as "customerId",
       c.name as "customerName", c.mobile, c.whatsapp, v.make, v.model, v.plate_type as "plateType", v.plate_letters as "plateLetters", v.plate_digits as "plateDigits",
       (select max(o.km) from odometer_readings o where o.vehicle_id = r.vehicle_id) as "lastKm",
-      (r.done_at is null and ((r.due_date is not null and r.due_date <= ${cairoToday()})
+      (r.done_at is null and ((r.due_date is not null and r.due_date <= ${cairoDay()})
         or (r.due_km is not null and r.due_km <= coalesce((select max(o.km) from odometer_readings o where o.vehicle_id = r.vehicle_id), 0)))) as due
     from reminders r left join customers c on c.id = r.customer_id left join vehicles v on v.id = r.vehicle_id
     where r.archived_at is null and ${where} order by r.due_date nulls last, r.created_at desc limit 500`)) as unknown as { rows: Record<string, unknown>[] };
