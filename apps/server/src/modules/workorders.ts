@@ -65,10 +65,14 @@ export async function createWorkOrder(db: Db, actor: Actor, raw: unknown) {
     if (number) {
       const deviceId = actor.deviceId ?? "";
       const [blk] = await tx.select().from(numberBlocks).where(and(eq(numberBlocks.series, "work_order"), eq(numberBlocks.deviceId, deviceId), lte(numberBlocks.fromValue, number), gte(numberBlocks.toValue, number)));
-      if (!blk) throw new AppError(422, "number_not_reserved", "رقم أمر الشغل ليس من رصيد هذا الجهاز.");
-      const [used] = await tx.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.number, number));
-      if (used) throw new AppError(409, "number_used", `رقم أمر الشغل ${number} مستخدم من قبل.`);
-    } else number = await nextNumber(tx, "work_order");
+      // A number from a block the server no longer holds (the owner reset the numbering): take the next one instead of losing the job.
+      if (!blk) number = undefined;
+      else {
+        const [used] = await tx.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.number, number));
+        if (used) throw new AppError(409, "number_used", `رقم أمر الشغل ${number} مستخدم من قبل.`);
+      }
+    }
+    number ??= await nextNumber(tx, "work_order");
 
     await tx.insert(workOrders).values({
       id: w.id, number, type: w.type ?? "repair", vehicleId: v.id, customerId: v.customerId, representative: w.representative ?? null,

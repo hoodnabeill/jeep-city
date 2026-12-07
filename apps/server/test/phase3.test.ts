@@ -102,8 +102,12 @@ describe("customers, vehicles, work orders", () => {
     const wo = await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: blk.from, type: "inquiry" });
     expect(wo.json().number).toBe(blk.from);
     expect((await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: blk.from })).statusCode).toBe(409);
-    expect((await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: 99999 })).statusCode).toBe(422);
+    // A number outside this device's blocks (stale block after the owner reset numbering) gets the next server number.
+    const stale = await call("POST", "/work-orders", t.engineerToken, { id: uuidv7(), vehicleId: ids.vehicle, odometerIn: 58420, number: 99999, type: "inquiry" });
+    expect(stale.statusCode).toBe(201);
+    expect(stale.json().number).toBe(blk.to + 1);
     await call("PATCH", `/work-orders/${wo.json().id}`, t.adminToken, { status: "closed" });
+    await call("PATCH", `/work-orders/${stale.json().id}`, t.adminToken, { status: "closed" });
   });
 
   it("lines: catalog issue, quantity change and removal move stock; free prices are Admin only", async () => {
