@@ -123,7 +123,8 @@ export function refreshSession(): Promise<boolean> {
 }
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-const cacheable = (path: string) => !path.startsWith("/sync") && !path.startsWith("/auth");
+// Pings are never answered from the cache: an old copy would keep an alert up that the person cannot close offline.
+const cacheable = (path: string) => !/^\/(sync|auth|pings|push)/.test(path);
 
 export async function api<T = unknown>(path: string, opts: { method?: Method; body?: unknown } = {}): Promise<T> {
   const method = opts.method ?? "GET";

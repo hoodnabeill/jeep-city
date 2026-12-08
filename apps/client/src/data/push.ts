@@ -18,11 +18,12 @@ export async function pushState(): Promise<"unsupported" | "default" | "denied" 
   return Notification.permission;
 }
 
-/** Ask once (must run from a tap: iOS refuses otherwise), subscribe, and tell the server. */
+/** Ask once, subscribe, and tell the server. iOS only shows the question when it is the first thing the tap does, so no await before it. */
 export async function enablePush(): Promise<"on" | "denied" | "unsupported"> {
-  if ((await pushState()) === "unsupported") return "unsupported";
+  if (!window.isSecureContext || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
   if ((await Notification.requestPermission()) !== "granted") return "denied";
-  const reg = (await registration())!;
+  const reg = await registration();
+  if (!reg) return "unsupported";
   const { publicKey } = await api<{ publicKey: string }>("/push/key");
   const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64Url(publicKey) }));
   await api("/push/subscribe", { method: "POST", body: sub.toJSON() });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cairoDay } from "@jc/core";
 import { ArrowDown, ArrowUp, FileSpreadsheet, Printer, Table2, BarChart3 } from "lucide-react";
 import { Button, Input, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
@@ -196,9 +196,9 @@ function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
   const sections = [...new Set(r.rows.map((x) => String(x.section)))];
   const profit = v(NET);
   const base = daily ? v("المبيعات من غير ضريبة") : v("صافي الإيرادات");
-  const kpis: { label: string; pt: number; note: string; tone?: "ok" | "bad" }[] = daily
+  const kpis: { label: string; pt: number; note: ReactNode; tone?: "ok" | "bad" }[] = daily
     ? [
-      { label: "المبيعات", pt: v("البيانات والبيع المباشر"), note: `${f.n(Number(r.rows.find((x) => x.item === "البيانات والبيع المباشر")?.count ?? 0))} بيان · خصومات ${f.pt(v("الخصومات"))}` },
+      { label: "المبيعات", pt: v("البيانات والبيع المباشر"), note: <>{f.n(Number(r.rows.find((x) => x.item === "البيانات والبيع المباشر")?.count ?? 0))} بيان · خصومات <Money pt={v("الخصومات")} cur={false} /></> },
       { label: "اتحصّل فعلًا", pt: v("إجمالي اللي اتحصّل فعلًا"), note: `${pct(v("إجمالي اللي اتحصّل فعلًا"), v("البيانات والبيع المباشر"))} من المبيعات` },
       { label: "صافي حركة الخزنة", pt: v("صافي حركة الخزنة"), note: "اللي دخل الخزنة ناقص اللي خرج" },
       { label: NET, pt: profit, note: `هامش ${pct(profit, base)}`, tone: profit < 0 ? "bad" : profit > 0 ? "ok" : undefined },
