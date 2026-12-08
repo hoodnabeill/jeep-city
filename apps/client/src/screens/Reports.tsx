@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { cairoDay } from "@jc/core";
 import { ArrowDown, ArrowUp, FileSpreadsheet, Printer, Table2, BarChart3 } from "lucide-react";
-import { Button, Input, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
+import { Button, Input, MONEY_MASK, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { useApi } from "../data/hooks";
 import { go, queryParam } from "../lib";
@@ -188,7 +188,7 @@ const OUT_SECTION = "المصروفات والمدفوعات";
 function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
   const f = useFmt();
   /** Always two decimals and the currency, and never "-0". */
-  const money = (pt: number) => <span className="money">{f.n((pt || 0) / 100, 2)}<span className="money__cur">ج.م</span></span>;
+  const money = (pt: number) => <span className="money">{f.hidden ? MONEY_MASK : f.n((pt || 0) / 100, 2)}<span className="money__cur">ج.م</span></span>;
   const deduct = (item: string, sec: string) =>
     DEDUCT.has(item) || item.startsWith("رد فلوس لعميل") || (sec === OUT_SECTION && !item.startsWith("سداد من الموظفين")) || (!daily && sec === "المصروفات");
   const v = (item: string) => Number(r.rows.find((x) => x.item === item)?.amount ?? 0);

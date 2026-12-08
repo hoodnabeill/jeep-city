@@ -9,12 +9,23 @@ const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).jo
 
 /* ---------- Digits setting (Western by default, D-02) ---------- */
 export type Digits = "latn" | "arab";
-const DigitsCtx = createContext<{ digits: Digits; setDigits: (d: Digits) => void }>({ digits: "latn", setDigits: () => {} });
+type DigitsState = { digits: Digits; setDigits: (d: Digits) => void; hidden: boolean; setHidden: (h: boolean) => void };
+const DigitsCtx = createContext<DigitsState>({ digits: "latn", setDigits: () => {}, hidden: false, setHidden: () => {} });
+/** Money is hidden like a password until the eye in the top bar is pressed; every new app start hides it again. */
+const HIDE_KEY = "jc.showMoney";
+export const MONEY_MASK = "•••••";
 export function DigitsProvider({ children }: { children: ReactNode }) {
   const [digits, setDigits] = useState<Digits>("latn");
-  return <DigitsCtx.Provider value={{ digits, setDigits }}>{children}</DigitsCtx.Provider>;
+  const [hidden, setHiddenState] = useState(() => { try { return sessionStorage.getItem(HIDE_KEY) !== "1"; } catch { return true; } });
+  const setHidden = useCallback((h: boolean) => { setHiddenState(h); try { sessionStorage.setItem(HIDE_KEY, h ? "0" : "1"); } catch { /* storage blocked */ } }, []);
+  return <DigitsCtx.Provider value={{ digits, setDigits, hidden, setHidden }}>{children}</DigitsCtx.Provider>;
 }
 export const useDigits = () => useContext(DigitsCtx);
+/** Papers for the customer always print the real amounts, even when money is hidden on the screen. */
+export function ShowMoney({ children }: { children: ReactNode }) {
+  const ctx = useDigits();
+  return <DigitsCtx.Provider value={{ ...ctx, hidden: false }}>{children}</DigitsCtx.Provider>;
+}
 
 const ARABIC_INDIC = "٠١٢٣٤٥٦٧٨٩";
 export function localDigits(s: string, digits: Digits) {
@@ -30,12 +41,14 @@ export function cairoIso(iso: string) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 export function useFmt() {
-  const { digits } = useDigits();
+  const { digits, hidden } = useDigits();
   return {
+    hidden,
     n: (v: number, frac = 0) =>
       new Intl.NumberFormat("en-US", { numberingSystem: digits, minimumFractionDigits: frac, maximumFractionDigits: Math.max(frac, 3) }).format(v),
     /** piasters → "13,000" or "1,250.50" */
     pt: (pt: number) => {
+      if (hidden) return MONEY_MASK;
       const hasFrac = pt % 100 !== 0;
       return new Intl.NumberFormat("en-US", { numberingSystem: digits, minimumFractionDigits: hasFrac ? 2 : 0, maximumFractionDigits: 2 }).format(pt / 100);
     },

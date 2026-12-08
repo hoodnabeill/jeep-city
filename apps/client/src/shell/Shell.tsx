@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight, Bell, KeyRound, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
-  Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard,
+  Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard, Eye, EyeOff,
 } from "lucide-react";
 import { Avatar, Dialog, GRADE_LABEL, Kbd, useDigits, useFmt, When } from "@jc/ui";
 import { api } from "../data/api";
@@ -123,6 +123,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
 }
 
 function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: () => void; onVoice: () => void; inShop: WorkOrderRow[] }) {
+  const { hidden, setHidden } = useDigits();
   const { user, sync, signOut } = useSession();
   const f = useFmt();
   const [menu, setMenu] = useState<"" | "alerts" | "user" | "sync">("");
@@ -190,6 +191,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
             </div>
           )}
         </div>
+        <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} title={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}</button>
         {can(user, "settings.manage") && <Link to="/settings" className="icon-btn" aria-label="الإعدادات" title="الإعدادات"><Settings /></Link>}
         <div className="pop-anchor">
           <button type="button" className="icon-btn" aria-label={`التنبيهات (${alertCount})`} aria-expanded={menu === "alerts"} onClick={() => setMenu(menu === "alerts" ? "" : "alerts")}>

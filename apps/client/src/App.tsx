@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ShowMoney } from "@jc/ui";
 import { match, useHashPath, useSession } from "./lib";
 import { can, type Action } from "@jc/core";
 import { Shell } from "./shell/Shell";
@@ -96,7 +97,7 @@ export function App() {
   for (const r of routes) {
     const params = match(r.path, path);
     if (!params) continue;
-    if (r.bare) return <>{r.render(params)}</>;
+    if (r.bare) return <ShowMoney>{r.render(params)}</ShowMoney>;
     return <Shell path={path}>{r.perm && !can(user, r.perm) ? <NoAccess /> : r.render(params)}</Shell>;
   }
   return <Shell path={path}><NoAccess missing /></Shell>;
