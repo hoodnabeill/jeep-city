@@ -131,7 +131,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
         </>}
         sub={saved ? <>تاريخ البيان <span className="num">{f.date(saved.statementDate)}</span>{saved.exitAt && <> · الخروج <When iso={saved.exitAt} /></>}</> : <>من أمر الشغل {f.s(wo!.number)}. الخروج يُسجل عند الحفظ.</>}
         actions={<>
-          {saved && c && <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`مرحبًا ${c.name}، هذا بيان سيارتك رقم ${saved.number} من Jeep City. المطلوب ${f.pt(saved.amountDuePt)} جنيه. شكرًا لزيارتك.`} />}
+          {saved && c && <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`مرحبًا ${c.name}، هذا بيان سيارتك رقم ${saved.number} من Jeep City. المطلوب ${f.ptReal(saved.amountDuePt)} جنيه. شكرًا لزيارتك.`} />}
           {saved && canEditSaved && locked && !cancelled && saved.kind !== "byte" && <Button icon={<PenLine />} onClick={() => setEditing(true)}>تعديل</Button>}
           {saved && <Menu label="المزيد" icon={<MoreHorizontal />} items={[
             ...(canEditSaved ? [{ label: "سجل التعديلات", icon: <History />, onSelect: () => setHistOpen(true) }] : []),
@@ -221,7 +221,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
             <div className="totals__due">
               <span className="totals__due-label"><span>أجمالي المطلوب</span></span>
               <span className="totals__due-value"><Money pt={t.amountDuePt} /></span>
-              <span className="totals__words">{amountInWords(t.amountDuePt)}</span>
+              <span className="totals__words">{f.hidden ? "" : amountInWords(t.amountDuePt)}</span>
             </div>
           </div>
 
@@ -308,7 +308,7 @@ function HistoryDialog({ id, number, onClose }: { id: string; number: number; on
         <tbody>
           {(q.data ?? []).map((r) => (
             <tr key={r.id}><td><When iso={r.at} /></td><td>{r.user}</td><td>{label[r.action] ?? r.action}</td>
-              <td>{r.before?.amountDuePt !== undefined && r.after?.amountDuePt !== undefined && r.before.amountDuePt !== r.after.amountDuePt && <>المطلوب: <s className="muted">{f.pt(r.before.amountDuePt)}</s> ← <b>{f.pt(r.after.amountDuePt)}</b>. </>}{r.after?.reason && <>السبب: {r.after.reason}</>}</td></tr>
+              <td>{r.before?.amountDuePt !== undefined && r.after?.amountDuePt !== undefined && r.before.amountDuePt !== r.after.amountDuePt && <>المطلوب: <s className="muted"><Money pt={r.before.amountDuePt} cur={false} /></s> ← <b><Money pt={r.after.amountDuePt} cur={false} /></b>. </>}{r.after?.reason && <>السبب: {r.after.reason}</>}</td></tr>
           ))}
         </tbody>
       </table></div>}

@@ -80,9 +80,11 @@ async function listen() {
         if (done) break;
         buf += new TextDecoder().decode(value);
         let m: RegExpExecArray | null;
-        while ((m = /event: seq\ndata: (\d+)\n\n/.exec(buf))) {
+        while ((m = /event: (\w+)\ndata: ([^\n]*)\n\n/.exec(buf))) {
           buf = buf.slice(m.index + m[0].length);
-          if (Number(m[1]) > getCursor()) { await pullNow(); invalidateAll(); }
+          // A ping for this user (started, repeated or ended): PingAlert reloads its list.
+          if (m[1] === "ping") { window.dispatchEvent(new Event("jc:ping")); continue; }
+          if (m[1] === "seq" && Number(m[2]) > getCursor()) { await pullNow(); invalidateAll(); }
         }
       }
     } catch (e) {

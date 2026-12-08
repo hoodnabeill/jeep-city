@@ -194,6 +194,10 @@
 /* ---------- Money ---------- */
 .money { font-family: var(--font-lat); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; white-space: nowrap; }
 .money__cur { font-family: var(--font-ar); font-size: 0.78em; color: var(--text-muted); margin-inline-start: 4px; font-weight: 600; }
+/* Hidden amount: its own eye shows just this one (10 s). Big enough to tap on a phone. */
+.money__eye { display: inline-grid; place-items: center; inline-size: 1.6em; block-size: 1.6em; min-inline-size: 24px; min-block-size: 24px; margin-inline-start: 4px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; vertical-align: middle; }
+.money__eye:hover, .money__eye:focus-visible { color: var(--text); background: var(--surface-sunken, rgba(0,0,0,.06)); }
+.money__eye svg { inline-size: 1em; block-size: 1em; }
 
 /* ---------- Plate (Egyptian private car) ---------- */
 .plate {

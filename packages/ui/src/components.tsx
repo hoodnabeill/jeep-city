@@ -3,7 +3,7 @@ import {
   type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes,
   type TextareaHTMLAttributes, type CSSProperties, type Ref,
 } from "react";
-import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, Info, TriangleAlert, X } from "lucide-react";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -42,16 +42,19 @@ export function cairoIso(iso: string) {
 }
 export function useFmt() {
   const { digits, hidden } = useDigits();
+  /** piasters → "13,000" or "1,250.50", always the real amount */
+  const ptReal = (pt: number) => {
+    const hasFrac = pt % 100 !== 0;
+    return new Intl.NumberFormat("en-US", { numberingSystem: digits, minimumFractionDigits: hasFrac ? 2 : 0, maximumFractionDigits: 2 }).format(pt / 100);
+  };
   return {
     hidden,
     n: (v: number, frac = 0) =>
       new Intl.NumberFormat("en-US", { numberingSystem: digits, minimumFractionDigits: frac, maximumFractionDigits: Math.max(frac, 3) }).format(v),
-    /** piasters → "13,000" or "1,250.50" */
-    pt: (pt: number) => {
-      if (hidden) return MONEY_MASK;
-      const hasFrac = pt % 100 !== 0;
-      return new Intl.NumberFormat("en-US", { numberingSystem: digits, minimumFractionDigits: hasFrac ? 2 : 0, maximumFractionDigits: 2 }).format(pt / 100);
-    },
+    /** piasters → "13,000", or the mask while money is hidden (screens) */
+    pt: (pt: number) => (hidden ? MONEY_MASK : ptReal(pt)),
+    /** For text that leaves the screen (WhatsApp to the customer): never masked. */
+    ptReal,
     /** ISO → 2026/10/28 */
     date: (iso: string) => localDigits(cairoIso(iso).slice(0, 10).replaceAll("-", "/"), digits),
     /** ISO → 10:30 ص */
@@ -211,9 +214,21 @@ export function Panel({ title, sub, icon, actions, children, footer, raised, flu
 /* ---------- Money, plate, avatar, kbd ---------- */
 export function Money({ pt, cur = true, className, strong }: { pt: number; cur?: boolean; className?: string; strong?: boolean }) {
   const f = useFmt();
+  const [peek, setPeek] = useState(false);
+  useEffect(() => {
+    if (!peek) return;
+    const t = setTimeout(() => setPeek(false), 10_000);
+    return () => clearTimeout(t);
+  }, [peek]);
+  const masked = f.hidden && !peek;
   return (
-    <span className={cx("money", className)} style={strong ? { fontWeight: 700 } : undefined}>
-      {f.pt(pt)}{cur && <span className="money__cur">ج.م</span>}
+    <span className={cx("money", masked && "money--hidden", className)} style={strong ? { fontWeight: 700 } : undefined}>
+      {masked ? MONEY_MASK : f.ptReal(pt)}{cur && <span className="money__cur">ج.م</span>}
+      {/* One amount at a time, like a password field's eye; it hides again after 10 seconds. */}
+      {masked && (
+        <button type="button" className="money__eye" aria-label="إظهار المبلغ ده" title="إظهار المبلغ ده"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setPeek(true); }}><Eye aria-hidden /></button>
+      )}
     </span>
   );
 }

@@ -98,15 +98,23 @@ export type PushResult = { id: string; status: "ok" | "rejected" | "retry"; http
 // Not stored, so the PC tries again: the server or the session had a temporary problem.
 const RETRYABLE = (code: number) => code === 401 || code === 429 || code >= 500;
 
-const streams = new Set<ServerResponse>();
+/** Open event streams and whose they are, so a ping reaches only its person. */
+const streams = new Map<ServerResponse, string>();
 let pending: NodeJS.Timeout | null = null;
 function announce(db: Db) {
   if (!streams.size || pending) return;
   pending = setTimeout(async () => {
     pending = null;
     const seq = await currentSeq(db).catch(() => null);
-    if (seq !== null) for (const s of streams) s.write(`event: seq\ndata: ${seq}\n\n`);
+    if (seq !== null) for (const s of streams.keys()) s.write(`event: seq\ndata: ${seq}\n\n`);
   }, 250);
+}
+
+/** Send one event to every open stream of one user (their PCs and phones). Returns how many streams got it. */
+export function tellUser(userId: string, event: string, data: unknown) {
+  let n = 0;
+  for (const [s, id] of streams) if (id === userId) { s.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); n++; }
+  return n;
 }
 
 export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
@@ -167,7 +175,7 @@ export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     const res = reply.raw;
     res.writeHead(200, { ...(reply.getHeaders() as OutgoingHttpHeaders), "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write(`event: seq\ndata: ${await currentSeq(db)}\n\n`);
-    streams.add(res);
+    streams.set(res, actorOf(req).id);
     const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
     req.raw.on("close", () => { clearInterval(ping); streams.delete(res); });
   });

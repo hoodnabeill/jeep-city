@@ -639,3 +639,35 @@ export const salesReturnLines = pgTable("sales_return_lines", {
   qtyMilli: bigint("qty_milli", { mode: "number" }).notNull(),
   valuePt: money("value_pt").notNull(),
 });
+
+/**
+ * A ping (تنبيه): someone with ping.send asks a staff member to do a job, and the server repeats the notification every
+ * `every_min` minutes until the person taps «تمام» (acked), the sender stops it, the job is seen done (register_car: the person
+ * opened a work order after the ping), or `max_sends` is reached. Not synced to devices; read online.
+ */
+export const pings = pgTable("pings", {
+  id: uuid("id").primaryKey(),
+  fromUserId: uuid("from_user_id").notNull().references(() => users.id),
+  toUserId: uuid("to_user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(), // register_car | custom
+  message: text("message").notNull(),
+  everyMin: integer("every_min").notNull(),
+  maxSends: integer("max_sends").notNull(),
+  sentCount: integer("sent_count").notNull().default(0),
+  lastSentAt: ts("last_sent_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  /** set once: acked (the person said done), stopped (sender), done (job seen), expired (max sends) */
+  endedAt: ts("ended_at"),
+  endReason: text("end_reason"),
+}, (t) => [index("pings_to_ix").on(t.toUserId, t.endedAt)]);
+
+/** One browser or home-screen app that agreed to get Web Push notifications for a user. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: uuid("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  endpoint: text("endpoint").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  deviceId: text("device_id"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("push_endpoint_uq").on(t.endpoint), index("push_user_ix").on(t.userId)]);

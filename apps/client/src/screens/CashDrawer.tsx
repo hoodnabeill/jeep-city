@@ -106,7 +106,7 @@ export function CashDrawer() {
           <div className="odo" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
             <div><span className="odo__label">المفروض</span><span className="odo__val"><Money pt={c.expectedPt} cur={false} /></span></div>
             <div><label className="odo__label" htmlFor="counted">العدّ الفعلي</label><input id="counted" className="input num" inputMode="decimal" value={counted} autoFocus placeholder="0" onChange={(e) => setCounted(e.target.value.replace(/[^\d.]/g, ""))} /></div>
-            <div><span className="odo__label">الفرق</span><span className="odo__val" style={{ color: diff === 0 ? "var(--ok)" : diff < 0 ? "var(--bad)" : "var(--warn)" }}>{counted ? `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${f.pt(Math.abs(diff))}` : "—"}</span></div>
+            <div><span className="odo__label">الفرق</span><span className="odo__val" style={{ color: diff === 0 ? "var(--ok)" : diff < 0 ? "var(--bad)" : "var(--warn)" }}>{counted ? <>{diff > 0 ? "+" : diff < 0 ? "−" : ""}<Money pt={Math.abs(diff)} cur={false} /></> : "—"}</span></div>
           </div>
           {counted && diff !== 0 && <Field label="سبب الفرق" required hint="يُسجل في سجل المراجعة باسمك."><Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder={diff < 0 ? "مثال: فكة ناقصة 100 جنيه" : "مثال: دفعة عميل لم تُسجل"} /></Field>}
           {counted && diff === 0 && <p style={{ color: "var(--ok)", fontWeight: 700 }}>الصندوق مطابق.</p>}

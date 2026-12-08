@@ -1,4 +1,4 @@
-import { Banknote, BarChart3, CarTaxiFront, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, Receipt, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Banknote, BarChart3, BellRing, CarTaxiFront, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, Receipt, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
 import { can, type Action, type PermissionHolder, type Section } from "@jc/core";
 
 export type NavItem = { to: string; label: string; icon: LucideIcon; perm?: Action; count?: true };
@@ -45,6 +45,7 @@ export const SECTIONS: AppSection[] = [
       { to: "/staff/salaries", label: "المرتبات", icon: Banknote, perm: "staff.manage" },
       { to: "/staff/money", label: "السلف والمصروفات", icon: HandCoins, perm: "staff.manage" },
       { to: "/staff/attendance", label: "الحضور والانصراف", icon: Fingerprint, perm: "staff.manage" },
+      { to: "/pings", label: "تنبيه الشغالين", icon: BellRing, perm: "ping.send" },
       { to: "/staff", label: "الموظفين", icon: Users, perm: "staff.manage" },
     ],
   },

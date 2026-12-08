@@ -42,6 +42,7 @@ export const PERMISSIONS = {
   "label.print": BOTH,
   "settings.manage": ADMIN,            // settings, users, technicians, devices, import, backups
   "audit.view": ADMIN,
+  "ping.send": ADMIN,                  // ping a staff member again and again until they do a job (register a car)
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Action = keyof typeof PERMISSIONS;
@@ -100,6 +101,7 @@ export const PERMISSION_INFO: Record<Exclude<Action, "session.use">, { section: 
   "partners.manage": { section: "accounts", label: "الشركاء: النسب والأرباح والمسحوبات" },
   "settings.manage": { section: "users", label: "الإعدادات والمستخدمين والأجهزة" },
   "audit.view": { section: "users", label: "سجل العمليات" },
+  "ping.send": { section: "staff", label: "تنبيه الموظفين بإشعار متكرر لحد ما يعملوا المطلوب" },
 };
 
 /** Arabic message shown when the server refuses an action. */

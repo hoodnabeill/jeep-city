@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { cairoDay } from "@jc/core";
 import { ArrowDown, ArrowUp, FileSpreadsheet, Printer, Table2, BarChart3 } from "lucide-react";
-import { Button, Input, MONEY_MASK, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
+import { Button, Input, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { useApi } from "../data/hooks";
 import { go, queryParam } from "../lib";
@@ -51,7 +51,7 @@ export function useCell() {
   const f = useFmt();
   return (c: ReportCol, v: unknown) => {
     if (v === null || v === undefined || v === "") return "—";
-    if (c.type === "money") return f.pt(Number(v));
+    if (c.type === "money") return <Money pt={Number(v)} cur={false} />;
     if (c.type === "qty") return f.n(Number(v) / 1000);
     if (c.type === "int") return f.n(Number(v));
     if (c.type === "date") return f.date(String(v));
@@ -188,7 +188,7 @@ const OUT_SECTION = "المصروفات والمدفوعات";
 function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
   const f = useFmt();
   /** Always two decimals and the currency, and never "-0". */
-  const money = (pt: number) => <span className="money">{f.hidden ? MONEY_MASK : f.n((pt || 0) / 100, 2)}<span className="money__cur">ج.م</span></span>;
+  const money = (pt: number) => <Money pt={pt || 0} />;
   const deduct = (item: string, sec: string) =>
     DEDUCT.has(item) || item.startsWith("رد فلوس لعميل") || (sec === OUT_SECTION && !item.startsWith("سداد من الموظفين")) || (!daily && sec === "المصروفات");
   const v = (item: string) => Number(r.rows.find((x) => x.item === item)?.amount ?? 0);
@@ -326,8 +326,8 @@ function SalesView({ r, prev, base, from, view, setView, hover, setHover, widen 
                       {hover === i && (
                         <div className="bar-tip">
                           <b>{DOW[new Date(`${d.date}T12:00:00Z`).getUTCDay()]} {f.date(d.date)}</b><br />
-                          {SERIES.map((x) => <span key={x.key} style={{ display: "flex", gap: 12, justifyContent: "space-between" }}><span><i style={{ width: 8, height: 8, background: x.color, display: "inline-block", marginInlineEnd: 6 }} />{x.label}</span><span className="num">{f.pt(d[x.key])}</span></span>)}
-                          <span style={{ display: "flex", gap: 12, justifyContent: "space-between", borderTop: "1px solid #444", marginTop: 4, paddingTop: 4 }}><span>الإجمالي ({f.n(d.count)} بيان)</span><b className="num">{f.pt(d.total)}</b></span>
+                          {SERIES.map((x) => <span key={x.key} style={{ display: "flex", gap: 12, justifyContent: "space-between" }}><span><i style={{ width: 8, height: 8, background: x.color, display: "inline-block", marginInlineEnd: 6 }} />{x.label}</span><span className="num"><Money pt={d[x.key]} cur={false} /></span></span>)}
+                          <span style={{ display: "flex", gap: 12, justifyContent: "space-between", borderTop: "1px solid #444", marginTop: 4, paddingTop: 4 }}><span>الإجمالي ({f.n(d.count)} بيان)</span><b className="num"><Money pt={d.total} cur={false} /></b></span>
                         </div>
                       )}
                     </div>

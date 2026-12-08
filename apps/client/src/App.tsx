@@ -11,6 +11,7 @@ import { PartnersScreen } from "./screens/Partners";
 import { StaffAttendance, StaffMoney, StaffPerformance } from "./screens/Staff";
 import { EmployeeFile, StaffEmployees } from "./screens/Employees";
 import { StaffSalaries } from "./screens/Salaries";
+import { PingsScreen } from "./screens/Pings";
 import { ActivityLog } from "./screens/ActivityLog";
 import { StockCounts } from "./screens/Counts";
 import { StockCountDetail } from "./screens/CountDetail";
@@ -66,6 +67,7 @@ const routes: Route[] = [
   { path: "/finance/daily", render: () => <Reports key="daily" fixed="daily" preset="day" />, perm: "report.view" },
   { path: "/finance/income", render: () => <Reports key="income" fixed="income" />, perm: "report.view" },
   { path: "/staff", render: () => <StaffEmployees />, perm: "staff.manage" },
+  { path: "/pings", render: () => <PingsScreen />, perm: "ping.send" },
   { path: "/staff/employee/:id", render: (p) => <EmployeeFile id={p.id} />, perm: "staff.manage" },
   { path: "/staff/salaries", render: () => <StaffSalaries />, perm: "staff.manage" },
   { path: "/staff/performance", render: () => <StaffPerformance />, perm: "staff.manage" },

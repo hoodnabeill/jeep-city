@@ -159,7 +159,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
     }
   }
   // An online-only write (approve a count, close the drawer...) reads what the server holds, so this user's waiting changes go first.
-  if (flushHook && !/^\/(sync|auth|numbers)/.test(path) && pending().some((m) => m.userId === currentUserId)) {
+  if (flushHook && !/^\/(sync|auth|numbers|pings|push)/.test(path) && pending().some((m) => m.userId === currentUserId)) {
     await flushHook(); await flushHook(); // the second one sends what was added while the first was running
     if (isOnline() && pending().some((m) => m.userId === currentUserId)) throw new ApiError(409, "waiting", "فيه تغييرات على الجهاز لسه مترفعتش. استنى لحد ما تترفع وجرب تاني.");
   }

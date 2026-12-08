@@ -127,6 +127,13 @@
       "when": 1796666262667,
       "tag": "0017_phase_k",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796765030445,
+      "tag": "0018_pings",
+      "breakpoints": true
     }
   ]
 }

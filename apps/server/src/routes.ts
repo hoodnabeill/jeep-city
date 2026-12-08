@@ -25,6 +25,7 @@ import { staffRoutes } from "./modules/staff";
 import { employeeRoutes } from "./modules/employees";
 import { countRoutes } from "./modules/counts";
 import { fileRoutes } from "./modules/files";
+import { pingRoutes } from "./modules/pings";
 import { Id } from "./http";
 
 const Issue = z.object({ variantId: z.uuid(), qtyMilli: z.number().int().positive(), reason: z.string().max(500).optional(), lineId: z.uuid().optional(), technicianId: z.uuid().optional() });
@@ -48,6 +49,7 @@ export function routes(app: FastifyInstance, db: Db, cfg: Config) {
   partnerRoutes(app, db, auth);
   staffRoutes(app, db, auth);
   employeeRoutes(app, db, auth);
+  pingRoutes(app, db, auth, cfg);
   countRoutes(app, db, auth);
   fileRoutes(app, db, cfg, auth);
 

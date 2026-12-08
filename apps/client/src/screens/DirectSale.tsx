@@ -97,7 +97,7 @@ export function DirectSale() {
             <div className="totals__due">
               <span className="totals__due-label"><span>المطلوب</span></span>
               <span className="totals__due-value"><Money pt={t.amountDuePt} /></span>
-              <span className="totals__words">{amountInWords(t.amountDuePt)}</span>
+              <span className="totals__words">{f.hidden ? "" : amountInWords(t.amountDuePt)}</span>
             </div>
             <div className="pay">
               <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => setMethodId(e.target.value)}>{(methods.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select></Field>

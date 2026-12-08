@@ -1163,3 +1163,20 @@ a.strip__cell:hover { background: var(--surface-hover); }
   :root[data-theme="dark"] .rail { border-inline-end: 1px solid var(--rail-line); }
   :root[data-theme="dark"] .label-40x30 { --text: #0B0B0B; --text-muted: #5C5A55; color: var(--text); } /* a paper label stays paper */
 }
+
+/* Pings (تنبيه الشغالين): the person's full-screen alert, the push offer strip, and the sender's people list. */
+.ping-alert { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(11, 11, 11, .72); }
+.ping-alert__card { width: min(440px, 100%); background: var(--surface); border-top: 6px solid var(--jc-yellow); padding: 28px 24px 24px; text-align: center; box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
+.ping-alert__card h2 { margin: 8px 0 4px; font-size: var(--fs-lg); }
+.ping-alert__msg { font-size: 1.25rem; font-weight: 800; line-height: 1.6; margin: 8px 0 12px; }
+.ping-alert__icon { width: 48px; height: 48px; color: var(--ink); background: var(--jc-yellow); padding: 10px; animation: ping-shake 1s var(--ease-out) infinite; }
+@keyframes ping-shake { 0%, 60%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(-12deg); } 20%, 40% { transform: rotate(12deg); } }
+@media (prefers-reduced-motion: reduce) { .ping-alert__icon { animation: none; } }
+.push-offer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px; background: var(--jc-yellow-tint); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.push-offer > svg { width: 18px; height: 18px; flex: none; }
+.push-offer > span { flex: 1 1 220px; }
+.ping-people { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ping-person { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); }
+.ping-person > div { flex: 1; min-width: 0; }
+.ping-person__how { display: flex; align-items: center; gap: 4px; font-size: var(--fs-xs); }
+.ping-person__how svg { width: 14px; height: 14px; flex: none; }

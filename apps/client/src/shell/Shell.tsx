@@ -3,7 +3,7 @@ import {
   ArrowRight, Bell, KeyRound, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
   Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard, Eye, EyeOff,
 } from "lucide-react";
-import { Avatar, Dialog, GRADE_LABEL, Kbd, useDigits, useFmt, When } from "@jc/ui";
+import { Avatar, Dialog, GRADE_LABEL, Kbd, Money, useDigits, useFmt, When } from "@jc/ui";
 import { api } from "../data/api";
 import { useApi, useLongStayDays, useSetting, qs } from "../data/hooks";
 import { dismissFailure, userName, variantInfo, type Mutation } from "../data/local";
@@ -14,6 +14,7 @@ import { daysIn, go, Link, readMem, setTheme, setUiScale, theme, THEMES, typingO
 import { can } from "@jc/core";
 import { activeNav, isNavRoot, navLabel, sectionOf, visibleNav, visibleSections, type NavItem } from "./sections";
 import { SearchTools } from "../screens/SearchTools";
+import { PingAlert } from "../screens/Pings";
 import { canListen } from "../device";
 
 /** Phone tables become cards: each cell carries its column name, shown as a small label (app.css). */
@@ -99,6 +100,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
             {visibleNav(section, user).map((n) => <Link key={n.to} to={n.to} aria-current={current === n.to ? "page" : undefined}>{n.label}</Link>)}
           </nav>
         )}
+        <PingAlert />
         <main className="page" id="main" ref={mainRef}>{children}</main>
       </div>
       {/* Phones: the four sections (same as the home tiles), with labels, at the bottom within thumb reach. */}
@@ -212,7 +214,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
                 {debtList.slice(0, 3).map((d) => (
                   <li key={d.id}><Link to={`/customers/${d.id}`} onClick={() => setMenu("")}>
                     <span className="alerts__tag bad">مديونية</span>
-                    <span><b>{d.name}</b><br /><span className="muted">{f.pt(d.balance)} ج.م متأخرة</span></span>
+                    <span><b>{d.name}</b><br /><span className="muted"><Money pt={d.balance} /> متأخرة</span></span>
                   </Link></li>
                 ))}
                 {lowList.slice(0, 5).map(({ item, variant }) => (

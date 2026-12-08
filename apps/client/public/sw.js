@@ -11,6 +11,25 @@ self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
+// Pings from the shop (التنبيهات): shown even when the app is closed. One notification per ping, replaced on each repeat.
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { /* not ours */ }
+  e.waitUntil(self.registration.showNotification(d.title || "Jeep City", {
+    body: d.body || "", tag: d.tag || "jc", renotify: true, requireInteraction: true,
+    icon: "/icon-192.png", badge: "/icon-192.png", data: { url: d.url || "/#/" }, vibrate: [300, 100, 300, 100, 300],
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "/#/";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => {
+    const c = cs[0];
+    if (c) return c.focus().then(() => c.navigate ? c.navigate(url) : undefined).catch(() => undefined);
+    return self.clients.openWindow(url);
+  }));
+});
+
 self.addEventListener("fetch", (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
