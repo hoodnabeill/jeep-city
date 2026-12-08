@@ -25,6 +25,8 @@ export type WorkOrderRow = {
 export type Line = {
   id: string; category: Category; itemId: string | null; variantId: string | null; code: string | null; name: string; grade: Grade | null; unit: string | null;
   qtyMilli: number; unitPricePt: number; technicianId: string | null; technician?: string | null; finishedAt: string | null;
+  /** «قطعة العميل»: the customer brought it; price 0, no stock (missing on lines saved before phase K) */
+  customerSupplied?: boolean;
 };
 export type Mark = { id: string; x: number; y: number; kind: "scratch" | "dent" | "damage"; note: string | null };
 export type Approval = { id: string; oldPt: number | null; newPt: number; approvedByName: string; method: string; approvedAt: string };
@@ -54,12 +56,12 @@ export type PaymentMethod = { id: string; label: string; needsReference: boolean
 
 export type Variant = { id: string; itemId: string; grade: Grade | null; sellPricePt?: number; barcode: string | null; minQtyMilli: number; active: boolean; qtyMilli: number; avgCostPt?: number };
 export type Item = {
-  id: string; code: string; nameAr: string; nameEn: string | null; type: Category; unit: string; location: string | null; notes: string | null; trackStock: boolean; active: boolean;
+  id: string; code: string; nameAr: string; nameEn: string | null; type: Category; unit: string; location: string | null; notes: string | null; trackStock: boolean; active: boolean; isService?: boolean;
   variants: Variant[];
 };
 export type Movement = { id: string; at: string; variantId: string; kind: string; qtyMilli: number; refType: string | null; reason: string | null; by: string | null; unitCostPt?: number };
 export type CatalogHit = {
-  variantId: string; itemId: string; code: string; name: string; nameEn: string | null; type: Category; unit: string; location: string | null; grade: Grade | null;
+  variantId: string; itemId: string; code: string; name: string; nameEn: string | null; type: Category; isService?: boolean; unit: string; location: string | null; grade: Grade | null;
   sellPricePt?: number; trackStock: boolean; qtyMilli: number; minQtyMilli: number; barcode: string | null;
 };
 export type Package = { id: string; name: string; lines: { variantId: string; qtyMilli: number }[] };

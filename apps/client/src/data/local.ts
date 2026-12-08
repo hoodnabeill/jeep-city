@@ -176,7 +176,7 @@ function catalog(q: string, kind?: string | null): CatalogHit[] {
     .filter(({ i, v }) => String(i.nameKey).includes(key) || String(i.code).toLowerCase().includes(text.toLowerCase()) || v.barcode === text || String(i.nameEn ?? "").toLowerCase().includes(text.toLowerCase()))
     .slice(0, 20)
     .map(({ i, v }) => ({
-      variantId: v.id, itemId: i.id, code: i.code, name: i.nameAr, nameEn: i.nameEn, type: i.type, unit: i.unit, location: i.location, grade: v.grade,
+      variantId: v.id, itemId: i.id, code: i.code, name: i.nameAr, nameEn: i.nameEn, type: i.type, isService: !!i.isService, unit: i.unit, location: i.location, grade: v.grade,
       sellPricePt: v.sellPricePt, trackStock: i.trackStock, qtyMilli: T("stockLevels").find((s) => s.variantId === v.id)?.qtyMilli ?? 0, minQtyMilli: v.minQtyMilli, barcode: v.barcode,
     }));
 }
@@ -364,8 +364,9 @@ export async function localWrite(method: string, path: string, body: any, userId
   }
   if ((m = path.match(/^\/work-orders\/([0-9a-f-]{36})\/lines$/)) && method === "POST") {
     body.id ??= uuidv7();
-    if (!body.variantId && body.name) { // free line (typed name and price)
-      T("docLines").push({ id: body.id, workOrderId: m[1], category: body.category, itemId: null, variantId: null, code: null, name: body.name, grade: null, unit: null, qtyMilli: body.qtyMilli, unitPricePt: body.unitPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
+    if (!body.variantId && body.name) { // free line (typed name and price), or «قطعة العميل» (price 0, as the server saves it)
+      const cust = !!body.customerSupplied;
+      T("docLines").push({ id: body.id, workOrderId: m[1], category: cust ? "part" : body.category, itemId: null, variantId: null, code: null, name: body.name, grade: null, unit: null, qtyMilli: body.qtyMilli, unitPricePt: cust ? 0 : body.unitPricePt, customerSupplied: cust, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
       await kvSet("mirror", mirror); changed();
       return { body, result: { lineId: body.id, lowStock: false, queued: true } };
     }
@@ -373,7 +374,7 @@ export async function localWrite(method: string, path: string, body: any, userId
     const it = v && T("items").find((x) => x.id === v.itemId);
     if (!v || !it) throw new Error("الصنف غير موجود في النسخة المحلية على هذا الجهاز.");
     if (v.sellPricePt == null) throw new Error("سعر الصنف مش موجود في نسخة الجهاز.");
-    T("docLines").push({ id: body.id, workOrderId: m[1], category: it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr, grade: v.grade, unit: it.unit, qtyMilli: body.qtyMilli, unitPricePt: v.sellPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
+    T("docLines").push({ id: body.id, workOrderId: m[1], category: it.isService && it.type === "labor" ? "service" : it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr, grade: v.grade, unit: it.unit, qtyMilli: body.qtyMilli, unitPricePt: v.sellPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
     const lvl = T("stockLevels").find((s) => s.variantId === v.id);
     if (lvl && it.trackStock) lvl.qtyMilli -= body.qtyMilli;
     await kvSet("mirror", mirror); changed();

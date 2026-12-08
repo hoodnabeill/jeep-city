@@ -10,28 +10,35 @@ import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, Link } from "../lib";
-import { EntryDialog, KIND, ltrMonths, NONE, submitWith, today, useBusy, type Kind } from "./StaffEntry";
+import { approverOf, EntryDialog, KIND, ltrMonths, methodOf, NONE, shown, sourceOf, submitWith, today, useBusy, type Kind } from "./StaffEntry";
 
 type Employee = {
   id: string; name: string; job: string | null; phone: string | null; hireDate: string | null; baseSalaryPt: number; notes: string | null; active: boolean; archivedAt: string | null;
   userId: string | null; username: string | null; technicianId: string | null; technicianName: string | null; technicianActive: boolean | null; owedPt: number;
 };
-type Ledger = { id: string; kind: "advance" | "debt" | "repayment"; amountPt: number; at: string; note: string | null; balancePt: number };
+/** Phase K: who approved a movement, how it was paid and whether it went through the drawer (null on old rows). */
+type PaidBy = { fromCash: boolean; approvedByName: string | null; paymentMethodId: string | null; paymentMethodLabel: string | null };
+type Ledger = { id: string; kind: "advance" | "debt" | "repayment"; amountPt: number; at: string; note: string | null; balancePt: number } & PaidBy;
 type Salary = { id: string; month: string; netPt: number; paidAt: string; fromCash: boolean; reversalOf: string | null; reversed: boolean };
 type Detail = Employee & { ledger: Ledger[]; salaries: Salary[] };
-type MonthEntry = { id: string; kind: Kind; employeeId: string; amountPt: number; at: string; fromCash: boolean; note: string | null };
+type MonthEntry = { id: string; kind: Kind; employeeId: string; amountPt: number; at: string; note: string | null } & PaidBy;
 
 const JOBS = ["مهندس", "فني", "كهربائي", "محاسب", "عامل"];
 const LEDGER_KIND = { advance: "سلفة", debt: "مديونية", repayment: "سداد" } as const;
 /** 2026-11 → 2026/11, like the dates on the page (a hyphenated month also flips after Arabic text). */
 const monthOf = (m: string) => m.replace("-", "/");
+/**
+ * The «بيشتغل على العربيات» switch: a linked technician that is on, or that is off only because the file is stopped or archived.
+ * shortcut: a stopped file whose switch was also turned off shows it on, and turning the file back on brings the technician back; upgrade with a stored flag if that bites.
+ */
+const worksOnCars = (e: Employee) => !!e.technicianId && (!!e.technicianActive || !e.active || !!e.archivedAt);
 
 /** Add or edit a file. Editing adds the active switch and the archive button. */
 function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: () => void; onSaved: (id?: string) => void }) {
   const run = useAction();
   const [d, setD] = useState({
     name: file?.name ?? "", job: file?.job ?? "", phone: file?.phone ?? "", hireDate: file?.hireDate ?? "",
-    base: file ? String(file.baseSalaryPt / 100) : "", notes: file?.notes ?? "", asTechnician: false, active: file?.active ?? true,
+    base: file ? String(file.baseSalaryPt / 100) : "", notes: file?.notes ?? "", asTechnician: file ? worksOnCars(file) : true, active: file?.active ?? true,
   });
   const [confirming, setConfirming] = useState(false);
   const [busy, once] = useBusy();
@@ -43,7 +50,8 @@ function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: ()
   async function save() {
     const body = {
       name: d.name.trim(), job: d.job.trim() || null, phone: d.phone.trim() || null, hireDate: d.hireDate || null, baseSalaryPt: basePt, notes: d.notes.trim() || null,
-      ...(d.asTechnician ? { asTechnician: true } : {}), ...(file ? { active: d.active } : {}),
+      // An edit sends the switch only when it changed, so turning a stopped file back on also brings its technician back.
+      ...(!file || d.asTechnician !== worksOnCars(file) ? { asTechnician: d.asTechnician } : {}), ...(file ? { active: d.active } : {}),
     };
     const r = await run(() => api<{ id: string }>(file ? `/employees/${file.id}` : "/employees", { method: file ? "PATCH" : "POST", body }), file ? "تم حفظ التعديل." : "تمت إضافة الموظف.");
     if (r) onSaved(r.id);
@@ -75,7 +83,7 @@ function EmployeeForm({ file, onClose, onSaved }: { file?: Employee; onClose: ()
         <Field label="تاريخ التعيين"><Input type="date" value={d.hireDate} onChange={(e) => set("hireDate", e.target.value)} /></Field>
         <Field label="المرتب الأساسي (شهري)"><Input num value={d.base} onChange={(e) => set("base", e.target.value)} /></Field>
         <Field label="ملاحظات"><Input value={d.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
-        {!file?.technicianId && <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.asTechnician} onChange={(v) => set("asTechnician", v)}>بيظهر كفني على أوامر الشغل</Switch></div>}
+        <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.asTechnician} onChange={(v) => set("asTechnician", v)}>بيشتغل على العربيات (يظهر في الفنيين)</Switch></div>
         {file && <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.active} onChange={(v) => set("active", v)}>{d.active ? "شغّال" : "موقوف (بيختفي من اختيار الفنيين على أوامر الشغل)"}</Switch></div>}
         {file && <p className="hint-line" style={{ gridColumn: "1 / -1" }}>تغيير المرتب الأساسي مش بيغيّر شهر اتقبض. التعديل بيتسجل في سجل العمليات.</p>}
       </form>
@@ -104,7 +112,7 @@ export function StaffEmployees() {
               const wa = e.phone ? whatsappLink(e.phone) : null;
               return (
                 <tr key={e.id} className="is-clickable" tabIndex={0} onClick={() => go(`/staff/employee/${e.id}`)} onKeyDown={(ev) => ev.key === "Enter" && go(`/staff/employee/${e.id}`)}>
-                  <td className="cell-main">{e.name}{!e.active && <> <Badge tone="outline">موقوف</Badge></>}{e.archivedAt && <> <Badge tone="outline">مؤرشف</Badge></>}</td>
+                  <td className="cell-main">{e.name}{e.technicianId && e.technicianActive && <> <Badge tone="neutral">فني</Badge></>}{!e.active && <> <Badge tone="outline">موقوف</Badge></>}{e.archivedAt && <> <Badge tone="outline">مؤرشف</Badge></>}</td>
                   {/* On a phone the job is a muted line under the name, not a labelled pair. */}
                   <td className={e.job ? "sub-sm" : "hide-sm"}>{e.job ?? NONE}</td>
                   {/* Empty phone, hire date and zero money hide on a phone card, so a person is name, phone and عليه. */}
@@ -148,7 +156,7 @@ export function EmployeeFile({ id }: { id: string }) {
         sub={<span className="row" style={{ gap: 8 }}>
           {e.job && <span>{e.job}</span>}
           {!e.active && <Badge tone="outline">موقوف</Badge>}{e.archivedAt && <Badge tone="outline">مؤرشف</Badge>}
-          {e.technicianId && <Badge tone="neutral">فني على أوامر الشغل</Badge>}
+          {e.technicianId && e.technicianActive && <Badge tone="neutral">فني على أوامر الشغل</Badge>}
           {e.username && <Badge tone="neutral">حساب دخول: {e.username}</Badge>}
         </span>}
         actions={<>
@@ -169,12 +177,14 @@ export function EmployeeFile({ id }: { id: string }) {
         <Panel title="كشف حساب المديونية" sub="السلف والمديونيات بتزوّد اللي عليه، والسداد بيقلّله." flush>
           {!e.ledger.length ? <EmptyState icon={<NotebookTabs />} title="مفيش سلف ولا مديونيات" /> : (
             <div className="table-wrap"><table className="table table--compact table--ledger">
-              <thead><tr><th>التاريخ</th><th>النوع</th><th>ملاحظة</th><th className="num">المبلغ</th><th className="num">الرصيد</th></tr></thead>
+              <thead><tr><th>التاريخ</th><th>النوع</th><th>ملاحظة</th><th className="num">المبلغ</th><th className="num">الرصيد</th><th>مين وافق</th><th>اتدفعت إزاي</th><th>منين</th></tr></thead>
               <tbody>{e.ledger.map((l, i) => (
                 <tr key={l.id}>
                   <td>{f.date(l.at)}</td><td>{LEDGER_KIND[l.kind]}</td><td className="note muted">{l.note && ltrMonths(l.note)}</td>
                   <td className="num"><span dir="ltr">{l.kind === "repayment" ? "−" : "+"}<Money pt={l.amountPt} cur={false} /></span></td>
                   <td className="num"><Money pt={l.balancePt} strong={i === e.ledger.length - 1} /></td>
+                  {/* After the figures, so a phone card keeps date|type and amount|balance in the same slots. */}
+                  {[approverOf(l), methodOf(l), sourceOf(l)].map((c, k) => <td key={k} className={shown(c)}>{c}</td>)}
                 </tr>
               ))}</tbody>
             </table></div>
@@ -184,11 +194,12 @@ export function EmployeeFile({ id }: { id: string }) {
         <Panel title="حركات الشهر" sub={<>الخصومات والحوافز والمصروفات في شهر <span className="num">{f.s(monthOf(month))}</span>. السلف والسداد في كشف المديونية.</>} flush>
           {!m.data ? <PageState loading={m.loading} error={m.error} onRetry={m.reload} /> : !moves.length ? <EmptyState icon={<ReceiptText />} title="مفيش خصومات ولا حوافز الشهر ده" /> : (
             <div className="table-wrap"><table className="table table--compact table--ledger">
-              <thead><tr><th>التاريخ</th><th>النوع</th><th>ملاحظة</th><th className="num">المبلغ</th><th>من الخزنة</th></tr></thead>
+              <thead><tr><th>التاريخ</th><th>النوع</th><th>ملاحظة</th><th className="num">المبلغ</th><th>مين وافق</th><th>اتدفعت إزاي</th><th>منين</th></tr></thead>
               <tbody>{moves.map((x) => (
                 <tr key={x.id}>
                   <td>{f.date(x.at)}</td><td>{KIND[x.kind]}</td><td className="note muted">{x.note && ltrMonths(x.note)}</td>
-                  <td className="num"><Money pt={x.amountPt} /></td><td>{x.fromCash ? "نعم" : "لا"}</td>
+                  <td className="num"><Money pt={x.amountPt} /></td>
+                  {[approverOf(x), methodOf(x), sourceOf(x)].map((c, k) => <td key={k} className={shown(c)}>{c}</td>)}
                 </tr>
               ))}</tbody>
             </table></div>

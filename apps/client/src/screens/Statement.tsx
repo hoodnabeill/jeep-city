@@ -36,6 +36,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const canEditSaved = useCan("statement.editSaved");
   const canCancel = useCan("statement.cancel");
   const vat = useSetting<Vat>("vat", NO_VAT);
+  const discCats = useSetting<Category[]>("discounts.categories", ["labor", "part"]);
   const f = useFmt();
   const toast = useToast();
   const run = useAction();
@@ -44,6 +45,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const [lines, setLines] = useState<Line[]>(saved?.lines ?? wo?.lines ?? []);
   const [dLabor, setDLabor] = useState<Disc>(fromDiscount(saved?.discounts.labor));
   const [dParts, setDParts] = useState<Disc>(fromDiscount(saved?.discounts.part));
+  const [dServices, setDServices] = useState<Disc>(fromDiscount(saved?.discounts.service));
   const [notDone, setNotDone] = useState(saved?.notDone ?? "");
   const netPaid = (() => {
     const m = new Map<string, { amount: number; reference: string }>();
@@ -62,9 +64,12 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const locked = !!saved && !editing;
   const cancelled = saved?.status === "cancelled";
   const discounts: Partial<Record<Category, Discount>> = {};
-  const dl = toDiscount(dLabor), dp = toDiscount(dParts);
+  const dl = toDiscount(dLabor), dp = toDiscount(dParts), ds = toDiscount(dServices);
   if (dl) discounts.labor = dl;
   if (dp) discounts.part = dp;
+  if (ds) discounts.service = ds;
+  // «الخدمات» shows only on statements that have service lines, so older ones look as before.
+  const hasServices = lines.some((l) => l.category === "service");
   const t = locked ? saved!.totals : totalsOf(lines, discounts, vat);
   const payPt = (p: PayRow) => toPt(p.amount) || 0;
   const isCredit = (id: string) => methods.find((m) => m.id === id)?.isCredit;
@@ -114,7 +119,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
     if (r) { setReasonOpen(false); setEditing(false); }
   };
 
-  useHotkey("s", save, [locked, busy, pays, lines, dLabor, dParts, notDone]);
+  useHotkey("s", save, [locked, busy, pays, lines, dLabor, dParts, dServices, notDone]);
   useHotkey("p", () => saved && go(`/print/statement/${saved.id}`), [saved?.id]);
 
   return (
@@ -174,6 +179,11 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
           <Panel title="قطع الغيار" sub="تشمل الزيوت والخامات المصروفة على السيارة" flush>
             <LinesTable kind="parts" lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
           </Panel>
+          {hasServices && (
+            <Panel title="الخدمات" sub="غسيل وشغل برا الورشة" flush>
+              <LinesTable kind="services" lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
+            </Panel>
+          )}
           {!saved && <p className="hint-line">لتعديل البنود ارجع إلى <Link to={`/work-orders/${wo!.id}`} className="link">أمر الشغل</Link>. البيان يأخذ البنود كما هي عند الحفظ.</p>}
 
           <Panel title="أعمال هامة لم تتم بالسيارة">
@@ -186,7 +196,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
             <div className="totals__title"><span>الإجماليات</span></div>
             {!locked && (
               <div className="totals__disc">
-                {([["خصم المصنعيات", dLabor, setDLabor], ["خصم قطع الغيار", dParts, setDParts]] as const).map(([label, d, set]) => (
+                {([["خصم المصنعيات", dLabor, setDLabor], ["خصم قطع الغيار", dParts, setDParts],
+                  ...(hasServices && (discCats.includes("service") || saved?.discounts.service) ? [["خصم الخدمات", dServices, setDServices] as const] : [])] as const).map(([label, d, set]) => (
                   <div className="totals__disc-row" key={label}>
                     <span>{label}</span>
                     <Segmented size="sm" label={`نوع ${label}`} value={d.mode} onChange={(m) => set({ ...d, mode: m })} options={[{ value: "amount", label: "مبلغ" }, { value: "pct", label: "%" }]} />
@@ -198,9 +209,11 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
             <div className="totals__rows">
               <Row label="إجمالي المصنعيات" pt={t.laborGrossPt} />
               <Row label="إجمالي قطع الغيار" pt={t.partsGrossPt} />
+              {hasServices && <Row label="إجمالي الخدمات" pt={t.servicesGrossPt ?? 0} />}
               <Row label="إجمالي خصم" pt={t.discountPt} sub />
               <Row label="صافي المصنعيات" pt={t.laborNetPt} rule />
               <Row label="صافي قطع الغيار" pt={t.partsNetPt} />
+              {hasServices && <Row label="صافي الخدمات" pt={t.servicesNetPt ?? 0} />}
               <Row label="صافي الزيوت" pt={t.oilsNetPt} />
               <Row label="إجمالي خامات" pt={t.materialsPt} />
               <Row label="إجمالي بيان" pt={t.statementGrossPt} strong rule />

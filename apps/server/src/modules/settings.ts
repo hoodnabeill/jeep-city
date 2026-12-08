@@ -10,7 +10,7 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   "shop.phones": [],
   "print.ack": "تم استلام السيارة بحالة جيدة و تم عمل الأصلاحات المطلوبة",
   "print.jobCardTerms": "",
-  "discounts.categories": ["labor", "part"],
+  "discounts.categories": ["labor", "part", "service"],
   "vat": { enabled: false, rateBp: {} },
   "session.idleMinutes": 15,
   "display.digits": "latn",

@@ -14,14 +14,17 @@ export const totalsOf = (lines: Pick<Line, "category" | "qtyMilli" | "unitPriceP
   computeTotals({ lines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined });
 
 const amountOf = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => Math.round((l.qtyMilli * l.unitPricePt) / 1000);
+/** «قطعة العميل»: the customer brought the part, only the labor on it is billed. */
+export const CustomerPartBadge = () => <Badge tone="outline">قطعة العميل</Badge>;
 type LinePatch = { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null; unitPricePt?: number };
 
 /** A job (عملية) = one labor line plus the parts issued after it; lines arrive in entry order. Parts issued before any labor form one loose job.
+ * A service line (washing, outside work) heads its own job like labor, so it never lands under a repair's parts and a washing-only order is not «قطع بدون مصنعية».
  * shortcut: no job id is stored on lines, so parts added after two labor lines in a row show under the second; store a job id if the shop needs exact grouping. */
 export type Job = { labor: Line | null; parts: Line[] };
 export const jobsOf = (lines: Line[]) => lines.reduce<Job[]>((jobs, l) => {
   const last = jobs[jobs.length - 1];
-  if (l.category === "labor") jobs.push({ labor: l, parts: [] });
+  if (l.category === "labor" || l.category === "service") jobs.push({ labor: l, parts: [] });
   else if (last) last.parts.push(l);
   else jobs.push({ labor: null, parts: [l] });
   return jobs;
@@ -36,6 +39,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
 }) {
   const f = useFmt();
   const { labor, parts } = job;
+  const service = labor?.category === "service";
   const jt = totalsOf(labor ? [labor, ...parts] : parts, {}, vat);
   const empty = !labor && !parts.length;
   const techName = (l: Line) => l.technician ?? technicians.find((t) => t.id === l.technicianId)?.name;
@@ -60,7 +64,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
   );
   const row = (l: Line, qtyLabel: string) => (
     <tr key={l.id}>
-      <td><span className="cell-main">{l.name}</span><span className="cell-sub"><span className="lat">{l.code}</span>{l.grade && <GradeBadge grade={l.grade} />}{l.category === "oil" ? " · زيت يباع باللتر" : ""}</span></td>
+      <td><span className="cell-main">{l.name}</span><span className="cell-sub"><span className="lat">{l.code}</span>{l.grade && <GradeBadge grade={l.grade} />}{l.customerSupplied && <CustomerPartBadge />}{l.category === "oil" ? " · زيت يباع باللتر" : ""}</span></td>
       <td data-label="الفني">
         {editable ? (
           <Select size="sm" className="tech-select" value={l.technicianId ?? ""} aria-label={`الفني على ${l.name}`} onChange={(e) => onChange(l, { technicianId: e.target.value || null })}>
@@ -70,7 +74,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
         ) : techName(l) ?? <span className="subtle">—</span>}
       </td>
       <td className="num" data-label={qtyLabel}>{editable ? <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} /> : <>{f.n(l.qtyMilli / 1000)} <span className="job__unit">{l.unit}</span></>}</td>
-      <td className="num" data-label="السعر">{editable && priceEditable ? <PriceInput key={l.unitPricePt} line={l} onCommit={(pt) => onChange(l, { unitPricePt: pt })} /> : <Money pt={l.unitPricePt} cur={false} />}</td>
+      <td className="num" data-label="السعر">{editable && priceEditable && !l.customerSupplied ? <PriceInput key={l.unitPricePt} line={l} onCommit={(pt) => onChange(l, { unitPricePt: pt })} /> : <Money pt={l.unitPricePt} cur={false} />}</td>
       <td className="num job__amt" data-label="القيمة"><Money pt={amountOf(l)} cur={false} /></td>
       {editable && <td><IconButton size="sm" label={`حذف ${l.name}`} className="row-del" onClick={() => onRemove(l)}><Trash2 /></IconButton></td>}
     </tr>
@@ -87,7 +91,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
       </summary>
       <div className="table-wrap">
         <table className="table lines job__table">
-          {section("المصنعية", "الوقت", labor ? [labor] : [])}
+          {service ? section("الخدمة", "الكمية", [labor!]) : section("المصنعية", "الوقت", labor ? [labor] : [])}
           {section(<>قطع الغيار <span>· إذن صرف</span></>, "الكمية", spares)}
           {section("الزيوت والخامات والرسوم", "الكمية", fluids)}
         </table>
@@ -113,13 +117,13 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
 }
 
 export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onChange, onRemove, issueMode }: {
-  kind: "labor" | "parts"; lines: Line[]; editable: boolean; technicians?: Technician[]; issueMode?: boolean;
+  kind: "labor" | "parts" | "services"; lines: Line[]; editable: boolean; technicians?: Technician[]; issueMode?: boolean;
   onAdd?: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>;
   onChange?: (line: Line, patch: { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null }) => void;
   onRemove?: (line: Line) => void;
 }) {
   const f = useFmt();
-  const rows = lines.filter((l) => (kind === "labor" ? l.category === "labor" : l.category !== "labor"));
+  const rows = lines.filter((l) => (kind === "labor" ? l.category === "labor" : kind === "services" ? l.category === "service" : l.category !== "labor" && l.category !== "service"));
   const sum = rows.reduce((a, l) => a + Math.round((l.qtyMilli * l.unitPricePt) / 1000), 0);
   return (
     <div className="table-wrap">
@@ -140,7 +144,7 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
           {rows.map((l) => (
             <tr key={l.id}>
               <td><span className="cell-main">{l.name}</span><span className="cell-sub"><span className="lat">{l.code}</span>{l.category === "oil" ? " · زيت يباع باللتر" : ""}</span></td>
-              {kind === "parts" && <td>{l.grade ? <GradeBadge grade={l.grade} /> : <span className="subtle">—</span>}</td>}
+              {kind === "parts" && <td>{l.grade ? <GradeBadge grade={l.grade} /> : l.customerSupplied ? <CustomerPartBadge /> : <span className="subtle">—</span>}</td>}
               <td className="num">
                 {editable && onChange ? (
                   <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} />
@@ -168,19 +172,19 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
           ))}
           {rows.length === 0 && (
             <tr><td colSpan={9} style={{ height: 72, textAlign: "center", color: "var(--text-muted)" }}>
-              {kind === "labor" ? "لا توجد مصنعيات بعد. اختر من المصنعيات السريعة أو اكتب اسم العملية بالأسفل." : "لم تُصرف قطع بعد. امسح باركود القطعة أو اكتب اسمها بالأسفل."}
+              {kind === "services" ? "لا توجد خدمات." : kind === "labor" ? "لا توجد مصنعيات بعد. اختر من المصنعيات السريعة أو اكتب اسم العملية بالأسفل." : "لم تُصرف قطع بعد. امسح باركود القطعة أو اكتب اسمها بالأسفل."}
             </td></tr>
           )}
         </tbody>
         {rows.length > 0 && (
           <tfoot><tr>
-            <td colSpan={kind === "parts" ? 4 : 3}>{kind === "labor" ? "إجمالي المصنعيات" : "إجمالي قطع الغيار والزيوت والخامات"}</td>
+            <td colSpan={kind === "parts" ? 4 : 3}>{kind === "labor" ? "إجمالي المصنعيات" : kind === "services" ? "إجمالي الخدمات" : "إجمالي قطع الغيار والزيوت والخامات"}</td>
             <td className="num"><Money pt={sum} cur={false} /></td>
-            <td colSpan={editable ? 3 : 2} />
+            <td colSpan={(editable ? 3 : 2) - (kind === "services" ? 1 : 0)} />
           </tr></tfoot>
         )}
       </table>
-      {editable && onAdd && <ItemPicker kind={kind} issueMode={issueMode} onPick={onAdd} />}
+      {editable && onAdd && <ItemPicker kind={kind === "parts" ? "parts" : "labor"} issueMode={issueMode} onPick={onAdd} />}
     </div>
   );
 }
@@ -213,16 +217,19 @@ export function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: 
 }
 
 /** Catalog search from the server; Enter adds the highlighted item (scanner-friendly).
- *  Labor not in the list: with `onFree` the typed name is added with a price typed next to it (Enter, price, Enter). */
-export function ItemPicker({ kind, onPick, issueMode, onFree }: {
+ *  Labor not in the list: with `onFree` the typed name is added with a price typed next to it (Enter, price, Enter).
+ *  Parts: with `onCustomer` the typed name can be added as «قطعة العميل» with a quantity and no price. */
+export function ItemPicker({ kind, onPick, issueMode, onFree, onCustomer }: {
   kind: "labor" | "parts"; onPick: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>; issueMode?: boolean;
   onFree?: (name: string, unitPricePt: number) => Promise<unknown>;
+  onCustomer?: (name: string, qtyMilli: number) => Promise<unknown>;
 }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [opts, setOpts] = useState<CatalogHit[]>([]);
   const [searched, setSearched] = useState("");
   const [price, setPrice] = useState("");
+  const [custQty, setCustQty] = useState("1");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const priceRef = useRef<HTMLInputElement>(null);
@@ -236,8 +243,8 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
     return () => { alive = false; clearTimeout(t); };
   }, [q, kind]);
   const name = q.trim().replace(/\s+/g, " ");
-  // Offered once the search for this text has answered and no labor has exactly this name.
-  const showNew = kind === "labor" && name.length >= 2 && searched === q.trim() && !opts.some((o) => o.name.trim() === name);
+  // Offered once the search for this text has answered and no labor has exactly this name; a customer part under any name.
+  const showNew = name.length >= 2 && searched === q.trim() && (kind === "labor" ? !opts.some((o) => o.name.trim() === name) : !!onCustomer);
   const open = opts.length > 0 || showNew;
   // The list opens below the field, or above it when there is more room there, and is as tall as that room:
   // typing an item name never needs the page scrolled (the add field often sits at the bottom of the screen).
@@ -264,6 +271,16 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
     await onFree(name, Math.round(egp * 100));
     setBusy(false);
     setQ(""); setOpts([]); setPrice("");
+    ref.current?.focus();
+  };
+
+  const addCustomer = async () => {
+    const q3 = toMilli(custQty);
+    if (!onCustomer || busy || !Number.isFinite(q3) || q3 <= 0) { priceRef.current?.focus(); return; }
+    setBusy(true);
+    await onCustomer(name, q3);
+    setBusy(false);
+    setQ(""); setOpts([]); setCustQty("1");
     ref.current?.focus();
   };
 
@@ -313,7 +330,16 @@ export function ItemPicker({ kind, onPick, issueMode, onFree }: {
                 </button>
               );
             })}
-            {showNew && (onFree ? (
+            {showNew && kind === "parts" && (
+              <div className="picker__free">
+                <span className="picker__name"><Plus aria-hidden size={15} /> قطعة العميل: «{name}» <span className="subtle">· من غير سعر ولا مخزن</span></span>
+                <input ref={priceRef} className="input num" inputMode="decimal" placeholder="الكمية" aria-label={`كمية قطعة العميل «${name}»`} value={custQty} disabled={busy}
+                  onChange={(e) => setCustQty(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustomer(); } if (e.key === "Escape") ref.current?.focus(); }} />
+                <Button size="sm" variant="primary" onClick={addCustomer} disabled={busy}>أضف</Button>
+              </div>
+            )}
+            {showNew && kind === "labor" && (onFree ? (
               <div className="picker__free">
                 <span className="picker__name"><Plus aria-hidden size={15} /> مصنعية جديدة: «{name}»</span>
                 <input ref={priceRef} className="input num" inputMode="decimal" placeholder="السعر بالجنيه" aria-label={`سعر مصنعية «${name}» بالجنيه`} value={price} disabled={busy}

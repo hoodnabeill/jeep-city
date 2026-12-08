@@ -2,13 +2,14 @@
  * ★ Statement (بيان عميل) totals — the ONE place these formulas live (PLAN §3).
  * Review with the accountant (Aslam). Change a rule here and in totals.test.ts, nowhere else.
  *
- * Categories c: labor (مصنعيات), part (قطع غيار), oil (زيوت), material (خامات), paint (بويات)
+ * Categories c: labor (مصنعيات), part (قطع غيار), oil (زيوت), material (خامات), paint (بويات), service (خدمات: washing, outside work)
  *
  *   line value      = round(qty × price)                      half-up to 1 piaster
  *   gross[c]        = Σ line values of category c             إجمالي المصنعيات / إجمالي قطع الغيار …
  *   discount[c]     = amount, or round(gross[c] × % ÷ 100); never more than gross[c], never negative
  *   net[c]          = gross[c] − discount[c]                  صافي المصنعيات / صافي قطع الغيار / صافي الزيوت
  *   tax[c]          = 0, unless VAT is on and the customer is not exempt: round(net[c] × rate[c])
+ *                     rate[service] falls back to rate[labor] when not set
  *   إجمالي بيان     = Σ gross[c]
  *   إجمالي خصم      = Σ discount[c]
  *   إجمالي خامات    = net[material]                           (D-09, open with Aslam)
@@ -19,7 +20,7 @@
  */
 import { lineValuePt, percentOf } from "./money";
 
-export const CATEGORIES = ["labor", "part", "oil", "material", "paint"] as const;
+export const CATEGORIES = ["labor", "part", "oil", "material", "paint", "service"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export type Discount = { mode: "amount"; valuePt: number } | { mode: "percent"; valueBp: number };
@@ -44,12 +45,14 @@ export type Totals = {
   partsNetPt: number;        // صافي قطع الغيار
   oilsNetPt: number;         // صافي الزيوت
   materialsPt: number;       // إجمالي خامات
+  servicesGrossPt: number;   // إجمالي الخدمات
+  servicesNetPt: number;     // صافي الخدمات
   statementGrossPt: number;  // إجمالي بيان
   taxPt: number;
   amountDuePt: number;       // أجمالي المطلوب
 };
 
-const zero = (): PerCat => ({ labor: 0, part: 0, oil: 0, material: 0, paint: 0 });
+const zero = (): PerCat => ({ labor: 0, part: 0, oil: 0, material: 0, paint: 0, service: 0 });
 
 export function discountPt(grossPt: number, d?: Discount): number {
   if (!d) return 0;
@@ -67,7 +70,7 @@ export function computeTotals(input: TotalsInput): Totals {
   for (const c of CATEGORIES) {
     discount[c] = discountPt(gross[c], input.discounts?.[c]);
     net[c] = gross[c] - discount[c];
-    const rate = input.vatBp?.[c] ?? 0;
+    const rate = (c === "service" ? input.vatBp?.service ?? input.vatBp?.labor : input.vatBp?.[c]) ?? 0;
     tax[c] = rate > 0 && !input.taxExempt ? percentOf(net[c], rate) : 0;
   }
   const sum = (r: PerCat) => CATEGORIES.reduce((a, c) => a + r[c], 0);
@@ -80,6 +83,8 @@ export function computeTotals(input: TotalsInput): Totals {
     partsNetPt: net.part,
     oilsNetPt: net.oil,
     materialsPt: net.material,
+    servicesGrossPt: gross.service,
+    servicesNetPt: net.service,
     statementGrossPt: sum(gross),
     taxPt: sum(tax),
     amountDuePt: sum(net) + sum(tax),

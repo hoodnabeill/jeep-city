@@ -39,7 +39,8 @@ describe("finance", () => {
     expect(find(daily.rows, "الربح", "صافي الربح")?.amount).toBe(sales.summary.profitPt);
     expect(find(income.rows, "النتيجة", "صافي الربح")?.amount).toBe(sales.summary.profitPt);
     expect(find(daily.rows, "التحصيل", "إجمالي اللي اتحصّل فعلًا")?.amount).toBe(egp(100));
-    expect(find(daily.rows, "المصروفات والمدفوعات", "مصروفات الموظفين")).toMatchObject({ count: 1, amount: egp(15) });
+    // Each staff line names its method and source (phase K); a body with no method counts as cash.
+    expect(find(daily.rows, "المصروفات والمدفوعات", "مصروفات الموظفين · كاش · من خزنة المحل")).toMatchObject({ count: 1, amount: egp(15) });
     expect(daily.rows.filter((r) => r.section === "المصروفات والمدفوعات" && /deduction|خصم/.test(r.item))).toEqual([]);
     expect(find(daily.rows, "الخزنة", "صافي حركة الخزنة")?.amount).toBe(egp(85));
     expect(find(income.rows, "المصروفات", "مصروفات الموظفين")?.amount).toBe(-egp(15));

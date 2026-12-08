@@ -194,7 +194,7 @@ function TextsSec({ s }: { s: Settings }) {
 
 function TaxSec({ s }: { s: Settings }) {
   const save = useSaveSettings();
-  const ALL: [Category, string][] = [["labor", "المصنعيات"], ["part", "قطع الغيار"], ["oil", "الزيوت"], ["material", "الخامات"], ["paint", "البويات"]];
+  const ALL: [Category, string][] = [["labor", "المصنعيات"], ["part", "قطع الغيار"], ["oil", "الزيوت"], ["material", "الخامات"], ["paint", "البويات"], ["service", "الخدمات"]];
   const [cats, setCats] = useState<Category[]>((s["discounts.categories"] as Category[]) ?? ["labor", "part"]);
   const vat0 = (s["vat"] as { enabled: boolean; rateBp: Partial<Record<Category, number>> }) ?? { enabled: false, rateBp: {} };
   const [vat, setVat] = useState(vat0);
@@ -211,6 +211,9 @@ function TaxSec({ s }: { s: Settings }) {
           {vat.enabled && (
             <div className="form-grid" style={{ ["--cols" as string]: 4 }}>
               {ALL.slice(0, 4).map(([c, l]) => <Field key={c} label={`نسبة ${l} %`}><Input num value={String((vat.rateBp[c] ?? 0) / 100)} onChange={(e) => setVat({ ...vat, rateBp: { ...vat.rateBp, [c]: Math.round(Number(e.target.value) * 100) } })} /></Field>)}
+              {/* Empty = the labor rate (core totals): a stored 0 would mean no VAT on services. */}
+              <Field label="نسبة الخدمات %" hint="فاضية = نفس نسبة المصنعيات"><Input num value={vat.rateBp.service == null ? "" : String(vat.rateBp.service / 100)} placeholder={String((vat.rateBp.labor ?? 0) / 100)}
+                onChange={(e) => { const { service: _, ...rest } = vat.rateBp; setVat({ ...vat, rateBp: e.target.value.trim() ? { ...rest, service: Math.round(Number(e.target.value) * 100) } : rest }); }} /></Field>
             </div>
           )}
         </div>

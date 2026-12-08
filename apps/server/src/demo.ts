@@ -41,7 +41,7 @@ const techs: { id: string; name: string }[] = await admin("GET", "/technicians")
 const tech = (n: string) => techs.find((t) => t.name === n)!.id;
 
 type V = { grade?: "original" | "copy" | "used"; price: number; min?: number; barcode?: string };
-const ITEMS: { code: string; name: string; en?: string; type: "part" | "oil" | "material" | "labor"; unit: string; loc?: string; track?: boolean; v: V[] }[] = [
+const ITEMS: { code: string; name: string; en?: string; type: "part" | "oil" | "material" | "labor"; unit: string; loc?: string; track?: boolean; service?: boolean; v: V[] }[] = [
   { code: "P-2201", name: "فلتر زيت", en: "Oil filter 68191349AA", type: "part", unit: "قطعة", loc: "A-03", v: [{ grade: "original", price: 850, min: 6, barcode: "JC000201" }, { grade: "copy", price: 420, min: 8, barcode: "JC000202" }] },
   { code: "P-2215", name: "جوان خرطوشة زيت", en: "Oil cooler gasket", type: "part", unit: "قطعة", loc: "A-07", v: [{ grade: "original", price: 1850, min: 4, barcode: "JC000215" }, { grade: "copy", price: 900, min: 4, barcode: "JC000216" }] },
   { code: "P-3104", name: "طقم تيل فرامل أمامي", en: "Front brake pads", type: "part", unit: "طقم", loc: "B-01", v: [{ grade: "original", price: 4800, min: 2, barcode: "JC000310" }, { grade: "copy", price: 2400, min: 3, barcode: "JC000311" }] },
@@ -54,6 +54,7 @@ const ITEMS: { code: string; name: string; en?: string; type: "part" | "oil" | "
   { code: "M-0101", name: "سائل مساحات", type: "material", unit: "عبوة", loc: "E-02", v: [{ price: 300, min: 10, barcode: "JC000101" }] },
   { code: "M-0140", name: "لحام", type: "material", unit: "خدمة", track: false, v: [{ price: 150 }] },
   { code: "L-1001", name: "صيانة دورية شاملة وكشف كمبيوتر", type: "labor", unit: "عملية", v: [{ price: 2500 }] },
+  { code: "L-1005", name: "غسيل عربية", type: "labor", unit: "عملية", service: true, v: [{ price: 250 }] },
   { code: "L-1010", name: "تغيير زيت وفلتر", type: "labor", unit: "عملية", v: [{ price: 350 }] },
   { code: "L-1022", name: "تغيير تيل فرامل أمامي", type: "labor", unit: "عملية", v: [{ price: 600 }] },
   { code: "L-1050", name: "كشف كمبيوتر", type: "labor", unit: "ساعة", v: [{ price: 500 }] },
@@ -61,7 +62,7 @@ const ITEMS: { code: string; name: string; en?: string; type: "part" | "oil" | "
   { code: "L-1102", name: "تغيير طنابير فرامل أمامي", type: "labor", unit: "عملية", v: [{ price: 800 }] },
 ];
 for (const it of ITEMS) await admin("POST", "/items", {
-  code: it.code, nameAr: it.name, nameEn: it.en ?? null, type: it.type, unit: it.unit, location: it.loc ?? null, trackStock: it.track,
+  code: it.code, nameAr: it.name, nameEn: it.en ?? null, type: it.type, unit: it.unit, location: it.loc ?? null, trackStock: it.track, isService: it.service,
   variants: it.v.map((v) => ({ grade: v.grade ?? null, sellPricePt: egp(v.price), minQtyMilli: qty(v.min ?? 0), barcode: v.barcode ?? null })),
 });
 const variant = async (barcodeOrCode: string) => (await admin("GET", `/catalog?q=${encodeURIComponent(barcodeOrCode)}`))[0].variantId as string;

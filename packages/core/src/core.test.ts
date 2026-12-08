@@ -83,6 +83,22 @@ describe("totals: discount and tax rules", () => {
   it("empty statement is zero", () => {
     expect(computeTotals({ lines: [] }).amountDuePt).toBe(0);
   });
+  it("services (washing, outside work) have their own bucket, not labor", () => {
+    const t = computeTotals({ lines: [...base, { category: "service", qtyMilli: qty(1), unitPricePt: egp(200) }], discounts: { service: { mode: "amount", valuePt: egp(50) } } });
+    expect(t.gross.service).toBe(egp(200));
+    expect(t.servicesGrossPt).toBe(egp(200));
+    expect(t.servicesNetPt).toBe(egp(150));
+    expect(t.laborGrossPt).toBe(egp(1000));
+    expect(t.statementGrossPt).toBe(818_666 + egp(200));
+    expect(t.amountDuePt).toBe(818_666 + egp(150));
+  });
+  it("VAT on services uses the labor rate unless a service rate is set", () => {
+    const lines: TotalsLine[] = [{ category: "service", qtyMilli: qty(1), unitPricePt: egp(100) }];
+    expect(computeTotals({ lines, vatBp: { labor: 1400 } }).tax.service).toBe(egp(14));
+    expect(computeTotals({ lines, vatBp: { labor: 1400, service: 500 } }).tax.service).toBe(egp(5));
+    expect(computeTotals({ lines, vatBp: { part: 1400 } }).taxPt).toBe(0);
+    expect(computeTotals({ lines: [{ category: "oil", qtyMilli: qty(1), unitPricePt: egp(100) }], vatBp: { labor: 1400 } }).taxPt).toBe(0);
+  });
 });
 
 describe("Arabic number to words", () => {

@@ -12,10 +12,10 @@ import { PageHead, PageState } from "../shell/Shell";
 import { useApi } from "../data/hooks";
 import { Link } from "../lib";
 import { Reports } from "./Reports";
-import { EntryDialog, KIND, ltrMonths, NONE, today, type Kind } from "./StaffEntry";
+import { approverOf, EntryDialog, KIND, ltrMonths, methodOf, NONE, shown, sourceOf, today, type Kind } from "./StaffEntry";
 
 type Person = { employeeId: string; userId: string | null; technicianId: string | null; name: string; role: string; active: boolean; owedPt: number; advancePt: number; debtPt: number; repaymentPt: number; expensePt: number; deductionPt: number; bonusPt: number };
-type Entry = { id: string; kind: Kind; person: string; employeeId: string; amountPt: number; at: string; fromCash: boolean; note: string | null };
+type Entry = { id: string; kind: Kind; person: string; employeeId: string; amountPt: number; at: string; fromCash: boolean; note: string | null; approvedByName: string | null; paymentMethodId: string | null; paymentMethodLabel: string | null };
 type StaffData = { month: string; people: Person[]; entries: Entry[] };
 
 const thisMonth = () => today().slice(0, 7);
@@ -65,10 +65,13 @@ export function StaffMoney() {
         <Panel title={<>حركات <span className="num">{f.s(month.replace("-", "/"))}</span></>} flush>
           {!s.data.entries.length ? <EmptyState icon={<ReceiptText />} title="مفيش حركات في الشهر ده" body="السلف والمديونيات والسداد والمصروفات والخصومات والحوافز بتظهر هنا أول ما تتسجل." /> : (
             <div className="table-wrap"><table className="table table--compact">
-              <thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>من الخزنة</th><th>ملاحظة</th><th className="num">المبلغ</th></tr></thead>
-              <tbody>{s.data.entries.map((e) => (
-                <tr key={e.id}><td>{f.date(e.at)}</td><td className="cell-main">{e.person}</td><td>{KIND[e.kind]}</td><td>{e.fromCash ? "نعم" : "لا"}</td><td className="muted">{e.note && ltrMonths(e.note)}</td><td className="num"><Money pt={e.amountPt} /></td></tr>
-              ))}</tbody>
+              <thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>مين وافق</th><th>اتدفعت إزاي</th><th>منين</th><th>ملاحظة</th><th className="num">المبلغ</th></tr></thead>
+              <tbody>{s.data.entries.map((e) => {
+                const cells = [approverOf(e), methodOf(e), sourceOf(e)];
+                return (
+                  <tr key={e.id}><td>{f.date(e.at)}</td><td className="cell-main">{e.person}</td><td>{KIND[e.kind]}</td>{cells.map((c, i) => <td key={i} className={shown(c)}>{c}</td>)}<td className="muted">{e.note && ltrMonths(e.note)}</td><td className="num"><Money pt={e.amountPt} /></td></tr>
+                );
+              })}</tbody>
             </table></div>
           )}
         </Panel>

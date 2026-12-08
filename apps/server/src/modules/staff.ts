@@ -10,7 +10,7 @@ import { cairoDay, salaryLine, suggestedAdvance, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { cashMovements, employees, salaryPayments, staffEntries } from "../db/schema";
+import { cashMovements, employees, paymentMethods, salaryPayments, staffEntries, users } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { Id, int } from "../http";
 import { findEmployee, oneOf, owed } from "./employees";
@@ -93,10 +93,13 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       group by p.id
       order by p.active desc, role, p.name`);
     const entries = await rows(db, sql`
-      select e.id, e.kind, p.name as person, e.employee_id as "employeeId", e.amount_pt as "amountPt", e.at, e.from_cash as "fromCash", e.note
-        from staff_entries e left join employees p on p.id = e.employee_id where ${inMonth("e.at")}
+      select e.id, e.kind, p.name as person, e.employee_id as "employeeId", e.amount_pt as "amountPt", e.at, e.from_cash as "fromCash", e.note,
+          u.display_name as "approvedByName", e.payment_method_id as "paymentMethodId", m.label as "paymentMethodLabel"
+        from staff_entries e left join employees p on p.id = e.employee_id
+          left join users u on u.id = e.approved_by left join payment_methods m on m.id = e.payment_method_id
+        where ${inMonth("e.at")}
       union all
-      select b.id, 'bonus', p.name, b.employee_id, b.amount_pt, b.given_at, false, b.reason
+      select b.id, 'bonus', p.name, b.employee_id, b.amount_pt, b.given_at, false, b.reason, null, null, null
         from bonuses b left join employees p on p.id = b.employee_id where ${inMonth("b.given_at")}
       order by at desc`);
     const num = ["owedPt", "advancePt", "debtPt", "repaymentPt", "expensePt", "deductionPt", "bonusPt", "amountPt"];
@@ -108,6 +111,8 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const e = z.object({
       id: z.uuid().optional(), employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), kind: z.enum(STAFF_KINDS),
       amountPt: int.positive(), at: z.iso.date().optional(), fromCash: z.boolean().default(false), note: z.string().trim().max(300).optional(),
+      /** Who approved it (default: whoever records it) and how it was paid (money kinds only, default cash). */
+      approvedById: z.uuid().optional(), paymentMethodId: z.string().min(1).max(40).optional(),
     }).refine(oneOf, "اختار موظف واحد.").parse(req.body);
     const actor = actorOf(req);
     const id = e.id ?? uuidv7();
@@ -116,8 +121,21 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const person = await findEmployee(tx, e);
       const cash = e.fromCash ? CASH[e.kind] : undefined;
       if (e.fromCash && !cash) throw new AppError(422, "no_cash", e.kind === "deduction" ? "الخصم مش بيطلع من الخزنة. سجّله من غير الخزنة." : "المديونية مش بتطلع من الخزنة. سجّلها من غير الخزنة.");
+      // Only a sent approver or method is checked: an old or queued body (none of them) saves exactly as before, as cash by the actor.
+      if (e.approvedById && e.approvedById !== actor.id) {
+        const [u] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, e.approvedById), eq(users.active, true), isNull(users.archivedAt)));
+        if (!u) throw new AppError(422, "bad_approver", "اللي وافق لازم يكون مستخدم شغّال.");
+      }
+      const money = !!CASH[e.kind]; // debt and deduction move no money: no method
+      let method: string | null = money ? "cash" : null;
+      if (money && e.paymentMethodId) {
+        const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, e.paymentMethodId));
+        if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "طريقة الدفع دي مش متاحة.");
+        if (cash && !m.isCash) throw new AppError(422, "not_cash", `${m.label} مش بيعدّي على خزنة المحل. اختار «من برا الخزنة» أو كاش.`);
+        method = m.id;
+      }
       const at = e.at ? new Date(`${e.at}T12:00:00+02:00`) : new Date();
-      await tx.insert(staffEntries).values({ id, employeeId: person.id, userId: person.userId, technicianId: person.technicianId, kind: e.kind, amountPt: e.amountPt, at, fromCash: !!cash, note: e.note ?? null, createdBy: actor.id });
+      await tx.insert(staffEntries).values({ id, employeeId: person.id, userId: person.userId, technicianId: person.technicianId, kind: e.kind, amountPt: e.amountPt, at, fromCash: !!cash, note: e.note ?? null, approvedBy: e.approvedById ?? actor.id, paymentMethodId: method, createdBy: actor.id });
       if (cash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: cash.sign * e.amountPt, kind: cash.kind, refType: "staff_entry", refId: id, note: `${KIND_LABEL[e.kind]}: ${person.name}`, movedAt: at, createdBy: actor.id });
       await audit(tx, actor, `staff.${e.kind}`, "staff_entry", id, null, e);
       return { id };

@@ -14,7 +14,7 @@ import {
 import { getSetting } from "./settings";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
-import { move } from "./stock";
+import { lineCategory, move } from "./stock";
 import { int } from "../http";
 
 const DiscountIn = z.discriminatedUnion("mode", [
@@ -163,6 +163,8 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
           await tx.update(docLines).set({ archivedAt: new Date(), stockQtyMilli: 0, updatedAt: new Date() }).where(eq(docLines.id, line.id));
           continue;
         }
+        // The customer brought the part: only its labor is billed, so its price stays 0.
+        if (line.customerSupplied && le.unitPricePt) throw new AppError(422, "customer_part_price", "قطعة العميل سعرها صفر دايمًا. الشغل عليها بيتحسب في المصنعية.");
         const qty = le.qtyMilli ?? line.qtyMilli;
         if (line.stockQtyMilli && line.variantId && qty !== line.stockQtyMilli)
           await move(tx, actor, { variantId: line.variantId, qtyMilli: line.stockQtyMilli - qty, kind: "statement_edit", ...ref });
@@ -174,7 +176,7 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
         const [it] = await tx.select().from(items).where(eq(items.id, v.itemId));
         const id = uuidv7();
         await tx.insert(docLines).values({
-          id, workOrderId: st.workOrderId, statementId: st.id, category: it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr,
+          id, workOrderId: st.workOrderId, statementId: st.id, category: lineCategory(it), itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr,
           grade: v.grade, unit: it.unit, qtyMilli: le.qtyMilli, unitPricePt: le.unitPricePt ?? v.sellPricePt, stockQtyMilli: it.trackStock ? le.qtyMilli : 0, createdBy: actor.id,
         });
         if (it.trackStock) await move(tx, actor, { variantId: v.id, qtyMilli: -le.qtyMilli, kind: "statement_edit", ...ref });

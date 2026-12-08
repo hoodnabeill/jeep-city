@@ -15,6 +15,7 @@ const PAYMENT_METHODS = [
   { id: "vodafone_cash", label: "فودافون كاش", needsReference: true, isCredit: false, isCash: false, sort: 3 },
   { id: "card", label: "فيزا", needsReference: true, isCredit: false, isCash: false, sort: 4 },
   { id: "credit", label: "آجل", needsReference: false, isCredit: true, isCash: false, sort: 5 },
+  { id: "bank_transfer", label: "تحويل بنكي", needsReference: true, isCredit: false, isCash: false, sort: 6 },
 ];
 
 // D-69: colors from the shop's description; no taxi type. Government and military styles wait for confirmation.

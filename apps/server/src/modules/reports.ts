@@ -64,16 +64,16 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     async run(db, from, to) {
       const net = (c: string) => sql.raw(`coalesce((s.totals->'net'->>'${c}')::bigint, 0)`);
       const rs = await rows(db, sql`select s.statement_date as date, count(*)::int as count,
-          sum(${net("labor")}) as labor, sum(${net("part")}) as parts, sum(${net("oil")}) as oils, sum(${net("material")} + ${net("paint")}) as materials,
+          sum(${net("labor")}) as labor, sum(${net("part")}) as parts, sum(${net("oil")}) as oils, sum(${net("material")} + ${net("paint")}) as materials, sum(${net("service")}) as services,
           sum(coalesce((s.totals->>'discountPt')::bigint, 0)) as discount, sum(coalesce((s.totals->>'taxPt')::bigint, 0)) as tax, sum(s.amount_due_pt) as total
         from statements s where ${finalIn(from, to)} group by s.statement_date order by s.statement_date`);
       const summary = await profitSummary(db, from, to);
       return {
-        rows: rs, summary, totals: sum(rs, ["count", "labor", "parts", "oils", "materials", "discount", "tax", "total"]),
+        rows: rs, summary, totals: sum(rs, ["count", "labor", "parts", "oils", "materials", "services", "discount", "tax", "total"]),
         columns: [
           { key: "date", label: "اليوم", type: "date" }, { key: "count", label: "بيانات", type: "int" }, { key: "labor", label: "المصنعيات", type: "money" },
           { key: "parts", label: "قطع الغيار", type: "money" }, { key: "oils", label: "الزيوت", type: "money" }, { key: "materials", label: "الخامات", type: "money" },
-          { key: "discount", label: "الخصم", type: "money" }, { key: "tax", label: "الضريبة", type: "money" }, { key: "total", label: "الإجمالي", type: "money" },
+          { key: "services", label: "الخدمات", type: "money" }, { key: "discount", label: "الخصم", type: "money" }, { key: "tax", label: "الضريبة", type: "money" }, { key: "total", label: "الإجمالي", type: "money" },
         ],
         note: summary.byteSalesPt ? "الربح محسوب على بيانات النظام الجديد فقط؛ بيانات بايت بلا تكلفة." : undefined,
       };
@@ -90,12 +90,12 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       const net = (c: string) => sql.raw(`coalesce((s.totals->'net'->>'${c}')::bigint, 0)`);
 
       const s = await one(sql`select count(*) as n, sum(s.amount_due_pt) as total, sum(${net("labor")}) as labor, sum(${net("part")}) as part, sum(${net("oil")}) as oil,
-          sum(${net("material")} + ${net("paint")}) as material, sum(coalesce((s.totals->>'discountPt')::bigint, 0)) as discount, sum(coalesce((s.totals->>'taxPt')::bigint, 0)) as tax
+          sum(${net("material")} + ${net("paint")}) as material, sum(${net("service")}) as service, sum(coalesce((s.totals->>'discountPt')::bigint, 0)) as discount, sum(coalesce((s.totals->>'taxPt')::bigint, 0)) as tax
         from statements s where ${finalIn(from, to)}`);
       const cancelled = await one(sql`select count(*) as n, sum(s.amount_due_pt) as total from statements s where s.status = 'cancelled' and s.statement_date between ${from} and ${to}`);
       const ret = await one(sql`select count(*) as n, sum(r.total_pt) as total from sales_returns r where ${inRange(sql`r.created_at`)}`);
       add("المبيعات", "البيانات والبيع المباشر", s.total, s.n);
-      add("المبيعات", "المصنعيات", s.labor); add("المبيعات", "قطع الغيار", s.part); add("المبيعات", "الزيوت", s.oil); add("المبيعات", "الخامات والدهان", s.material);
+      add("المبيعات", "المصنعيات", s.labor); add("المبيعات", "قطع الغيار", s.part); add("المبيعات", "الزيوت", s.oil); add("المبيعات", "الخامات والدهان", s.material); add("المبيعات", "الخدمات", s.service);
       add("المبيعات", "الخصومات", s.discount); add("المبيعات", "الضريبة", s.tax);
       if (ret.n) add("المبيعات", "مرتجعات المبيعات", ret.total, ret.n);
       if (cancelled.n) add("المبيعات", "بيانات اتلغت", cancelled.total, cancelled.n);
@@ -112,13 +112,20 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       add("التحصيل", "إجمالي اللي اتحصّل فعلًا", collected);
 
       const OUT = "المصروفات والمدفوعات";
-      for (const e of await rows(db, sql`select ec.name, count(*)::int as n, sum(e.amount_pt) as total from expenses e join expense_categories ec on ec.id = e.category_id
-          where ${inRange(sql`e.spent_at`)} group by ec.name order by total desc`)) add(OUT, `مصروفات · ${e.name}`, Number(e.total), Number(e.n));
+      // Each line names how it was paid and where from (phase K): «… · فودافون كاش · من برا الخزنة». An old row has no method, only its source.
+      const paid = (method: unknown, fromCash: unknown) => [method, fromCash ? "من خزنة المحل" : "من برا الخزنة"].filter(Boolean).join(" · ");
+      for (const e of await rows(db, sql`select ec.name, pm.label as method, e.from_cash, count(*)::int as n, sum(e.amount_pt) as total from expenses e join expense_categories ec on ec.id = e.category_id
+          left join payment_methods pm on pm.id = e.payment_method_id
+          where ${inRange(sql`e.spent_at`)} group by ec.name, pm.label, e.from_cash order by total desc`)) add(OUT, `مصروفات · ${e.name} · ${paid(e.method, e.from_cash)}`, Number(e.total), Number(e.n));
       // A deduction (خصم) never leaves the drawer: it only lowers a salary, so it is not an outflow.
       // The repayment or debt a salary wrote (salary_id) is part of «المرتبات» below, not a separate staff line.
       const STAFF: Record<string, string> = { expense: "مصروفات الموظفين", advance: "سلف الموظفين", debt: "مديونيات على الموظفين", repayment: "سداد من الموظفين" };
-      for (const e of await rows(db, sql`select se.kind, count(*)::int as n, sum(se.amount_pt) as total from staff_entries se where se.kind <> 'deduction' and se.salary_id is null and ${inRange(sql`se.at`)} group by se.kind`))
-        add(OUT, STAFF[String(e.kind)] ?? String(e.kind), Number(e.total), Number(e.n));
+      for (const e of await rows(db, sql`select se.kind, pm.label as method, se.from_cash, count(*)::int as n, sum(se.amount_pt) as total from staff_entries se
+          left join payment_methods pm on pm.id = se.payment_method_id
+          where se.kind <> 'deduction' and se.salary_id is null and ${inRange(sql`se.at`)} group by se.kind, pm.label, se.from_cash order by se.kind, total desc`)) {
+        const label = STAFF[String(e.kind)] ?? String(e.kind);
+        add(OUT, e.kind === "debt" ? label : `${label} · ${paid(e.method, e.from_cash)}`, Number(e.total), Number(e.n)); // a debt moves no money
+      }
       // Net salaries paid (a cancel counts minus one, with its negative net).
       const sal = await one(sql`select count(*) filter (where sp.reversal_of is null) - count(*) filter (where sp.reversal_of is not null) as n, sum(sp.net_pt) as total
         from salary_payments sp where ${inRange(sql`sp.paid_at`)}`);
@@ -172,7 +179,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     /** Profit and loss for the period, the same numbers as profitSummary laid out as an income statement (new-system statements only). */
     async run(db, from, to) {
       const net = (c: string) => sql.raw(`coalesce((s.totals->'net'->>'${c}')::bigint, 0)`);
-      const [r] = await rows(db, sql`select sum(${net("labor")}) as labor, sum(${net("part")}) as part, sum(${net("oil")}) as oil, sum(${net("material")} + ${net("paint")}) as material
+      const [r] = await rows(db, sql`select sum(${net("labor")}) as labor, sum(${net("part")}) as part, sum(${net("oil")}) as oil, sum(${net("material")} + ${net("paint")}) as material, sum(${net("service")}) as service
         from statements s where ${finalIn(from, to)} and s.kind <> 'byte'`);
       const n = (v: unknown) => Number(v ?? 0);
       const p = await profitSummary(db, from, to);
@@ -183,7 +190,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       const staffExp = exp.reduce((a, e) => a - n(e.total), p.expensesPt) - salaries;
       const out: { section: string; item: string; amount: number }[] = [];
       const add = (section: string, item: string, amount: number) => out.push({ section, item, amount });
-      add("الإيرادات", "المصنعيات", n(r?.labor)); add("الإيرادات", "قطع الغيار", n(r?.part)); add("الإيرادات", "الزيوت", n(r?.oil)); add("الإيرادات", "الخامات والدهان", n(r?.material));
+      add("الإيرادات", "المصنعيات", n(r?.labor)); add("الإيرادات", "قطع الغيار", n(r?.part)); add("الإيرادات", "الزيوت", n(r?.oil)); add("الإيرادات", "الخامات والدهان", n(r?.material)); add("الإيرادات", "الخدمات", n(r?.service));
       add("الإيرادات", "ناقص: مرتجعات المبيعات", -p.returnsPt);
       const revenue = p.newSalesPt - p.taxPt - p.returnsPt;
       add("الإيرادات", "صافي الإيرادات", revenue);
@@ -208,7 +215,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     async run(db, from, to) {
       const rs = await rows(db, sql`select max(l.name) as name, max(l.code) as code, sum(l.qty_milli) as qty, sum(l.qty_milli * l.unit_price_pt / 1000) as value, count(distinct s.id)::int as statements
         from doc_lines l join statements s on s.id = l.statement_id
-        where ${finalIn(from, to)} and l.archived_at is null and l.category <> 'labor'
+        where ${finalIn(from, to)} and l.archived_at is null and l.category not in ('labor', 'service')
         group by coalesce(l.variant_id::text, l.name) order by value desc limit 200`);
       return { rows: rs, totals: sum(rs, ["value"]), columns: [
         { key: "name", label: "الصنف", type: "text" }, { key: "code", label: "الكود", type: "text" }, { key: "qty", label: "الكمية", type: "qty" },
@@ -317,19 +324,20 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
             (select count(*) from delivered x ${assigned(sql`p.pid`)})::int as delivered,
             (select coalesce(sum((x.totals->'net'->>'labor')::bigint), 0) from delivered x ${assigned(sql`p.pid`)}) as labor,
             (select coalesce(sum(coalesce((x.totals->'net'->>'part')::bigint, 0) + coalesce((x.totals->'net'->>'oil')::bigint, 0)), 0) from delivered x ${assigned(sql`p.pid`)}) as parts,
+            (select coalesce(sum((x.totals->'net'->>'service')::bigint), 0) from delivered x ${assigned(sql`p.pid`)}) as services,
             (select round(avg(x.days)) from delivered x ${assigned(sql`p.pid`)})::int as days,
             (select coalesce(sum(b.amount_pt), 0) from bonuses b where (b.user_id = p.uid or b.technician_id = p.tid) and ${day(sql`b.given_at`)} between ${from}::date and ${to}::date) as bonuses
           from people p
         ) r where r.cars > 0 or r.delivered > 0 or r.bonuses > 0
         order by r.delivered desc, r.cars desc, r.name`);
       return {
-        rows: rs, totals: sum(rs, ["labor", "parts", "bonuses"]),
+        rows: rs, totals: sum(rs, ["labor", "parts", "services", "bonuses"]),
         note: "العربية اللي عليها أكتر من فني بتتحسب لكل واحد فيهم. المصنعيات وقطع الغيار من بيانات العربيات اللي اتسلمت في الفترة.",
         columns: [
           { key: "name", label: "الاسم", type: "text" }, { key: "role", label: "الصفة", type: "text" },
           { key: "cars", label: "عربيات استلمها", type: "int" }, { key: "delivered", label: "عربيات اتسلمت", type: "int" },
           { key: "comebacks", label: "رجعت تاني", type: "int" }, { key: "days", label: "متوسط أيام في الورشة", type: "int" },
-          { key: "labor", label: "المصنعيات", type: "money" }, { key: "parts", label: "قطع الغيار والزيوت", type: "money" }, { key: "bonuses", label: "المكافآت", type: "money" },
+          { key: "labor", label: "المصنعيات", type: "money" }, { key: "parts", label: "قطع الغيار والزيوت", type: "money" }, { key: "services", label: "الخدمات", type: "money" }, { key: "bonuses", label: "المكافآت", type: "money" },
         ],
       };
     },

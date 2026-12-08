@@ -50,7 +50,10 @@ const FILE = sql`
 const Fields = z.object({
   name: z.string().trim().min(2).max(80), job: opt(40), phone: opt(30), hireDate: z.iso.date().nullable().optional(),
   baseSalaryPt: int.nonnegative(), notes: opt(500), userId: z.uuid().nullable().optional(), technicianId: z.uuid().nullable().optional(),
-  /** Shows on work orders as a technician: makes and links a technician when the file has none. */
+  /**
+   * Works on cars (shows on the work-order pickers): true makes and links a technician when the file has none, or switches
+   * the linked one back on; false switches it off and keeps the link, so old work orders keep his name.
+   */
   asTechnician: z.boolean().optional(),
 });
 
@@ -85,8 +88,9 @@ export function employeeRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     if (!file) throw notFound("الموظف");
     const ledger = await rows(db, sql`
       select s.id, s.kind, s.amount_pt as "amountPt", s.at, s.from_cash as "fromCash", s.note, s.salary_id as "salaryId",
+        u.display_name as "approvedByName", s.payment_method_id as "paymentMethodId", m.label as "paymentMethodLabel",
         sum(${owed("s")}) over (order by s.at, s.id) as "balancePt"
-      from staff_entries s where s.employee_id = ${id} and s.kind in ('advance', 'debt', 'repayment') order by s.at, s.id`);
+      from staff_entries s left join users u on u.id = s.approved_by left join payment_methods m on m.id = s.payment_method_id where s.employee_id = ${id} and s.kind in ('advance', 'debt', 'repayment') order by s.at, s.id`);
     const salaries = await rows(db, sql`
       select p.id, p.month, p.base_pt as "basePt", p.bonus_pt as "bonusPt", p.deduction_pt as "deductionPt", p.advance_pt as "advancePt",
         p.debt_pt as "debtPt", p.net_pt as "netPt", p.paid_at as "paidAt", p.from_cash as "fromCash", p.note, p.reversal_of as "reversalOf",
@@ -138,9 +142,11 @@ export function employeeRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
         archivedAt: archived === undefined ? f.archivedAt : archived ? (f.archivedAt ?? new Date()) : null,
       };
       await tx.update(employees).set(next).where(eq(employees.id, id));
-      // A file that is off or archived takes its technician off the work-order pickers, and back on.
-      const active = (p.active ?? f.active) && !next.archivedAt;
-      if (technicianId && (p.active !== undefined || archived !== undefined || technicianId !== f.technicianId)) {
+      // A file that is off or archived takes its technician off the work-order pickers, and back on; so does the «بيشتغل على العربيات» switch.
+      // Only a real change touches it: the edit form resends `active`, and a resent «on» must not undo a switch that is off.
+      const active = (p.active ?? f.active) && !next.archivedAt && p.asTechnician !== false;
+      const fileChanged = (p.active !== undefined && p.active !== f.active) || (archived !== undefined && archived !== !!f.archivedAt);
+      if (technicianId && (fileChanged || p.asTechnician !== undefined || technicianId !== f.technicianId)) {
         await tx.update(technicians).set({ active, updatedAt: new Date() }).where(eq(technicians.id, technicianId));
       }
       // A technician left with no file goes off the work-order pickers (every live technician has one file).

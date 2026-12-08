@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { PackageSearch, Pencil, Plus, QrCode, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import {
-  Badge, Button, Chip, DL, Dialog, EmptyState, Field, GradeBadge, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When,
+  Badge, Button, Chip, DL, Dialog, EmptyState, Field, GradeBadge, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, When,
 } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, queryParam, useCan, useRemembered, useSession } from "../lib";
@@ -13,7 +13,7 @@ import { seesShelfPrice, toPt, toMilli, uuidv7 } from "@jc/core";
 import { SearchTools } from "./SearchTools";
 
 type ItemType = Item["type"];
-const TYPE_LABEL: Record<ItemType, string> = { part: "قطع غيار", oil: "زيوت", material: "خامات", labor: "مصنعيات", paint: "بويات" };
+const TYPE_LABEL: Record<ItemType, string> = { part: "قطع غيار", oil: "زيوت", material: "خامات", labor: "مصنعيات", paint: "بويات", service: "خدمات" };
 const MOVE_LABEL: Record<string, string> = {
   opening: "رصيد افتتاحي", purchase_in: "شراء", purchase_return: "مرتجع مشتريات", issue_out: "صرف لأمر شغل", issue_return: "مرتجع من أمر شغل",
   sale_out: "بيع مباشر", sales_return: "مرتجع مبيعات", adjustment: "تسوية", count: "جرد", statement_edit: "تعديل بيان", statement_cancel: "إلغاء بيان",
@@ -78,7 +78,7 @@ export function Items() {
               {rows.map((i) => (
                 <tr key={i.id} className="is-clickable" tabIndex={0} onClick={() => go(`/items/${i.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/items/${i.id}`)}>
                   <td className="item-name"><span className="cell-main">{i.nameAr}</span><span className="cell-sub"><span className="lat">{i.code}</span>{i.nameEn && <> · <span className="lat">{i.nameEn}</span></>}</span></td>
-                  <td className="item-type">{TYPE_LABEL[i.type]}</td>
+                  <td className="item-type">{TYPE_LABEL[i.isService ? "service" : i.type]}</td>
                   <td className="item-stock">
                     {!i.trackStock ? <span className="subtle">خدمة</span> : (
                       <span className="row" style={{ gap: 8 }}>
@@ -110,7 +110,7 @@ export function Items() {
 type VariantDraft = { id?: string; grade: Grade | ""; price: string; min: string; barcode: string; opening: string; cost: string };
 function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const run = useAction();
-  const [d, setD] = useState({ code: item?.code ?? "", nameAr: item?.nameAr ?? "", nameEn: item?.nameEn ?? "", type: item?.type ?? "part" as ItemType, unit: item?.unit ?? "قطعة", location: item?.location ?? "" });
+  const [d, setD] = useState({ code: item?.code ?? "", nameAr: item?.nameAr ?? "", nameEn: item?.nameEn ?? "", type: item?.type ?? "part" as ItemType, unit: item?.unit ?? "قطعة", location: item?.location ?? "", isService: !!item?.isService });
   const [vs, setVs] = useState<VariantDraft[]>(item?.variants.map((v) => ({ id: v.id, grade: v.grade ?? "", price: String((v.sellPricePt ?? 0) / 100), min: String(v.minQtyMilli / 1000), barcode: v.barcode ?? "", opening: "", cost: "" })) ?? [{ grade: "original", price: "", min: "0", barcode: "", opening: "", cost: "" }]);
   const [formId] = useState(uuidv7); // a new item's id, made when the dialog opens: a retry adds it once (phase F)
   const setV = (i: number, p: Partial<VariantDraft>) => setVs(vs.map((v, k) => (k === i ? { ...v, ...p } : v)));
@@ -118,7 +118,7 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const { saving, submit } = useSubmitOnce();
   const save = async () => {
     const body = {
-      ...(item ? {} : { id: formId }), ...d, nameEn: d.nameEn || null, location: d.location || null,
+      ...(item ? {} : { id: formId }), ...d, nameEn: d.nameEn || null, location: d.location || null, isService: d.type === "labor" && d.isService,
       variants: vs.map((v) => ({
         id: v.id, grade: v.grade || null, sellPricePt: toPt(v.price), minQtyMilli: toMilli(v.min || 0), barcode: v.barcode || null,
         ...(!item && v.opening ? { openingQtyMilli: toMilli(v.opening), openingCostPt: toPt(v.cost || 0) } : {}),
@@ -139,6 +139,12 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
           <Field label="النوع"><Select value={d.type} onChange={(e) => setD({ ...d, type: e.target.value as ItemType, unit: e.target.value === "oil" ? "لتر" : e.target.value === "labor" ? "عملية" : d.unit })}>{(["part", "oil", "material", "labor"] as const).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</Select></Field>
           <Field label="الوحدة"><Input value={d.unit} onChange={(e) => setD({ ...d, unit: e.target.value })} /></Field>
           <Field label="مكان التخزين"><Input className="lat" value={d.location} onChange={(e) => setD({ ...d, location: e.target.value })} /></Field>
+          {d.type === "labor" && (
+            <div className="span-all stack" style={{ gap: 4 }}>
+              <Switch checked={d.isService} onChange={(v) => setD({ ...d, isService: v })}>خدمة (زي الغسيل)</Switch>
+              <span className="hint-line">البنود الجديدة منها تظهر في «الخدمات» على البيان والطباعة، مش في المصنعيات. البنود القديمة زي ما هي.</span>
+            </div>
+          )}
         </div>
         <table className="table table--compact">
           <thead><tr><th>الجودة</th><th className="num">سعر البيع</th><th className="num">الحد الأدنى</th><th>الباركود</th>{!item && <th className="num">رصيد افتتاحي</th>}{!item && <th className="num">تكلفة الوحدة</th>}<th /></tr></thead>
@@ -190,7 +196,7 @@ export function ItemDetail({ id }: { id: string }) {
     <div className="stack bo">
       <PageHead back={{ to: "/items", label: "الأصناف والأرصدة" }}
         title={<>{it.nameAr}<span className="lat muted" style={{ fontSize: 18, fontWeight: 600 }}>{it.code}</span></>}
-        sub={<>{TYPE_LABEL[it.type]}{it.nameEn && <> · <span className="lat">{it.nameEn}</span></>}</>}
+        sub={<>{TYPE_LABEL[it.isService ? "service" : it.type]}{it.nameEn && <> · <span className="lat">{it.nameEn}</span></>}</>}
         actions={<>
           {canAdjust && it.trackStock && <Button icon={<SlidersHorizontal />} onClick={() => setAdj({ id: uuidv7(), qty: "", reason: "" })}>تسوية رصيد</Button>}
           {canManage && <Button variant="primary" icon={<Pencil />} onClick={() => setEdit(true)}>تعديل</Button>}

@@ -1,10 +1,11 @@
 /** One dialog for every staff money entry (سلفة، مديونية، سداد، مصروف، خصم، حافز): used by السلف والمصروفات and by the employee file. */
 import { useCallback, useId, useRef, useState } from "react";
-import { Button, Dialog, Field, Input, Select, Switch } from "@jc/ui";
+import { Button, Dialog, Field, Input, Segmented, Select } from "@jc/ui";
 import { cairoDay, toPt, uuidv7 } from "@jc/core";
 import { api } from "../data/api";
-import { useAction } from "../data/hooks";
-import { useCan } from "../lib";
+import { useAction, useApi } from "../data/hooks";
+import type { PaymentMethod, User } from "../data/types";
+import { useCan, useSession } from "../lib";
 
 export type Kind = "advance" | "debt" | "repayment" | "expense" | "deduction" | "bonus";
 export const KIND: Record<Kind, string> = { advance: "سلفة / مسحوبات", debt: "مديونية", repayment: "سداد", expense: "مصروف", deduction: "خصم", bonus: "حافز" };
@@ -35,6 +36,15 @@ export const today = () => cairoDay();
 export const ltrMonths = (note: string) => note.split(/(\d{4}[-/]\d{2})/).map((p, i) => (i % 2 ? <bdi key={i} dir="ltr">{p}</bdi> : p));
 const takesCash = (k: Kind) => k === "advance" || k === "repayment" || k === "expense";
 
+/** Who approved a movement, how it was paid and whether it went through the drawer (phase K); old rows have no approver or method. */
+export type Paid = { kind: Kind; fromCash: boolean; approvedByName: string | null; paymentMethodLabel: string | null };
+export const approverOf = (e: Paid) => e.approvedByName ?? NONE;
+export const methodOf = (e: Paid) => e.paymentMethodLabel ?? NONE;
+/** Debt, deduction and bonus move no money, so they have no source; nor does an old or salary-made row that never touched the drawer. */
+export const sourceOf = (e: Paid) => (!takesCash(e.kind) ? NONE : e.fromCash ? "خزنة المحل" : e.paymentMethodLabel ? "من برا الخزنة" : NONE);
+/** A phone card drops the empty cells. */
+export const shown = (v: unknown) => (v === NONE ? "hide-sm" : undefined);
+
 /**
  * One save at a time (phase G): `busy` greys the save button while a save runs, and a second click or Enter in that time does nothing.
  * A dialog's save button is `type="submit" form={id}` and its fields sit in `<form id={id} onSubmit>`: Enter submits only while the button is enabled.
@@ -59,13 +69,19 @@ export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }:
   const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer is saved once (phase F)
   const [busy, once] = useBusy();
   const htmlId = useId();
-  const [d, setD] = useState({ who: who ?? (people.find((p) => p.active) ?? people[0])?.employeeId ?? "", kind, amount: "", date: today(), fromCash: takesCash(kind), note: "" });
+  const me = useSession().user?.id ?? "";
+  const users = (useApi<User[]>("/users").data ?? []).filter((u) => u.active !== false);
+  const methods = (useApi<PaymentMethod[]>("/payment-methods").data ?? []).filter((m) => m.active && !m.isCredit);
+  const [d, setD] = useState({ who: who ?? (people.find((p) => p.active) ?? people[0])?.employeeId ?? "", kind, amount: "", date: today(), fromCash: takesCash(kind), note: "", approver: me, method: "cash" });
+  const money = takesCash(d.kind);
+  // Only cash can go through the shop drawer; until the list loads, the default «cash» counts as cash.
+  const isCash = methods.find((m) => m.id === d.method)?.isCash ?? d.method === "cash";
 
   async function save() {
     const amountPt = toPt(d.amount);
     const r = d.kind === "bonus"
       ? await run(() => api("/bonuses", { method: "POST", body: { employeeId: d.who, amountPt, givenAt: d.date, reason: d.note.trim() || "حافز" } }), "تم تسجيل الحافز.")
-      : await run(() => api("/staff/entries", { method: "POST", body: { id: formId, employeeId: d.who, kind: d.kind, amountPt, at: d.date, fromCash: takesCash(d.kind) && d.fromCash, note: d.note.trim() || undefined } }), `تم تسجيل ${KIND[d.kind]}.`);
+      : await run(() => api("/staff/entries", { method: "POST", body: { id: formId, employeeId: d.who, kind: d.kind, amountPt, at: d.date, fromCash: money && isCash && d.fromCash, note: d.note.trim() || undefined, approvedById: d.approver || undefined, paymentMethodId: money ? d.method : undefined } }), `تم تسجيل ${KIND[d.kind]}.`);
     if (r) onSaved(d.date);
   }
 
@@ -82,8 +98,27 @@ export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }:
         </Field>
         <Field label="المبلغ"><Input num value={d.amount} onChange={(e) => setD({ ...d, amount: e.target.value })} /></Field>
         <Field label="التاريخ"><Input type="date" value={d.date} onChange={(e) => setD({ ...d, date: e.target.value })} /></Field>
+        {/* The bonus route has no approver: it stays as it was. */}
+        {d.kind !== "bonus" && <Field label="مين وافق">
+          <Select value={d.approver} onChange={(e) => setD({ ...d, approver: e.target.value })}>
+            {!users.some((u) => u.id === d.approver) && <option value={d.approver}>أنا</option>}
+            {users.map((u) => <option key={u.id} value={u.id}>{u.displayName}{u.id === me ? " (أنا)" : ""}</option>)}
+          </Select>
+        </Field>}
+        {money && <Field label="اتدفعت إزاي">
+          <Select value={d.method} onChange={(e) => { const method = e.target.value; setD({ ...d, method, fromCash: (methods.find((m) => m.id === method)?.isCash ?? false) && takesCash(d.kind) }); }}>
+            {!methods.some((m) => m.id === d.method) && <option value={d.method}>كاش</option>}
+            {methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </Select>
+        </Field>}
+        {money && isCash && <div style={{ gridColumn: "1 / -1" }}>
+          <Field label={d.kind === "repayment" ? "دخلت فين" : "خرجت منين"} hint={d.fromCash ? "بتظهر في صندوق الكاش." : "مش بتعدّي على صندوق الكاش (من جيب صاحب المحل مثلًا)."}>
+            <Segmented label={d.kind === "repayment" ? "دخلت فين" : "خرجت منين"} value={d.fromCash ? "drawer" : "outside"} onChange={(v) => setD({ ...d, fromCash: v === "drawer" })}
+              options={[{ value: "drawer", label: "خزنة المحل" }, { value: "outside", label: "من برا الخزنة" }]} />
+          </Field>
+        </div>}
+        {money && !isCash && <p className="hint-line" style={{ gridColumn: "1 / -1" }}>اللي بيتدفع {methods.find((m) => m.id === d.method)?.label ?? ""} مش بيعدّي على خزنة المحل.</p>}
         <div style={{ gridColumn: "1 / -1" }}><Field label={d.kind === "bonus" ? "السبب" : "ملاحظة"}><Input value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} /></Field></div>
-        {takesCash(d.kind) && <div style={{ gridColumn: "1 / -1" }}><Switch checked={d.fromCash} onChange={(v) => setD({ ...d, fromCash: v })}>{d.kind === "repayment" ? "دخل خزنة المحل (يظهر في صندوق الكاش)" : "خرج من خزنة المحل (يظهر في صندوق الكاش)"}</Switch></div>}
         <p className="hint-line" style={{ gridColumn: "1 / -1" }}>الحركة مش بتتعدل ولا تتمسح بعد الحفظ. {KIND_FIX[d.kind]}</p>
       </form>
     </Dialog>

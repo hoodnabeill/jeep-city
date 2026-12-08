@@ -5,7 +5,7 @@ import {
 } from "@jc/ui";
 import { uuidv7, toPt } from "@jc/core";
 import { PageHead } from "../shell/Shell";
-import { go, readMem, useCan, useSession, writeMem } from "../lib";
+import { go, Link, readMem, useCan, useSession, writeMem } from "../lib";
 import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
@@ -21,6 +21,7 @@ export function Intake() {
   const f = useFmt();
   const toast = useToast();
   const canLowerOdo = useCan("odometer.lowerThanPrevious");
+  const canStaff = useCan("staff.manage");
   const { user } = useSession();
   const users = useApi<User[]>("/users");
   const technicians = useApi<Technician[]>("/technicians");
@@ -240,6 +241,7 @@ export function Intake() {
               </Field>
               <Field label="الفنيين" className="span-all">
                 <div className="chips">{(technicians.data ?? []).filter((t) => t.active).map((t) => <Chip key={t.id} pressed={techs.includes(t.id)} onToggle={() => setTechs(techs.includes(t.id) ? techs.filter((x) => x !== t.id) : [...techs, t.id])}>{t.name}</Chip>)}</div>
+                {canStaff && <p className="hint-line">فني مش ظاهر؟ فعّل «بيشتغل على العربيات» في ملفه من <Link to="/staff">الموظفين</Link>.</p>}
               </Field>
               <div className="span-all"><Switch checked={comeback} onChange={setComeback}>صيانة مرتجعة (رجعت لنفس الشكوى)</Switch></div>
             </div>

@@ -37,6 +37,8 @@ const ItemIn = z.object({
   notes: z.string().max(1000).nullable().optional(),
   trackStock: z.boolean().optional(),
   active: z.boolean().default(true),
+  /** labor only: lines added from it bill as «خدمات» (washing) */
+  isService: z.boolean().optional(),
   variants: z.array(VariantIn).min(1).max(5),
 });
 
@@ -137,7 +139,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
       await tx.insert(items).values({
         id, code: input.code, nameAr: input.nameAr, nameEn: input.nameEn ?? null, nameKey: searchKey(`${input.nameAr} ${input.nameEn ?? ""}`), type: input.type,
         categoryId: input.categoryId ?? null, unit: input.unit, location: input.location ?? null, notes: input.notes ?? null,
-        trackStock: input.trackStock ?? input.type !== "labor", active: input.active, createdBy: actor.id, deviceId: actor.deviceId ?? null,
+        trackStock: input.trackStock ?? input.type !== "labor", active: input.active, isService: input.type === "labor" && !!input.isService, createdBy: actor.id, deviceId: actor.deviceId ?? null,
       });
       for (const v of input.variants) {
         const vid = v.id ?? uuidv7();
@@ -164,6 +166,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
         categoryId: input.categoryId === undefined ? it.categoryId : input.categoryId, unit: input.unit ?? it.unit,
         location: input.location === undefined ? it.location : input.location, notes: input.notes === undefined ? it.notes : input.notes,
         trackStock: input.trackStock ?? it.trackStock, active: input.active ?? it.active, updatedAt: new Date(),
+        // Only labor can be a service; lines already on work orders keep their category.
+        isService: (input.type ?? it.type) === "labor" && (input.isService ?? it.isService),
       }).where(eq(items.id, id));
       for (const v of input.variants ?? []) {
         const [old] = v.id ? await tx.select().from(itemVariants).where(and(eq(itemVariants.id, v.id), eq(itemVariants.itemId, id))) : [];

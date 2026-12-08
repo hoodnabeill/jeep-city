@@ -26,7 +26,7 @@ const archived = () => ({ archivedAt: ts("archived_at") });
 export const roleEnum = pgEnum("role", ["admin", "engineer"]);
 export const itemTypeEnum = pgEnum("item_type", ["part", "oil", "material", "labor", "paint"]);
 export const gradeEnum = pgEnum("grade", ["original", "copy", "used"]);
-export const categoryEnum = pgEnum("line_category", ["labor", "part", "oil", "material", "paint"]);
+export const categoryEnum = pgEnum("line_category", ["labor", "part", "oil", "material", "paint", "service"]);
 export const woTypeEnum = pgEnum("wo_type", ["repair", "inquiry", "condition"]);
 export const woStatusEnum = pgEnum("wo_status", ["open", "ready", "delivered", "closed", "cancelled"]);
 export const stKindEnum = pgEnum("statement_kind", ["statement", "direct_sale", "byte"]);
@@ -170,6 +170,8 @@ export const items = pgTable("items", {
   /** labor and services (welding) are not stock-tracked */
   trackStock: boolean("track_stock").notNull().default(true),
   active: boolean("active").notNull().default(true),
+  /** labor shown as its own «خدمات» total (washing), not under مصنعيات */
+  isService: boolean("is_service").notNull().default(false),
 }, (t) => [uniqueIndex("items_code_uq").on(t.code), index("items_name_key_ix").on(t.nameKey)]);
 
 export const itemVariants = pgTable("item_variants", {
@@ -349,6 +351,8 @@ export const docLines = pgTable("doc_lines", {
   finishedAt: ts("finished_at"),
   /** stock already moved for this line (issued to the work order or sold) */
   stockQtyMilli: bigint("stock_qty_milli", { mode: "number" }).notNull().default(0),
+  /** the customer brought this part: price 0, no stock move, only the labor is charged */
+  customerSupplied: boolean("customer_supplied").notNull().default(false),
 }, (t) => [index("lines_wo_ix").on(t.workOrderId), index("lines_statement_ix").on(t.statementId)]);
 
 export const statementRevisions = pgTable("statement_revisions", {
@@ -456,7 +460,12 @@ export const cashMovements = pgTable("cash_movements", {
   movedAt: ts("moved_at").notNull(),
 }, (t) => [index("cash_moved_ix").on(t.movedAt)]);
 
-export const expenseCategories = pgTable("expense_categories", { ...base(), ...archived(), name: text("name").notNull() });
+export const expenseCategories = pgTable("expense_categories", {
+  ...base(), ...archived(),
+  name: text("name").notNull(),
+  /** spent outside the shop (machining, Uber, food) rather than a fixed shop cost */
+  outside: boolean("outside").notNull().default(false),
+});
 export const expenses = pgTable("expenses", {
   ...base(),
   categoryId: uuid("category_id").notNull().references(() => expenseCategories.id),
@@ -466,6 +475,11 @@ export const expenses = pgTable("expenses", {
   notes: text("notes"),
   fileId: uuid("file_id"),
   fromCash: boolean("from_cash").notNull().default(true),
+  workOrderId: uuid("work_order_id").references(() => workOrders.id),
+  supplier: text("supplier"),
+  paymentMethodId: text("payment_method_id").references(() => paymentMethods.id),
+  /** the service line this expense billed to the customer on its work order */
+  billLineId: uuid("bill_line_id").references(() => docLines.id),
 });
 
 /** The owners and their share of the net profit (basis points, all active shares total 10000). */
@@ -548,6 +562,8 @@ export const staffEntries = pgTable("staff_entries", {
   note: text("note"),
   /** The salary payment (or its cancel) that wrote this repayment or debt. */
   salaryId: uuid("salary_id").references(() => salaryPayments.id),
+  approvedBy: uuid("approved_by").references(() => users.id),
+  paymentMethodId: text("payment_method_id").references(() => paymentMethods.id),
 }, (t) => [index("staff_entries_at_ix").on(t.at), index("staff_entries_employee_ix").on(t.employeeId, t.at)]);
 
 export const reminders = pgTable("reminders", {

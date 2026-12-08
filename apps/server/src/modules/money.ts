@@ -7,7 +7,7 @@ import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
-  bonuses, cashMovements, cashSessions, customerLedger, employees, expenseCategories, expenses, itemVariants, items, statements, stockLevels, technicians, users, workOrders,
+  bonuses, cashMovements, cashSessions, customerLedger, docLines, employees, expenseCategories, expenses, itemVariants, items, paymentMethods, statements, stockLevels, technicians, users, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { int } from "../http";
@@ -78,33 +78,62 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
 
   app.get("/expense-categories", { preHandler: cash }, async () => db.select().from(expenseCategories).where(isNull(expenseCategories.archivedAt)).orderBy(expenseCategories.name));
   app.post("/expense-categories", { preHandler: cash }, async (req, reply) => {
-    const { name } = z.object({ name: z.string().trim().min(2).max(60) }).parse(req.body);
+    const { name, outside } = z.object({ name: z.string().trim().min(2).max(60), outside: z.boolean().default(false) }).parse(req.body);
     const id = uuidv7();
-    await db.insert(expenseCategories).values({ id, name, createdBy: actorOf(req).id });
+    await db.insert(expenseCategories).values({ id, name, outside, createdBy: actorOf(req).id });
     reply.status(201);
     return { id };
   });
   app.get("/expenses", { preHandler: cash }, async (req) => {
-    const q = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() }).parse(req.query);
-    return db.select({ e: expenses, category: expenseCategories.name }).from(expenses).innerJoin(expenseCategories, eq(expenseCategories.id, expenses.categoryId))
-      .where(and(q.from ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined)).orderBy(desc(expenses.spentAt)).limit(500);
+    const q = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional(), workOrderId: z.uuid().optional() }).parse(req.query);
+    // `billedPt`: the price of the service line it billed, null when not billed or that line was removed from the work order.
+    return db.select({ e: expenses, category: expenseCategories.name, outside: expenseCategories.outside, method: paymentMethods.label, workOrderNumber: workOrders.number, billedPt: docLines.unitPricePt })
+      .from(expenses).innerJoin(expenseCategories, eq(expenseCategories.id, expenses.categoryId)).leftJoin(paymentMethods, eq(paymentMethods.id, expenses.paymentMethodId))
+      .leftJoin(workOrders, eq(workOrders.id, expenses.workOrderId)).leftJoin(docLines, and(eq(docLines.id, expenses.billLineId), isNull(docLines.archivedAt)))
+      .where(and(q.from ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined,
+        q.workOrderId ? eq(expenses.workOrderId, q.workOrderId) : undefined)).orderBy(desc(expenses.spentAt)).limit(500);
   });
   app.post("/expenses", { preHandler: cash }, async (req, reply) => {
-    const e = z.object({ id: z.uuid().optional(), categoryId: z.uuid(), amountPt: int.positive(), spentAt: z.iso.datetime().optional(), paidBy: z.string().trim().max(60).optional(), notes: z.string().max(500).optional(), fromCash: z.boolean().default(true), fileId: z.uuid().optional() }).parse(req.body);
+    const e = z.object({
+      id: z.uuid().optional(), categoryId: z.uuid(), amountPt: int.positive(), spentAt: z.iso.datetime().optional(), paidBy: z.string().trim().max(60).optional(), notes: z.string().max(500).optional(), fromCash: z.boolean().default(true), fileId: z.uuid().optional(),
+      /** Phase K outside costs: the car it was spent on, who was paid, how, and the price billed to the customer on that work order. */
+      workOrderId: z.uuid().optional(), supplier: z.string().trim().max(100).optional(), paymentMethodId: z.string().min(1).max(40).optional(), billPricePt: int.positive().optional(),
+    }).parse(req.body);
     const actor = actorOf(req);
     const id = e.id ?? uuidv7();
     const r = await once(db, actor, expenses, e.id, async (tx) => {
       const [cat] = await tx.select().from(expenseCategories).where(eq(expenseCategories.id, e.categoryId));
       if (!cat) throw notFound("بند المصروف");
+      // Only a sent method is checked: an old or queued body (none) saves exactly as before, a drawer one as cash.
+      let method: string | null = e.fromCash ? "cash" : null;
+      if (e.paymentMethodId) {
+        const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, e.paymentMethodId));
+        if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "طريقة الدفع دي مش متاحة.");
+        if (e.fromCash && !m.isCash) throw new AppError(422, "not_cash", `${m.label} مش بيعدّي على خزنة المحل. اختار «من برا الخزنة» أو كاش.`);
+        method = m.id;
+      }
+      if (e.billPricePt && !e.workOrderId) throw new AppError(422, "bill_needs_wo", "اختار أمر الشغل اللي المصروف يتحسب عليه.");
+      let billLineId: string | null = null;
+      if (e.workOrderId) {
+        const [wo] = await tx.select().from(workOrders).where(and(eq(workOrders.id, e.workOrderId), isNull(workOrders.archivedAt))).for("update");
+        if (!wo) throw notFound("أمر الشغل");
+        if (e.billPricePt) {
+          if (wo.status !== "open" && wo.status !== "ready") throw new AppError(409, "work_order_closed", "أمر الشغل مقفول. مينفعش يتحسب عليه حاجة. ضيفها على البيان من الإدارة.");
+          billLineId = uuidv7();
+          const what = [e.supplier, e.notes?.trim()].find((x) => x);
+          await tx.insert(docLines).values({ id: billLineId, workOrderId: wo.id, category: "service", name: what ? `${cat.name} · ${what}` : cat.name, qtyMilli: 1000, unitPricePt: e.billPricePt, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+        }
+      }
       const at = e.spentAt ? new Date(e.spentAt) : new Date();
       // A cash expense dated before the open session would fall outside the drawer's expected total (phase J).
       const s = e.fromCash && e.spentAt ? await openSession(tx) : null;
       if (s && at < s.openedAt) throw new AppError(400, "before_session", "مصروف من الصندوق لازم يكون بتاريخ النهارده بعد فتح اليومية. لو اتدفع قبل كده سجله «من برا الصندوق».");
-      await tx.insert(expenses).values({ id, categoryId: e.categoryId, amountPt: e.amountPt, spentAt: at, paidBy: e.paidBy ?? null, notes: e.notes ?? null, fromCash: e.fromCash, fileId: e.fileId ?? null, createdBy: actor.id });
+      await tx.insert(expenses).values({ id, categoryId: e.categoryId, amountPt: e.amountPt, spentAt: at, paidBy: e.paidBy ?? null, notes: e.notes ?? null, fromCash: e.fromCash, fileId: e.fileId ?? null,
+        workOrderId: e.workOrderId ?? null, supplier: e.supplier || null, paymentMethodId: method, billLineId, createdBy: actor.id });
       if (e.fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -e.amountPt, kind: "expense", refType: "expense", refId: id, note: cat.name, movedAt: at, createdBy: actor.id });
       await audit(tx, actor, "expense.create", "expense", id, null, e);
-      return { id };
-    }, (row) => ({ id: row.id }));
+      return billLineId ? { id, billLineId } : { id };
+    }, (row) => (row.billLineId ? { id: row.id, billLineId: row.billLineId } : { id: row.id }));
     reply.status(r.repeat ? 200 : 201);
     return r.body;
   });

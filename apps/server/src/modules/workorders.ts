@@ -108,7 +108,7 @@ export async function loadWorkOrder(db: Db, actor: Actor, id: string) {
   return {
     ...wo, engineer: row.engineer, vehicle: v ?? null, customer: c, technicians: techs, marks, approvals, statement: st ?? null,
     previousOdometer: prev[0] ?? null, editable: isOpen(wo.status),
-    lines: lines.map(({ l, tech }) => ({ id: l.id, category: l.category, itemId: l.itemId, variantId: l.variantId, code: l.code, name: l.name, grade: l.grade, unit: l.unit, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, technicianId: l.technicianId, technician: tech, finishedAt: l.finishedAt })),
+    lines: lines.map(({ l, tech }) => ({ id: l.id, category: l.category, itemId: l.itemId, variantId: l.variantId, code: l.code, name: l.name, grade: l.grade, unit: l.unit, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, technicianId: l.technicianId, technician: tech, finishedAt: l.finishedAt, customerSupplied: l.customerSupplied })),
     canSeeCost: can(actor, "cost.view"),
   };
 }
@@ -197,15 +197,27 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     reason: z.string().max(300).optional(),
     technicianId: z.uuid().optional(),
     // free line (no catalog item): Admin only, because it sets a price; a labor line also with labor.free
-    category: z.enum(["labor", "part", "oil", "material", "paint"]).optional(),
+    category: z.enum(["labor", "part", "oil", "material", "paint", "service"]).optional(),
     name: z.string().trim().min(2).max(120).optional(),
     unitPricePt: int.nonnegative().optional(),
+    /** «قطعة العميل»: the customer brought the part (name and quantity only); price 0, no item, no stock */
+    customerSupplied: z.boolean().optional(),
   });
   app.post("/work-orders/:id/lines", { preHandler: [auth, requirePerm("stock.issue")] }, async (req, reply) => {
     const { id } = Id.parse(req.params);
     const l = LineIn.parse(req.body);
     const actor = actorOf(req);
     reply.status(201);
+    // Before the free-price check: whoever issues parts (stock.issue) may add one, since it sets no price.
+    if (l.customerSupplied) {
+      if (!l.name) throw new AppError(422, "bad_line", "اكتب اسم قطعة العميل.");
+      return db.transaction(async (tx) => {
+        await lockOpen(tx, id);
+        const lineId = l.id ?? uuidv7();
+        await tx.insert(docLines).values({ id: lineId, workOrderId: id, category: "part", name: l.name!, qtyMilli: l.qtyMilli, unitPricePt: 0, customerSupplied: true, technicianId: l.technicianId ?? null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+        return { lineId, qtyAfterMilli: null, lowStock: false };
+      });
+    }
     if (l.variantId) return issueToWorkOrder(db, actor, { workOrderId: id, variantId: l.variantId, qtyMilli: l.qtyMilli, reason: l.reason, lineId: l.id, technicianId: l.technicianId });
     if (!can(actor, "item.manage") && !(l.category === "labor" && can(actor, "labor.free"))) throw new AppError(403, "forbidden", "إضافة بند بسعر حر من صلاحية الإدارة. اختر الصنف من القائمة.");
     if (!l.category || !l.name || l.unitPricePt === undefined) throw new AppError(422, "bad_line", "البند يحتاج نوعًا واسمًا وسعرًا.");
@@ -226,6 +238,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
       const wo = await lockOpen(tx, id);
       const [line] = await tx.select().from(docLines).where(and(eq(docLines.id, lineId), eq(docLines.workOrderId, id), isNull(docLines.archivedAt)));
       if (!line) throw notFound("البند");
+      if (line.customerSupplied && p.unitPricePt) throw new AppError(422, "customer_part_price", "قطعة العميل سعرها صفر دايمًا. الشغل عليها بيتحسب في المصنعية.");
       if (p.qtyMilli !== undefined && line.stockQtyMilli && line.variantId && p.qtyMilli !== line.stockQtyMilli) {
         const more = p.qtyMilli - line.stockQtyMilli;
         if (more > 0) {
@@ -314,7 +327,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
         or(ilike(items.nameKey, `%${key}%`), ilike(items.code, `%${text}%`), eq(itemVariants.barcode, text), ilike(items.nameEn, `%${text}%`))))
       .orderBy(items.code).limit(20);
     return rows.map(({ i, v, qtyMilli }) => ({
-      variantId: v.id, itemId: i.id, code: i.code, name: i.nameAr, nameEn: i.nameEn, type: i.type, unit: i.unit, location: i.location, grade: v.grade,
+      variantId: v.id, itemId: i.id, code: i.code, name: i.nameAr, nameEn: i.nameEn, type: i.type, isService: i.isService, unit: i.unit, location: i.location, grade: v.grade,
       ...(showPrice ? { sellPricePt: v.sellPricePt } : {}), trackStock: i.trackStock, qtyMilli: qtyMilli ?? 0, minQtyMilli: v.minQtyMilli, barcode: v.barcode,
     }));
   });

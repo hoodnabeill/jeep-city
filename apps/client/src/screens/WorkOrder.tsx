@@ -11,6 +11,7 @@ import type { CatalogHit, Line, Package, Technician, User, WorkOrder, WOStatus }
 import { ItemPicker, JobCard, jobsOf, NO_VAT, totalsOf, type Vat } from "./lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "./CarDiagram";
 import { CarPhotos } from "./CarPhotos";
+import { CostDialog, paidWay, type CostRow } from "./ShopCosts";
 import { carName, CarPlate, CopyButton, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
 import { fillTemplate, firstName, seesBillPrice, toPt, whatsappLink } from "@jc/core";
 
@@ -36,6 +37,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const users = useApi<User[]>(staff ? "/users" : null);
   const [sig, setSig] = useState<string | null>(null);
   const canDelete = useCan("workOrder.delete");
+  const canCash = useCan("cash.manage"); // outside costs are money: only who runs the drawer sees them
   const billPrice = seesBillPrice(useSession().user);
   const canFreeLabor = useCan("labor.free"), canPrice = useCan("item.manage");
   const [del, setDel] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
   }).then((r) => { if (r?.lowStock) run(async () => null, <>«{hit.name}» أصبح تحت الحد الأدنى. اطلب من المورد.</>); });
   const addFree = (name: string, unitPricePt: number) => run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { category: "labor", name, unitPricePt, qtyMilli: 1000 } }), <>أُضيفت مصنعية «{name}».</>);
   const freeLabor = canFreeLabor || canPrice ? addFree : undefined;
+  const addCustomerPart = (name: string, qtyMilli: number) => run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { customerSupplied: true, name, qtyMilli } }), <>أُضيفت قطعة العميل «{name}» من غير سعر.</>);
   const changeLine = (l: Line, patch: object) => run(() => api(`/work-orders/${id}/lines/${l.id}`, { method: "PATCH", body: patch }));
   // Removing a line offers Undo for a few seconds: it adds the same item, quantity and technician back.
   const removeLine = async (l: Line) => {
@@ -70,7 +73,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
     if (ok === null) return;
     const msg = l.qtyMilli && l.variantId ? "حُذف البند ورجعت الكمية للمخزن." : "حُذف البند.";
     // A free line (typed name and price) comes back the same way it was added.
-    const again = l.variantId ? { variantId: l.variantId } : { category: l.category, name: l.name, unitPricePt: l.unitPricePt };
+    const again = l.variantId ? { variantId: l.variantId } : l.customerSupplied ? { customerSupplied: true, name: l.name } : { category: l.category, name: l.name, unitPricePt: l.unitPricePt };
     toast(msg, "ok", { label: "تراجع", onClick: () => void run(() => api(`/work-orders/${id}/lines`, { method: "POST", body: { ...again, qtyMilli: l.qtyMilli, technicianId: l.technicianId ?? undefined } }), "رجّعنا البند.") });
   };
   const setStatus = (s: WOStatus) => run(() => api(`/work-orders/${id}`, { method: "PATCH", body: { status: s } }), s === "ready" ? "السيارة جاهزة للتسليم. ابعت للعميل رسالة «جاهزة للاستلام»." : undefined);
@@ -133,7 +136,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                   {/* An empty order still shows one job's shape (sections, header rows, totals foot), so the advisor sees where lines will land. */}
                   {(jobs.length ? jobs : [{ labor: null, parts: [] }]).map((j, i, all) => (
                     <JobCard key={j.labor?.id ?? "loose"} job={j} n={i + 1} editable={editable} technicians={technicians} vat={vat} priceEditable={canPrice} onChange={changeLine} onRemove={removeLine}
-                      picker={editable && jobs.length > 0 && i === all.length - 1 && <ItemPicker kind="parts" issueMode onPick={addLine} />} />
+                      picker={editable && jobs.length > 0 && i === all.length - 1 && <ItemPicker kind="parts" issueMode onPick={addLine} onCustomer={addCustomerPart} />} />
                   ))}
                 </div>
                 {editable && (
@@ -142,7 +145,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                       {jobs.length
                         ? <div className="job-add__title"><Plus aria-hidden />عملية جديدة</div>
                         : <Segmented size="sm" label="أول بند على أمر الشغل" value={firstAdd} onChange={setFirstAdd} options={[{ value: "labor", label: "عملية" }, { value: "parts", label: "صرف قطعة" }]} />}
-                      {jobs.length || firstAdd === "labor" ? <ItemPicker key="labor" kind="labor" onPick={addLine} onFree={freeLabor} /> : <ItemPicker key="parts" kind="parts" issueMode onPick={addLine} />}
+                      {jobs.length || firstAdd === "labor" ? <ItemPicker key="labor" kind="labor" onPick={addLine} onFree={freeLabor} /> : <ItemPicker key="parts" kind="parts" issueMode onPick={addLine} onCustomer={addCustomerPart} />}
                     </div>
                     {(!!quick.data?.length || !!pkgs.data?.length) && (
                       <div className="quick wo-quick">
@@ -156,6 +159,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
               {!editable && (wo.status === "delivered" && !wo.statement
                 ? <div className="lock-note" style={{ background: "var(--warn-bg)", color: "var(--warn)", borderColor: "transparent" }}><b>البيان محفوظ على هذا الجهاز وبانتظار الرفع ليأخذ رقمه.</b></div>
                 : <p className="hint-line">أمر الشغل مقفول. أي تعديل بعد التسليم يكون على البيان من الإدارة.</p>)}
+              {canCash && <OutsideCosts wo={wo} />}
             </>
           )}
 
@@ -207,7 +211,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
               <div className="totals__due-label"><span>الإجمالي حتى الآن</span><span>قبل الخصم</span></div>
               <div className="totals__due-value"><Money pt={t.amountDuePt} /></div>
               <dl className="wo-sum__rows">
-                {([["المصنعيات", t.gross.labor], ["قطع الغيار", t.gross.part], ["الزيوت والخامات", t.gross.oil + t.gross.material + t.gross.paint], ...(vat.enabled ? [["الضريبة", t.taxPt] as const] : [])] as const).map(([label, pt]) => (
+                {([["المصنعيات", t.gross.labor], ["قطع الغيار", t.gross.part], ["الزيوت والخامات", t.gross.oil + t.gross.material + t.gross.paint], ["الخدمات", t.gross.service], ...(vat.enabled ? [["الضريبة", t.taxPt] as const] : [])] as const).map(([label, pt]) => (
                   <div key={label} className={pt ? undefined : "is-zero"}><dt>{label}</dt><dd><Money pt={pt} cur={false} /></dd></div>
                 ))}
               </dl>
@@ -325,6 +329,38 @@ function NotesPanel({ wo, editable, onSave }: { wo: WorkOrder; editable: boolean
         <Field label="ملاحظات العميل" hint="تُطبع على كارت الإصلاح."><Textarea readOnly={!editable} value={n.customerNotes} onChange={(e) => setN({ ...n, customerNotes: e.target.value })} /></Field>
         <Field label="ملاحظات داخلية" hint="لا تُطبع أبدًا ولا تظهر للعميل."><Textarea readOnly={!editable} value={n.internalNotes} onChange={(e) => setN({ ...n, internalNotes: e.target.value })} /></Field>
       </div>
+    </Panel>
+  );
+}
+
+/** «مصاريف برا على العربية» (phase K): outside costs spent on this car, and which of them were billed to the customer. */
+function OutsideCosts({ wo }: { wo: WorkOrder }) {
+  const f = useFmt();
+  const list = useApi<CostRow[]>(`/expenses?workOrderId=${wo.id}`);
+  const [adding, setAdding] = useState(false);
+  const rows = list.data ?? [];
+  if (!rows.length && !wo.editable) return null;
+  const totalPt = rows.reduce((a, r) => a + r.e.amountPt, 0);
+  return (
+    <Panel title="مصاريف برا على العربية" icon={<ReceiptText />} flush
+      sub={rows.length ? <>الإجمالي <Money pt={totalPt} /></> : "خراطة أو مواصلات أو أي حاجة اتدفعت برا على العربية دي."}
+      actions={wo.editable && <Button size="sm" icon={<Plus />} onClick={() => setAdding(true)}>مصروف برا</Button>}>
+      {rows.length > 0 && <div className="table-wrap"><table className="table">
+        <thead><tr><th>التاريخ</th><th>البند</th><th>الورشة أو المحل</th><th>اتدفع</th><th className="num">المبلغ</th><th>على العميل</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.e.id}>
+              <td className="num">{f.date(r.e.spentAt)}</td>
+              <td style={{ fontWeight: 700 }}>{r.category}</td>
+              <td>{r.e.supplier || r.e.notes || "—"}</td>
+              <td>{paidWay(r)}</td>
+              <td className="num" style={{ fontWeight: 700 }}><Money pt={r.e.amountPt} cur={false} /></td>
+              <td>{r.billedPt != null ? <span className="row" style={{ gap: 8, flexWrap: "nowrap", whiteSpace: "nowrap" }}><Badge tone="ok">اتحسبت على العميل</Badge><Money pt={r.billedPt} cur={false} /></span> : <span className="subtle">لا</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div>}
+      {adding && <CostDialog outside workOrder={{ id: wo.id, number: wo.number }} onClose={() => setAdding(false)} />}
     </Panel>
   );
 }

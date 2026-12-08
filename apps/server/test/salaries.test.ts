@@ -58,7 +58,7 @@ describe("salaries", () => {
     // The daily report shows the net paid as an outflow; the repayment the salary wrote is part of it, not «سداد من الموظفين».
     const daily = (await call("GET", `/reports/daily?from=${today}&to=${today}`, t.adminToken)).json().rows as { section: string; item: string }[];
     expect(daily).toContainEqual({ section: "المصروفات والمدفوعات", item: "المرتبات", count: 1, amount: egp(5000) });
-    expect(daily.map((r) => r.item)).not.toContain("سداد من الموظفين");
+    expect(daily.filter((r) => r.item.startsWith("سداد من الموظفين"))).toEqual([]);
 
     // A bonus after the payment flags the row; the saved amounts stay.
     await call("POST", "/bonuses", t.adminToken, { employeeId: id, amountPt: egp(10), reason: "بعد القبض" });

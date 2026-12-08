@@ -19,7 +19,8 @@ export function CashDrawer() {
   const run = useAction();
   const cur = useApi<CashCurrent>("/cash/current");
   const sessions = useApi<Session[]>("/cash/sessions");
-  const cats = useApi<{ id: string; name: string }[]>("/expense-categories");
+  const cats = useApi<{ id: string; name: string; outside: boolean }[]>("/expense-categories");
+  const shopCats = (cats.data ?? []).filter((x) => !x.outside); // outside costs are recorded on «مصاريف خارج المحل»
   const [openAmt, setOpenAmt] = useState("");
   const [closeOpen, setCloseOpen] = useState(false);
   const [counted, setCounted] = useState("");
@@ -38,7 +39,7 @@ export function CashDrawer() {
     <div className="stack bo">
       <PageHead title="صندوق الكاش" sub={c.open ? <>يومية مفتوحة منذ <When iso={c.session.openedAt} /></> : "لا توجد يومية مفتوحة"}
         actions={c.open && <>
-          <Button icon={<Minus />} onClick={() => setExp({ id: uuidv7(), categoryId: cats.data?.[0]?.id ?? "", amount: "", paidBy: "", notes: "" })}>مصروف</Button>
+          <Button icon={<Minus />} onClick={() => setExp({ id: uuidv7(), categoryId: shopCats[0]?.id ?? "", amount: "", paidBy: "", notes: "" })}>مصروف</Button>
           <Button icon={<Plus />} onClick={() => setMov({ id: uuidv7(), kind: "deposit", amount: "", note: "" })}>إيداع / سحب</Button>
           <Button variant="primary" icon={<Lock />} onClick={() => { setCounted(""); setNote(""); setCloseOpen(true); }}>إقفال اليومية</Button>
         </>} />
@@ -118,7 +119,7 @@ export function CashDrawer() {
           const r = await run(() => api("/expenses", { method: "POST", body: { id: exp.id, categoryId: exp.categoryId, amountPt: toPt(exp.amount), paidBy: exp.paidBy || undefined, notes: exp.notes || undefined, fromCash: true } }), "سُجل المصروف وخُصم من الصندوق.");
           if (r) setExp(null);
         })}>
-          <Field label="البند" required hint="البنود تتعدل من الإعدادات"><Select value={exp.categoryId} onChange={(e) => setExp({ ...exp, categoryId: e.target.value })}>{(cats.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></Field>
+          <Field label="البند" required hint="البنود تتعدل من الإعدادات"><Select value={exp.categoryId} onChange={(e) => setExp({ ...exp, categoryId: e.target.value })}>{shopCats.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></Field>
           <Field label="المبلغ" required><Input num type="number" min={0} value={exp.amount} onChange={(e) => setExp({ ...exp, amount: e.target.value })} /></Field>
           <Field label="دفعه"><Input value={exp.paidBy} onChange={(e) => setExp({ ...exp, paidBy: e.target.value })} /></Field>
           <Field label="ملاحظات"><Input value={exp.notes} onChange={(e) => setExp({ ...exp, notes: e.target.value })} /></Field>

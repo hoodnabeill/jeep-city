@@ -85,6 +85,9 @@ export async function guardOverIssue(tx: Db, actor: Actor, o: { variantId: strin
   await audit(tx, actor, "stock.over_issue", "variant", o.variantId, { availableMilli: o.availableMilli }, { ...detail, reason: o.reason });
 }
 
+/** A catalog line's category: a labor item flagged «خدمة» (washing) bills as a service, anything else as its type. */
+export const lineCategory = (it: { type: (typeof items.$inferSelect)["type"]; isService: boolean }) => (it.isService ? "service" as const : it.type);
+
 /**
  * Parts issue (إذن صرف): add a line to an open work order and take the stock out now (D-14).
  * More than available: engineers are refused; admins must give a reason (D-42).
@@ -106,7 +109,7 @@ export async function issueToWorkOrder(db: Db, actor: Actor, input: { workOrderI
     }
     const lineId = input.lineId ?? uuidv7();
     await tx.insert(docLines).values({
-      id: lineId, workOrderId: wo.id, category: it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr,
+      id: lineId, workOrderId: wo.id, category: lineCategory(it), itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr,
       grade: v.grade, unit: it.unit, qtyMilli: input.qtyMilli, unitPricePt: v.sellPricePt, technicianId: input.technicianId ?? null,
       stockQtyMilli: it.trackStock ? input.qtyMilli : 0, createdBy: actor.id, deviceId: actor.deviceId ?? null,
     });

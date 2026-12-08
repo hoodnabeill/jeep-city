@@ -10,8 +10,9 @@ beforeAll(async () => { t = await setup(); });
 afterAll(async () => { await t.close(); });
 const call = (method: "GET" | "POST", url: string, token: string, payload?: unknown) => t.app.inject({ method, url, headers: t.as(token), payload: payload as object });
 const FIXED = ["إيجار", "كهربا", "مياه", "أكل", "مشروبات"];
-type Cat = { id: string; name: string };
-const cats = async () => (await call("GET", "/expense-categories", t.adminToken)).json() as Cat[];
+type Cat = { id: string; name: string; outside: boolean };
+// Shop categories only: phase K adds outside ones (one is also «أكل»).
+const cats = async () => ((await call("GET", "/expense-categories", t.adminToken)).json() as Cat[]).filter((c) => !c.outside);
 const expected = async () => ((await call("GET", "/cash/current", t.adminToken)).json() as { expectedPt: number }).expectedPt;
 
 describe("shop costs", () => {

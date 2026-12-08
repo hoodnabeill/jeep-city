@@ -88,6 +88,28 @@ describe("employee files", () => {
     expect((await call("GET", "/employees?all=1", t.adminToken)).json().map((e: { id: string }) => e.id)).toContain(r.json().id);
   });
 
+  it("switches «بيشتغل على العربيات» off and on: the technician goes off the pickers and back, the link stays", async () => {
+    const id = (await call("POST", "/employees", t.adminToken, { name: "كمال العفشجي", job: "فني", asTechnician: true })).json().id;
+    const techId = (await fileOf(id)).technicianId;
+    const tech = async () => (await t.db.select().from(technicians).where(eq(technicians.id, techId)))[0];
+    expect((await tech()).active).toBe(true);
+    // The edit form resends active with the switch: off wins.
+    expect((await call("PATCH", `/employees/${id}`, t.adminToken, { active: true, asTechnician: false })).statusCode).toBe(200);
+    expect(await fileOf(id)).toMatchObject({ technicianId: techId, technicianActive: false, active: true });
+    // A later edit resends active with no switch (unchanged): off stays off.
+    expect((await call("PATCH", `/employees/${id}`, t.adminToken, { active: true, archived: false, phone: "0100" })).statusCode).toBe(200);
+    expect(await fileOf(id)).toMatchObject({ technicianActive: false, phone: "0100" });
+    expect((await tech()).active).toBe(false);
+    expect((await call("PATCH", `/employees/${id}`, t.adminToken, { asTechnician: true })).statusCode).toBe(200);
+    expect(await fileOf(id)).toMatchObject({ technicianId: techId, technicianActive: true });
+    expect(await t.db.select().from(employees).where(eq(employees.technicianId, techId))).toHaveLength(1);
+    // A stopped file keeps its technician off even with the switch on.
+    await call("PATCH", `/employees/${id}`, t.adminToken, { active: false, asTechnician: true });
+    expect((await tech()).active).toBe(false);
+    await call("PATCH", `/employees/${id}`, t.adminToken, { active: true });
+    expect((await tech()).active).toBe(true);
+  });
+
   it("audits a base-salary change with before and after", async () => {
     const [mine] = await t.db.select().from(employees).where(eq(employees.userId, t.engineerId));
     expect((await call("PATCH", `/employees/${mine.id}`, t.adminToken, { baseSalaryPt: egp(9000) })).statusCode).toBe(200);

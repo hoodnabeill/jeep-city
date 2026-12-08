@@ -165,10 +165,7 @@ export function PrintStatement({ id }: { id: string }) {
           <Cell l="الموبايل" v={<span className="lat">{f.s(d.mobile ?? "—")}</span>} span={3} />
         </section>
 
-        <h2 className="p-h2">المصنعيات</h2>
-        <PTable rows={s.lines.filter((l) => l.category === "labor")} kind="labor" />
-        <h2 className="p-h2">قطع الغيار</h2>
-        <PTable rows={s.lines.filter((l) => l.category !== "labor")} kind="parts" />
+        <LineSections lines={s.lines} />
 
         <section className="p-bottom">
           <div className="p-notes">
@@ -184,9 +181,11 @@ export function PrintStatement({ id }: { id: string }) {
               <tbody>
                 <T l="إجمالي المصنعيات" pt={t.laborGrossPt} />
                 <T l="إجمالي قطع الغيار" pt={t.partsGrossPt} />
+                {hasServices(s.lines) && <T l="إجمالي الخدمات" pt={t.servicesGrossPt ?? 0} />}
                 <T l="إجمالي خصم" pt={t.discountPt} />
                 <T l="صافي المصنعيات" pt={t.laborNetPt} />
                 <T l="صافي قطع الغيار" pt={t.partsNetPt} />
+                {hasServices(s.lines) && <T l="صافي الخدمات" pt={t.servicesNetPt ?? 0} />}
                 <T l="صافي الزيوت" pt={t.oilsNetPt} />
                 <T l="إجمالي خامات" pt={t.materialsPt} />
                 <T l="إجمالي بيان" pt={t.statementGrossPt} b />
@@ -206,24 +205,42 @@ export function PrintStatement({ id }: { id: string }) {
   );
 }
 
-function PTable({ rows, kind }: { rows: Line[]; kind: "labor" | "parts" }) {
+/** Services (washing, outside work) print only when the statement has them, so older statements print exactly as before. */
+const hasServices = (lines: Line[]) => lines.some((l) => l.category === "service");
+function LineSections({ lines }: { lines: Line[] }) {
+  return (
+    <>
+      <h2 className="p-h2">المصنعيات</h2>
+      <PTable rows={lines.filter((l) => l.category === "labor")} kind="labor" />
+      <h2 className="p-h2">قطع الغيار</h2>
+      <PTable rows={lines.filter((l) => l.category !== "labor" && l.category !== "service")} kind="parts" />
+      {hasServices(lines) && <>
+        <h2 className="p-h2">الخدمات</h2>
+        <PTable rows={lines.filter((l) => l.category === "service")} kind="services" />
+      </>}
+    </>
+  );
+}
+
+function PTable({ rows, kind }: { rows: Line[]; kind: "labor" | "parts" | "services" }) {
   const f = useFmt();
+  const narrow = kind !== "parts"; // labor and services: no «الجودة» column
   const value = (l: Line) => Math.round((l.qtyMilli * l.unitPricePt) / 1000);
   const sum = rows.reduce((a, l) => a + value(l), 0);
   return (
     <table className="p-table">
       <thead>
         <tr>
-          <th style={{ width: kind === "labor" ? "14%" : "13%" }}>كود الصنف</th><th>اسم الصنف</th>
+          <th style={{ width: narrow ? "14%" : "13%" }}>كود الصنف</th><th>اسم الصنف</th>
           {kind === "parts" && <th style={{ width: "9%" }}>الجودة</th>}
-          <th style={{ width: kind === "labor" ? "14%" : "10%" }}>{kind === "labor" ? "الوقت / الكمية" : "الكمية"}</th>
-          <th style={{ width: kind === "labor" ? "14%" : "11%" }}>السعر</th><th style={{ width: kind === "labor" ? "15%" : "12%" }}>القيمة</th>
+          <th style={{ width: narrow ? "14%" : "10%" }}>{kind === "labor" ? "الوقت / الكمية" : "الكمية"}</th>
+          <th style={{ width: narrow ? "14%" : "11%" }}>السعر</th><th style={{ width: narrow ? "15%" : "12%" }}>القيمة</th>
         </tr>
       </thead>
       <tbody>
         {rows.map((l) => (
           <tr key={l.id}>
-            <td className="lat">{l.code}</td><td>{l.name}</td>
+            <td className="lat">{l.code}</td><td>{l.name}{l.customerSupplied && <> <span className="p-grade">قطعة العميل</span></>}</td>
             {kind === "parts" && <td>{l.grade ? <span className={`p-grade p-grade--${l.grade}`}>{GRADE_LABEL[l.grade]}</span> : "—"}</td>}
             <td className="lat c">{f.n(l.qtyMilli / 1000)}</td><td className="lat c">{f.pt(l.unitPricePt)}</td><td className="lat c">{f.pt(value(l))}</td>
           </tr>
@@ -268,10 +285,7 @@ export function PrintDraftStatement({ id }: { id: string }) {
           <Cell l="عداد كم" v={<span className="lat">{wo.odometerIn != null ? f.n(wo.odometerIn) : "—"}</span>} />
         </section>
 
-        <h2 className="p-h2">المصنعيات</h2>
-        <PTable rows={wo.lines.filter((l) => l.category === "labor")} kind="labor" />
-        <h2 className="p-h2">قطع الغيار</h2>
-        <PTable rows={wo.lines.filter((l) => l.category !== "labor")} kind="parts" />
+        <LineSections lines={wo.lines} />
 
         <section className="p-bottom">
           <div className="p-notes">
@@ -283,6 +297,7 @@ export function PrintDraftStatement({ id }: { id: string }) {
                 <T l="إجمالي المصنعيات" pt={t.gross.labor} />
                 <T l="إجمالي قطع الغيار" pt={t.gross.part} />
                 <T l="الزيوت والخامات" pt={t.gross.oil + t.gross.material + t.gross.paint} />
+                {hasServices(wo.lines) && <T l="إجمالي الخدمات" pt={t.gross.service} />}
                 {vat.enabled && <T l="الضريبة" pt={t.taxPt} />}
               </tbody>
             </table>
@@ -452,7 +467,7 @@ export function PrintReceipt({ id }: { id: string }) {
         <hr />
         {s.lines.map((l) => (
           <div key={l.id} className="r-line">
-            <span>{l.name}{l.grade ? ` (${GRADE_LABEL[l.grade]})` : ""}</span>
+            <span>{l.name}{l.grade ? ` (${GRADE_LABEL[l.grade]})` : ""}{l.customerSupplied ? " (قطعة العميل)" : ""}</span>
             <span className="r-row"><span className="lat">{f.n(l.qtyMilli / 1000)} × {f.pt(l.unitPricePt)}</span><b className="lat">{f.pt(Math.round((l.qtyMilli * l.unitPricePt) / 1000))}</b></span>
           </div>
         ))}

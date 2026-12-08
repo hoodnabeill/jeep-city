@@ -9,11 +9,12 @@ import { go, queryParam } from "../lib";
 export type ReportCol = { key: string; label: string; type: "text" | "date" | "int" | "money" | "qty" };
 export type ReportData = { title: string; columns: ReportCol[]; rows: Record<string, unknown>[]; totals?: Record<string, number>; summary?: Record<string, number>; note?: string };
 
-// Categorical slots validated with the dataviz palette checker (light surface): labor, parts, oils.
+// Categorical slots validated with the dataviz palette checker (light surface): labor, parts, oils, services (violet: orange failed next to the oils yellow).
 const SERIES = [
   { key: "labor", label: "المصنعيات", color: "#2a78d6" },
   { key: "parts", label: "قطع الغيار والخامات", color: "#1baf7a" },
   { key: "oils", label: "الزيوت", color: "#eda100" },
+  { key: "services", label: "الخدمات", color: "#6a4ce2" },
 ] as const;
 const DOW = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
@@ -189,7 +190,7 @@ function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
   /** Always two decimals and the currency, and never "-0". */
   const money = (pt: number) => <span className="money">{f.n((pt || 0) / 100, 2)}<span className="money__cur">ج.م</span></span>;
   const deduct = (item: string, sec: string) =>
-    DEDUCT.has(item) || item.startsWith("رد فلوس لعميل") || (sec === OUT_SECTION && item !== "سداد من الموظفين") || (!daily && sec === "المصروفات");
+    DEDUCT.has(item) || item.startsWith("رد فلوس لعميل") || (sec === OUT_SECTION && !item.startsWith("سداد من الموظفين")) || (!daily && sec === "المصروفات");
   const v = (item: string) => Number(r.rows.find((x) => x.item === item)?.amount ?? 0);
   const pct = (a: number, b: number) => (b ? `⁦${f.n(Math.round((a / b) * 100))}%⁩` : "—"); // isolated so the % stays after the number in RTL
   const sections = [...new Set(r.rows.map((x) => String(x.section)))];
@@ -279,11 +280,11 @@ function SalesView({ r, prev, base, from, view, setView, hover, setHover, widen 
   const f = useFmt();
   /** A baseline figure: undefined while it loads, null when there is no baseline. */
   const was = (v: (t: Record<string, number>) => number) => (prev ? v(prev.totals ?? {}) : prev);
-  const days = r.rows.map((d) => ({ date: String(d.date), count: Number(d.count), labor: Number(d.labor), parts: Number(d.parts) + Number(d.materials), oils: Number(d.oils), total: Number(d.total) }));
+  const days = r.rows.map((d) => ({ date: String(d.date), count: Number(d.count), labor: Number(d.labor), parts: Number(d.parts) + Number(d.materials), oils: Number(d.oils), services: Number(d.services ?? 0), total: Number(d.total) }));
   const t = r.totals ?? {}, s = r.summary ?? {};
-  const gross = (t.labor ?? 0) + (t.parts ?? 0) + (t.materials ?? 0) + (t.oils ?? 0);
+  const gross = (t.labor ?? 0) + (t.parts ?? 0) + (t.materials ?? 0) + (t.oils ?? 0) + (t.services ?? 0);
   const share = (v: number) => (gross ? Math.round((v / gross) * 100) : 0);
-  const max = Math.max(1, ...days.map((d) => d.labor + d.parts + d.oils));
+  const max = Math.max(1, ...days.map((d) => d.labor + d.parts + d.oils + d.services));
   const step = 10 ** Math.max(0, String(Math.round(max / 100)).length - 1) * 100;
   const top = Math.ceil(max / step) * step;
   const ticks = [0, top / 2, top];
@@ -293,7 +294,7 @@ function SalesView({ r, prev, base, from, view, setView, hover, setHover, widen 
     <>
       <div className={`strip rpt-kpis${days.length ? "" : " rpt-kpis--empty"}`}>
         <div className="strip__cell rpt-kpi--lead"><span className="strip__label">إجمالي المبيعات</span><Fig cur={t.total ?? 0} prev={was((p) => p.total ?? 0)} /><span className="strip__note">{f.n(t.count ?? 0)} بيان · خصم <Money pt={t.discount ?? 0} cur={false} /></span></div>
-        {[{ ...SERIES[0], v: t.labor ?? 0, p: was((p) => p.labor ?? 0) }, { ...SERIES[1], v: (t.parts ?? 0) + (t.materials ?? 0), p: was((p) => (p.parts ?? 0) + (p.materials ?? 0)) }, { ...SERIES[2], v: t.oils ?? 0, p: was((p) => p.oils ?? 0) }].map((x) => (
+        {[{ ...SERIES[0], v: t.labor ?? 0, p: was((p) => p.labor ?? 0) }, { ...SERIES[1], v: (t.parts ?? 0) + (t.materials ?? 0), p: was((p) => (p.parts ?? 0) + (p.materials ?? 0)) }, { ...SERIES[2], v: t.oils ?? 0, p: was((p) => p.oils ?? 0) }, { ...SERIES[3], v: t.services ?? 0, p: was((p) => p.services ?? 0) }].map((x) => (
           <div className="strip__cell" key={x.key}>
             <span className="strip__label" style={{ display: "flex", alignItems: "center", gap: 8 }}><i style={{ width: 10, height: 10, background: x.color, display: "inline-block" }} />{x.label}</span>
             <Fig cur={x.v} prev={x.p} />
@@ -316,9 +317,9 @@ function SalesView({ r, prev, base, from, view, setView, hover, setHover, widen 
                   <span className="num" style={{ position: "absolute", left: 0, top: -9, fontSize: 11, color: "var(--text-muted)", background: "var(--surface)", paddingInline: 4 }}>{f.n(tk / 100000)}k</span>
                 </div>
               ))}
-              <div className="bars" role="img" aria-label="المبيعات اليومية مقسمة إلى مصنعيات وقطع غيار وزيوت. التفاصيل في عرض الجدول." style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 56px))`, justifyContent: "space-around" }}>
+              <div className="bars" role="img" aria-label="المبيعات اليومية مقسمة إلى مصنعيات وقطع غيار وزيوت وخدمات. التفاصيل في عرض الجدول." style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 56px))`, justifyContent: "space-around" }}>
                 {days.map((d, i) => {
-                  const sum = d.labor + d.parts + d.oils || 1;
+                  const sum = d.labor + d.parts + d.oils + d.services || 1;
                   return (
                     <div key={d.date} className="bars__col" style={{ height: `${(sum / top) * 100}%`, alignSelf: "end", gap: 2 }} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
                       {SERIES.map((x) => <span key={x.key} style={{ height: `${(d[x.key] / sum) * 100}%`, background: x.color }} />)}
