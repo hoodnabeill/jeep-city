@@ -580,6 +580,8 @@ a.strip__cell:hover { background: var(--surface-hover); }
   .page-head__actions { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; scrollbar-width: none; padding-bottom: 2px; }
   .page-head__actions::-webkit-scrollbar { display: none; }
   .page-head__actions .btn { flex: none; }
+  /* A row with a ⋯ menu wraps instead of scrolling: a scrolling row clips the menu's list, so it looked like it never opened. */
+  .page-head__actions:has(.menu) { overflow: visible; flex-wrap: wrap; }
   /* The one yellow action floats above the tab bar, at the thumb end of the screen. */
   .page-head__actions .btn--primary {
     position: fixed; z-index: 35; inset-inline-end: 16px; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 16px);
