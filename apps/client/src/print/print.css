@@ -5,6 +5,10 @@
   max-width: 210mm; margin: 0 auto 20px; padding: 14px 0; background: #E4E1D7;
 }
 .print-toolbar .btn--primary { margin-inline-start: auto; }
+/* «مشاركة PDF» sits beside «طباعة» at the end; after a slow make it asks for one more tap (a share needs a fresh tap). */
+.print-toolbar .btn--pdf { margin-inline-start: auto; }
+.print-toolbar .btn--pdf + .btn--primary { margin-inline-start: 0; }
+.print-toolbar .btn--pdf-ready { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); font-weight: 700; }
 /* Phones: the A4 sheet scrolls sideways inside its own box (the page does not), and the toolbar wraps instead of clipping. */
 @media screen and (max-width: 860px) {
   .print-scroll { overflow-x: auto; }

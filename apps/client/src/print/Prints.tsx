@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import QRCode from "qrcode";
-import { ArrowRight, Printer } from "lucide-react";
-import { Button, GRADE_LABEL, Segmented, useFmt } from "@jc/ui";
+import { ArrowRight, FileDown, Printer, Share2 } from "lucide-react";
+import { Button, GRADE_LABEL, Segmented, useFmt, useToast } from "@jc/ui";
 import { CarPlate } from "../screens/common";
 import { useApi, useSetting } from "../data/hooks";
 import { api } from "../data/api";
@@ -15,6 +15,7 @@ import { CHECK_LABEL, type Condition } from "../screens/ConditionReport";
 import { ReportTable, useCell, type ReportData } from "../screens/Reports";
 import { countReport, scopeText, type Count } from "../screens/Counts";
 import { QrLabel, savedLabels, useLabelSize } from "../screens/Labels";
+import { shareOrSave, sheetsToPdf } from "./pdf";
 
 /** Shop name, address, phones and printed texts come from Settings. */
 type Shop = { nameAr: string; address: string; phones: string; ack: string; terms: string };
@@ -25,8 +26,49 @@ function useShop(): Shop | null {
   return { nameAr: String(s["shop.nameAr"] ?? ""), address: String(s["shop.address"] ?? ""), phones: phones || "يُضاف من الإعدادات", ack: String(s["print.ack"] ?? ""), terms: String(s["print.jobCardTerms"] ?? "") };
 }
 
-function Stage({ page, back, children, receipt, mode, setMode }: {
+/**
+ * «PDF»: the sheet(s) on this page as a PDF file, shared (phones, the iPhone home-screen app: WhatsApp, mail…) or saved.
+ * A share must start from a fresh tap: when making the file took too long, the button asks for one more tap.
+ */
+function PdfButton({ name }: { name: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState<File | null>(null);
+  const send = async (file: File) => {
+    try {
+      const r = await shareOrSave(file);
+      setReady(null);
+      if (r === "saved") toast("اتحفظ ملف الـ PDF.");
+    } catch {
+      setReady(file);
+    }
+  };
+  const make = async () => {
+    if (ready) return send(ready);
+    const sheets = [...document.querySelectorAll<HTMLElement>(".print-scroll .sheet")];
+    if (!sheets.length) return;
+    setBusy(true);
+    try {
+      const file = await sheetsToPdf(sheets, name.replace(/[\\/:*?"<>|]+/g, "-"));
+      await send(file);
+    } catch {
+      toast("مقدرناش نعمل الـ PDF على الجهاز ده. استخدم «طباعة» واختار حفظ PDF.", "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const canShare = typeof navigator !== "undefined" && !!navigator.share;
+  return (
+    <Button icon={canShare ? <Share2 /> : <FileDown />} disabled={busy} onClick={() => void make()} className={`btn--pdf${ready ? " btn--pdf-ready" : ""}`}>
+      {busy ? "جاري تجهيز الـ PDF…" : ready ? "اضغط للمشاركة" : canShare ? "مشاركة PDF" : "حفظ PDF"}
+    </Button>
+  );
+}
+
+function Stage({ page, back, children, receipt, mode, setMode, pdf }: {
   page: string; back: string; children: ReactNode; receipt?: boolean; mode?: "original" | "preview"; setMode?: (m: "original" | "preview") => void;
+  /** file name: shows the «PDF» button */
+  pdf?: string;
 }) {
   return (
     <div className={`print-stage${receipt ? " print-stage--receipt" : ""}`}>
@@ -34,6 +76,7 @@ function Stage({ page, back, children, receipt, mode, setMode }: {
       <div className="print-toolbar">
         <Button icon={<ArrowRight />} onClick={() => history.back()}>{back}</Button>
         {setMode && <Segmented label="نوع النسخة" value={mode!} onChange={setMode} options={[{ value: "original", label: "أصل" }, { value: "preview", label: "معاينة" }]} />}
+        {pdf && <PdfButton name={pdf} />}
         <Button variant="primary" icon={<Printer />} onClick={() => print()}>طباعة</Button>
       </div>
       <div className="print-scroll">{children}</div>
@@ -146,7 +189,8 @@ export function PrintStatement({ id }: { id: string }) {
   // A continued statement names itself on every page, so a loose page 2 (totals, amount due) still matches its statement.
   const counter = `@page { @bottom-center { content: "بيان رقم ${f.s(s.number)} · صفحة " counter(page) " من " counter(pages); font: 700 7pt "Cairo Variable", "Cairo", "Segoe UI", sans-serif; color: #5C5A55; direction: rtl; } }`;
   return (
-    <Stage page={`@page { size: A4; margin: 10mm; }${fit === "flow" ? counter : ""}`} back="رجوع للبيان" mode={mode} setMode={setMode}>
+    <Stage page={`@page { size: A4; margin: 10mm; }${fit === "flow" ? counter : ""}`} back="رجوع للبيان" mode={mode} setMode={setMode}
+      pdf={`${STATEMENT_KIND[s.kind]} ${s.number}${d.customerName ? ` - ${d.customerName}` : ""}`}>
       <article className="sheet" ref={sheet}>
         {(mode === "preview" || s.status === "cancelled") && <div className="p-watermark" aria-hidden><span>{s.status === "cancelled" ? "ملغي" : "معاينة"}</span></div>}
         <DocHeader shop={shop} title={STATEMENT_KIND[s.kind]} no={f.s(s.number)} noLabel="رقم البيان" />
@@ -269,7 +313,8 @@ export function PrintDraftStatement({ id }: { id: string }) {
   const t = totalsOf(wo.lines, {}, vat);
   const T = ({ l, pt }: { l: string; pt: number }) => <tr><th>{l}</th><td className="lat">{f.pt(pt)}</td></tr>;
   return (
-    <Stage page="@page { size: A4; margin: 10mm; } .p-watermark { font-size: 44pt; white-space: nowrap; }" back="رجوع لأمر الشغل">
+    <Stage page="@page { size: A4; margin: 10mm; } .p-watermark { font-size: 44pt; white-space: nowrap; }" back="رجوع لأمر الشغل"
+      pdf={`بيان مبدئي - أمر ${wo.number}${wo.customer?.name ? ` - ${wo.customer.name}` : ""}`}>
       <article className="sheet" ref={sheet}>
         <div className="p-watermark" aria-hidden><span>بيان مبدئي - غير مدفوع</span></div>
         <DocHeader shop={shop} title="بيان مبدئي - غير مدفوع" no="—" noLabel="رقم البيان" />
