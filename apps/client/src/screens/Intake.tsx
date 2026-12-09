@@ -10,7 +10,7 @@ import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
 import { CarDiagram, MARK_KIND, type Mark } from "./CarDiagram";
-import { carName, CarPlate, EMPTY_PLATE, plateError, PlateInput, SignaturePad } from "./common";
+import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeInput, plateError, PlateInput, SignaturePad } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -30,7 +30,7 @@ export function Intake() {
   const [car, setCar] = useState<Picked | null>(null);
   const history = useApi<History>(car ? `/vehicles/${car.vehicle.id}/history` : null);
   const [newCar, setNewCar] = useState(false);
-  const [nc, setNc] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", licenseNo: "", name: "", mobile: "" });
+  const [nc, setNc] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "", licenseNo: "", name: "", mobile: "" });
   const [ncErr, setNcErr] = useState<Record<string, string>>({});
   const plateTypes = usePlateTypes();
   const [odo, setOdo] = useState("");
@@ -109,7 +109,7 @@ export function Intake() {
       if (newCar) {
         const c = await api<{ id: string }>("/customers", { method: "POST", body: { name: nc.name, mobile: nc.mobile, whatsapp: nc.mobile } });
         const v = await api<{ id: string }>("/vehicles", { method: "POST", body: {
-          customerId: c.id, plateType: nc.plateType, plateLetters: nc.plateLetters, plateDigits: nc.plateDigits, chassis: nc.chassis || null, make: nc.make, model: nc.model || null, year: nc.year ? Number(nc.year) : null, licenseNo: nc.licenseNo || null,
+          customerId: c.id, plateType: nc.plateType, plateLetters: nc.plateLetters, plateDigits: nc.plateDigits, chassis: nc.chassis || null, make: nc.make.trim() || null, model: nc.model || null, year: nc.year ? Number(nc.year) : null, color: nc.color?.trim() || null, licenseNo: nc.licenseNo || null,
         } });
         vehicleId = v.id;
       }
@@ -192,9 +192,10 @@ export function Intake() {
                 <div className="form-grid" style={{ ["--cols" as string]: 3 }}>
                   <PlateInput value={nc} onChange={(p) => { setNc({ ...nc, ...p }); setNcErr({ ...ncErr, plate: "" }); }} error={ncErr.plate} />
                   <Field label="رقم الشاسيه (VIN)" hint="17 حرفًا ورقمًا"><Input className="lat" dir="ltr" value={nc.chassis} onChange={set("chassis")} placeholder="1C4RJFAG5FC625874" maxLength={17} /></Field>
-                  <Field label="الماركة"><Select value={nc.make} onChange={set("make")}>{["Jeep", "Dodge", "Chrysler", "Ford", "Chevrolet", "GMC", "Cadillac"].map((x) => <option key={x}>{x}</option>)}</Select></Field>
+                  <Field label="الماركة" hint="اختار أو اكتب أي ماركة"><MakeInput value={nc.make} onChange={set("make")} /></Field>
                   <Field label="الموديل والطراز"><Input className="lat" value={nc.model} onChange={set("model")} placeholder="Grand Cherokee WK2" /></Field>
                   <Field label="سنة الصنع"><Input num value={nc.year} onChange={set("year")} placeholder="2018" /></Field>
+                  <Field label="اللون"><ColorInput value={nc.color ?? ""} onChange={set("color")} /></Field>
                   <Field label="رقم الرخصة"><Input num value={nc.licenseNo} onChange={set("licenseNo")} /></Field>
                   <Field label="اسم العميل" required error={ncErr.name}><Input value={nc.name} onChange={set("name")} /></Field>
                   <Field label="الموبايل" required hint="يُستخدم للواتساب" error={ncErr.mobile}><Input num inputMode="tel" value={nc.mobile} onChange={set("mobile")} placeholder="010xxxxxxxx" /></Field>

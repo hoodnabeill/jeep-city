@@ -7,7 +7,7 @@ import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Customer, History, LedgerRow, PaymentMethod } from "../data/types";
-import { carName, CarPlate, EMPTY_PLATE, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
+import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeInput, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -106,7 +106,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const methods = useApi<PaymentMethod[]>("/payment-methods");
   const [collect, setCollect] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
   const [carOpen, setCarOpen] = useState(false);
-  const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "" });
+  const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "" });
   const plateTypes = usePlateTypes();
   if (!c) return <PageState loading={cq.loading || hist0.loading} error={cq.error ?? hist0.error} onRetry={cq.reload} />;
   const h = hist.data;
@@ -230,15 +230,16 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
 
       <Dialog open={carOpen} onClose={() => setCarOpen(false)} title={`سيارة جديدة لـ ${c.name}`}
         footer={<><Button onClick={() => setCarOpen(false)}>رجوع</Button><Button variant="primary" disabled={!!plateError(nv, plateTypes)} onClick={async () => {
-          const r = await run(() => api<{ id: string }>("/vehicles", { method: "POST", body: { customerId: c.id, plateType: nv.plateType, plateLetters: nv.plateLetters, plateDigits: nv.plateDigits, chassis: nv.chassis || null, make: nv.make, model: nv.model || null, year: nv.year ? Number(nv.year) : null } }), "تمت إضافة السيارة.");
+          const r = await run(() => api<{ id: string }>("/vehicles", { method: "POST", body: { customerId: c.id, plateType: nv.plateType, plateLetters: nv.plateLetters, plateDigits: nv.plateDigits, chassis: nv.chassis || null, make: nv.make.trim() || null, model: nv.model || null, year: nv.year ? Number(nv.year) : null, color: nv.color.trim() || null } }), "تمت إضافة السيارة.");
           if (r) { setCarOpen(false); setCarId(r.id); }
         }}>حفظ</Button></>}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           <PlateInput value={nv} onChange={(p) => setNv({ ...nv, ...p })} />
           <Field label="الشاسيه"><Input className="lat" dir="ltr" maxLength={17} value={nv.chassis} onChange={(e) => setNv({ ...nv, chassis: e.target.value })} /></Field>
-          <Field label="الماركة"><Select value={nv.make} onChange={(e) => setNv({ ...nv, make: e.target.value })}>{["Jeep", "Dodge", "Chrysler", "Ford", "Chevrolet", "GMC", "Cadillac"].map((x) => <option key={x}>{x}</option>)}</Select></Field>
+          <Field label="الماركة" hint="اختار أو اكتب أي ماركة"><MakeInput value={nv.make} onChange={(e) => setNv({ ...nv, make: e.target.value })} /></Field>
           <Field label="الموديل"><Input className="lat" value={nv.model} onChange={(e) => setNv({ ...nv, model: e.target.value })} /></Field>
           <Field label="السنة"><Input num value={nv.year} onChange={(e) => setNv({ ...nv, year: e.target.value })} /></Field>
+          <Field label="اللون"><ColorInput value={nv.color} onChange={(e) => setNv({ ...nv, color: e.target.value })} /></Field>
         </div>
       </Dialog>
     </div>

@@ -28,6 +28,14 @@ export function useWaTemplates(): WaTemplate[] {
   return (s.data?.["whatsapp.templates"] as WaTemplate[] | undefined) ?? [];
 }
 
+/** Suggestions only: the shop is mostly American cars but takes any make, so the field accepts free text. */
+const CAR_MAKES = ["Jeep", "Dodge", "Chrysler", "RAM", "Ford", "Lincoln", "Chevrolet", "GMC", "Cadillac", "Hummer",
+  "Land Rover", "Range Rover", "Toyota", "Lexus", "Nissan", "Mitsubishi", "Hyundai", "Kia", "Mercedes-Benz", "BMW", "Audi", "Volkswagen", "Porsche"];
+const CAR_COLORS = ["أبيض", "أسود", "فضي", "رمادي", "أحمر", "أزرق", "كحلي", "أخضر", "زيتي", "بيج", "بني", "ذهبي", "برتقالي", "أصفر"];
+type TextInputProps = { value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void };
+export const MakeInput = (p: TextInputProps) => <><Input className="lat" dir="ltr" list="jc-car-makes" maxLength={40} placeholder="Jeep / Land Rover / ..." {...p} /><datalist id="jc-car-makes">{CAR_MAKES.map((x) => <option key={x} value={x} />)}</datalist></>;
+export const ColorInput = (p: TextInputProps) => <><Input list="jc-car-colors" maxLength={30} placeholder="أبيض، أسود، فضي..." {...p} /><datalist id="jc-car-colors">{CAR_COLORS.map((x) => <option key={x} value={x} />)}</datalist></>;
+
 export const carName = (v?: { make: string | null; model: string | null; variant?: string | null } | null) =>
   v ? [v.make, v.model, v.variant].filter(Boolean).join(" ") : "";
 
