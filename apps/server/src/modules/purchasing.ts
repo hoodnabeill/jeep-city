@@ -2,7 +2,7 @@
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { egyptMobile, lineValuePt, searchKey, uuidv7 } from "@jc/core";
+import { can, deniedMessage, egyptMobile, lineValuePt, searchKey, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -14,15 +14,28 @@ import { supplierBalancePt } from "./ledger";
 import { once } from "./repeat";
 import { Id, int, opt } from "../http";
 
-const SupplierIn = z.object({ id: z.uuid().optional(), name: z.string().trim().min(2).max(120), contact: opt(80), phone: opt(30), whatsapp: opt(30), address: opt(200), notes: opt(1000), openingBalancePt: int.optional() });
+const SupplierIn = z.object({ id: z.uuid().optional(), name: z.string().trim().min(2).max(120), contact: opt(80), phone: opt(30), whatsapp: opt(30), address: opt(200), notes: opt(1000), openingBalancePt: int.optional(), paymentMethodId: z.string().max(40).nullable().optional(), paymentDetails: opt(300) });
 
-/** `ledgerId`: the id of the payment's ledger row (a supplier payment's body id, phase F). */
-async function payOut(tx: Db, actor: { id: string }, supplierId: string, methodId: string, amountPt: number, refType: string, refId: string, reference?: string, ledgerId?: string) {
+/** The usual method of a supplier: an active real (non-credit) payment method, or none. */
+async function checkUsualMethod(tx: Db, methodId: string | null | undefined) {
+  if (!methodId) return;
   const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, methodId));
   if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية للمورد.");
-  if (m.needsReference && !reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
-  await tx.insert(supplierLedger).values({ id: ledgerId ?? uuidv7(), supplierId, amountPt: -amountPt, kind: "payment", refType, refId, createdBy: actor.id });
-  if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -amountPt, kind: "supplier_payment", refType, refId, note: reference ?? null, movedAt: new Date(), createdBy: actor.id });
+}
+
+type PayOpts = { reference?: string; note?: string; fromCash?: boolean; paidAt?: Date; ledgerId?: string };
+/**
+ * Money paid to a supplier: one ledger row with how it was paid. Only cash taken from the drawer (`fromCash`, default on)
+ * writes a cash movement; other methods, and cash from outside the drawer, never touch it. `ledgerId`: a supplier payment's body id (phase F).
+ */
+async function payOut(tx: Db, actor: { id: string }, supplierId: string, methodId: string, amountPt: number, refType: string, refId: string, o: PayOpts = {}) {
+  const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, methodId));
+  if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية للمورد.");
+  if (m.needsReference && !o.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
+  const fromCash = m.isCash && (o.fromCash ?? true);
+  const now = new Date();
+  await tx.insert(supplierLedger).values({ id: o.ledgerId ?? uuidv7(), supplierId, amountPt: -amountPt, kind: "payment", refType, refId, methodId, reference: o.reference ?? null, note: o.note ?? null, fromCash, paidAt: o.paidAt ?? now, createdBy: actor.id });
+  if (fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -amountPt, kind: "supplier_payment", refType, refId, note: o.reference ?? null, movedAt: now, createdBy: actor.id });
 }
 
 /** A repeat of a purchase or a return answers from the stored row. */
@@ -46,6 +59,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     if (s.whatsapp && !egyptMobile(s.whatsapp)) throw new AppError(422, "bad_whatsapp", "رقم الواتساب غير صحيح. اكتب رقم موبايل مصري مثل 01001234567.");
     const id = s.id ?? uuidv7();
     await db.transaction(async (tx) => {
+      await checkUsualMethod(tx, s.paymentMethodId);
       await tx.insert(suppliers).values({ ...s, id, nameKey: searchKey(s.name), openingBalancePt: s.openingBalancePt ?? 0, createdBy: actorOf(req).id });
       if (s.openingBalancePt) await tx.insert(supplierLedger).values({ id: uuidv7(), supplierId: id, amountPt: s.openingBalancePt, kind: "opening", createdBy: actorOf(req).id });
     });
@@ -57,6 +71,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     const { id } = Id.parse(req.params);
     const s = SupplierIn.partial().omit({ openingBalancePt: true }).parse(req.body);
     if (s.whatsapp && !egyptMobile(s.whatsapp)) throw new AppError(422, "bad_whatsapp", "رقم الواتساب غير صحيح. اكتب رقم موبايل مصري مثل 01001234567.");
+    await checkUsualMethod(db, s.paymentMethodId);
     await db.update(suppliers).set({ ...s, ...(s.name ? { nameKey: searchKey(s.name) } : {}), updatedAt: new Date() }).where(eq(suppliers.id, id));
     return { id };
   });
@@ -64,19 +79,44 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
   app.get("/suppliers/:id/ledger", { preHandler: manage }, async (req) => {
     const { id } = Id.parse(req.params);
     const rows = await db.select().from(supplierLedger).where(eq(supplierLedger.supplierId, id)).orderBy(asc(supplierLedger.createdAt));
+    const pids = [...new Set(rows.filter((r) => r.refType === "purchase" && r.refId).map((r) => r.refId!))];
+    const docs = pids.length ? await db.select({ id: purchases.id, number: purchases.number, kind: purchases.kind, supplierRef: purchases.supplierRef }).from(purchases).where(inArray(purchases.id, pids)) : [];
     let bal = 0;
-    return rows.map((r) => ({ at: r.createdAt, kind: r.kind, refType: r.refType, refId: r.refId, amountPt: r.amountPt, balancePt: (bal += r.amountPt) }));
+    return rows.map((r) => {
+      const d = r.refType === "purchase" ? docs.find((x) => x.id === r.refId) : undefined;
+      return { at: r.createdAt, kind: r.kind, refType: r.refType, refId: r.refId, amountPt: r.amountPt, balancePt: (bal += r.amountPt), methodId: r.methodId, reference: r.reference, note: r.note, fromCash: r.fromCash, paidAt: r.paidAt, purchaseNumber: d?.number ?? null, purchaseKind: d?.kind ?? null, supplierRef: d?.supplierRef ?? null };
+    });
+  });
+
+  /** Open and paid invoices. Payments and returns are not tied to one invoice: all credits pay the oldest debt first, the opening balance before any invoice. */
+  app.get("/suppliers/:id/invoices", { preHandler: manage }, async (req) => {
+    const { id } = Id.parse(req.params);
+    const [sup] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, id));
+    if (!sup) throw notFound("المورد");
+    const rows = await db.select({ kind: supplierLedger.kind, amountPt: supplierLedger.amountPt }).from(supplierLedger).where(eq(supplierLedger.supplierId, id));
+    const balancePt = rows.reduce((a, r) => a + r.amountPt, 0);
+    let credit = -rows.filter((r) => r.amountPt < 0).reduce((a, r) => a + r.amountPt, 0) - rows.filter((r) => r.kind === "refund_received").reduce((a, r) => a + r.amountPt, 0);
+    const openingPt = rows.filter((r) => r.kind === "opening").reduce((a, r) => a + r.amountPt, 0);
+    const take = (debt: number) => { const t = Math.max(0, Math.min(credit, debt)); credit -= t; return t; };
+    const openingPaid = openingPt > 0 ? take(openingPt) : 0;
+    const list = await db.select().from(purchases).where(and(eq(purchases.supplierId, id), inArray(purchases.kind, ["invoice", "old"]))).orderBy(asc(purchases.purchaseDate), asc(purchases.createdAt), asc(purchases.number));
+    const invoices = list.map((p) => {
+      const paidPt = take(p.totalPt);
+      const remainingPt = p.totalPt - paidPt;
+      return { id: p.id, number: p.number, kind: p.kind, date: p.purchaseDate, supplierRef: p.supplierRef, dueDate: p.dueDate, note: p.note, totalPt: p.totalPt, paidPt, remainingPt, status: remainingPt === 0 ? "paid" : paidPt > 0 ? "partial" : "unpaid" };
+    }).reverse();
+    return { openingPt, openingRemainingPt: openingPt - openingPaid, balancePt, invoices };
   });
 
   app.post("/suppliers/:id/payments", { preHandler: [auth, requirePerm("supplier.manage"), requirePerm("cash.manage")] }, async (req, reply) => {
     const { id } = Id.parse(req.params);
-    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: int.positive(), reference: z.string().trim().max(64).optional() }).parse(req.body);
+    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: int.positive(), reference: z.string().trim().max(64).optional(), paidAt: z.iso.date().optional(), note: z.string().trim().max(300).optional(), fromCash: z.boolean().optional() }).parse(req.body);
     const actor = actorOf(req);
     const r = await once(db, actor, supplierLedger, p.id, async (tx) => {
       const [s] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, id));
       if (!s) throw notFound("المورد");
       const pid = uuidv7();
-      await payOut(tx, actor, id, p.methodId, p.amountPt, "supplier_payment", pid, p.reference, p.id);
+      await payOut(tx, actor, id, p.methodId, p.amountPt, "supplier_payment", pid, { reference: p.reference, note: p.note, fromCash: p.fromCash, paidAt: p.paidAt ? new Date(`${p.paidAt}T12:00:00+02:00`) : undefined, ledgerId: p.id });
       await audit(tx, actor, "supplier.payment", "supplier", id, null, p);
       return { balancePt: await supplierBalancePt(tx, id) };
     }, async (row, tx) => ({ balancePt: await supplierBalancePt(tx, row.supplierId) }));
@@ -90,9 +130,11 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     supplierId: z.uuid(),
     purchaseDate: z.iso.date(),
     supplierRef: z.string().trim().max(40).optional(),
-    payment: z.enum(["paid", "credit"]),
+    payment: z.enum(["paid", "credit", "partial"]),
+    paidPt: int.positive().optional(),
     paidMethodId: z.string().default("cash"),
     paidReference: z.string().trim().max(64).optional(),
+    fromCash: z.boolean().optional(),
     lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: int.positive(), unitCostPt: int.nonnegative() })).min(1).max(200),
   });
   app.post("/purchases", { preHandler: manage }, async (req, reply) => {
@@ -103,15 +145,43 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
       if (!s) throw notFound("المورد");
       const number = await nextNumber(tx, "purchase");
       const total = p.lines.reduce((a, l) => a + lineValuePt(l.qtyMilli, l.unitCostPt), 0);
-      await tx.insert(purchases).values({ id: p.id, number, kind: "invoice", supplierId: p.supplierId, purchaseDate: p.purchaseDate, payment: p.payment, totalPt: total, supplierRef: p.supplierRef ?? null, createdBy: actor.id });
+      if (p.payment === "partial" && (p.paidPt === undefined || p.paidPt < 1 || p.paidPt > total - 1)) throw new AppError(422, "bad_paid", "المبلغ المدفوع لازم يكون أكبر من صفر وأقل من إجمالي الفاتورة.");
+      const paidPt = p.payment === "paid" ? total : p.payment === "partial" ? p.paidPt! : 0;
+      await tx.insert(purchases).values({ id: p.id, number, kind: "invoice", supplierId: p.supplierId, purchaseDate: p.purchaseDate, payment: p.payment, totalPt: total, paidPt, supplierRef: p.supplierRef ?? null, createdBy: actor.id });
       for (const l of p.lines) {
         await tx.insert(purchaseLines).values({ id: uuidv7(), purchaseId: p.id, variantId: l.variantId, qtyMilli: l.qtyMilli, unitCostPt: l.unitCostPt });
         await move(tx, actor, { variantId: l.variantId, qtyMilli: l.qtyMilli, kind: "purchase_in", unitCostPt: l.unitCostPt, refType: "purchase", refId: p.id });
       }
       await tx.insert(supplierLedger).values({ id: uuidv7(), supplierId: p.supplierId, amountPt: total, kind: "purchase", refType: "purchase", refId: p.id, createdBy: actor.id });
-      if (p.payment === "paid") await payOut(tx, actor, p.supplierId, p.paidMethodId, total, "purchase", p.id, p.paidReference);
-      await audit(tx, actor, "purchase.create", "purchase", p.id, null, { number, totalPt: total, payment: p.payment });
+      if (paidPt > 0) await payOut(tx, actor, p.supplierId, p.paidMethodId, paidPt, "purchase", p.id, { reference: p.paidReference, fromCash: p.fromCash });
+      await audit(tx, actor, "purchase.create", "purchase", p.id, null, { number, totalPt: total, payment: p.payment, paidPt });
       return { id: p.id, number, totalPt: total };
+    }, stored);
+    reply.status(res.repeat ? 200 : 201);
+    return res.body;
+  });
+
+  /** An invoice from before the system: money only (no lines, no stock). It can come already part-paid. */
+  const OldIn = z.object({
+    id: z.uuid(), supplierRef: z.string().trim().max(40).optional(), invoiceDate: z.iso.date(), dueDate: z.iso.date().optional(), amountPt: int.positive(),
+    note: z.string().trim().max(300).optional(), paidPt: int.nonnegative().optional(), methodId: z.string().default("cash"), reference: z.string().trim().max(64).optional(), fromCash: z.boolean().optional(),
+  });
+  app.post("/suppliers/:id/old-invoices", { preHandler: manage }, async (req, reply) => {
+    const { id: supplierId } = Id.parse(req.params);
+    const o = OldIn.parse(req.body);
+    const actor = actorOf(req);
+    if ((o.paidPt ?? 0) > o.amountPt) throw new AppError(422, "bad_paid", "المدفوع أكبر من مبلغ الفاتورة.");
+    const paidPt = o.paidPt ?? 0;
+    if (paidPt > 0 && !can(actor, "cash.manage")) throw new AppError(403, "forbidden", deniedMessage("cash.manage"));
+    const res = await once(db, actor, purchases, o.id, async (tx) => {
+      const [s] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, supplierId));
+      if (!s) throw notFound("المورد");
+      const number = await nextNumber(tx, "purchase_old");
+      await tx.insert(purchases).values({ id: o.id, number, kind: "old", supplierId, purchaseDate: o.invoiceDate, payment: paidPt === 0 ? "credit" : paidPt === o.amountPt ? "paid" : "partial", totalPt: o.amountPt, paidPt, dueDate: o.dueDate ?? null, note: o.note ?? null, supplierRef: o.supplierRef ?? null, createdBy: actor.id });
+      await tx.insert(supplierLedger).values({ id: uuidv7(), supplierId, amountPt: o.amountPt, kind: "old_invoice", refType: "purchase", refId: o.id, createdBy: actor.id });
+      if (paidPt > 0) await payOut(tx, actor, supplierId, o.methodId, paidPt, "purchase", o.id, { reference: o.reference, fromCash: o.fromCash });
+      await audit(tx, actor, "supplier.oldInvoice", "purchase", o.id, null, { number, totalPt: o.amountPt, paidPt });
+      return { id: o.id, number, totalPt: o.amountPt };
     }, stored);
     reply.status(res.repeat ? 200 : 201);
     return res.body;

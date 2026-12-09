@@ -15,6 +15,7 @@ import {
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
+import { statementHidden } from "./prices";
 import { guardOverIssue, issueToWorkOrder, lockLevel, mainWarehouseId, move } from "./stock";
 import { Id, int, opt } from "../http";
 
@@ -105,10 +106,13 @@ export async function loadWorkOrder(db: Db, actor: Actor, id: string) {
   const [st] = await db.select({ id: statements.id, number: statements.number }).from(statements).where(and(eq(statements.workOrderId, id), eq(statements.status, "final")));
   const prev = wo.vehicleId ? await db.select({ km: odometerReadings.km, at: odometerReadings.readAt }).from(odometerReadings)
     .where(and(eq(odometerReadings.vehicleId, wo.vehicleId), sql`${odometerReadings.workOrderId} is distinct from ${id}`)).orderBy(desc(odometerReadings.readAt)).limit(1) : [];
+  // Old prices (phase L): a closed job whose statement is hidden from this user shows no money. Open jobs are never hidden.
+  const off = !isOpen(wo.status) && await statementHidden(db, actor, st?.id);
   return {
-    ...wo, engineer: row.engineer, vehicle: v ?? null, customer: c, technicians: techs, marks, approvals, statement: st ?? null,
+    ...wo, engineer: row.engineer, vehicle: v ?? null, customer: c, technicians: techs, statement: st ?? null,
+    marks, approvals: off ? approvals.map((a) => ({ ...a, oldPt: null, newPt: null })) : approvals, ...(off ? { estimatePt: null, pricesHidden: true as const } : {}),
     previousOdometer: prev[0] ?? null, editable: isOpen(wo.status),
-    lines: lines.map(({ l, tech }) => ({ id: l.id, category: l.category, itemId: l.itemId, variantId: l.variantId, code: l.code, name: l.name, grade: l.grade, unit: l.unit, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, technicianId: l.technicianId, technician: tech, finishedAt: l.finishedAt, customerSupplied: l.customerSupplied })),
+    lines: lines.map(({ l, tech }) => ({ id: l.id, category: l.category, itemId: l.itemId, variantId: l.variantId, code: l.code, name: l.name, grade: l.grade, unit: l.unit, qtyMilli: l.qtyMilli, unitPricePt: off ? null : l.unitPricePt, technicianId: l.technicianId, technician: tech, finishedAt: l.finishedAt, customerSupplied: l.customerSupplied })),
     canSeeCost: can(actor, "cost.view"),
   };
 }

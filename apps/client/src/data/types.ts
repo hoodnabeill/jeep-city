@@ -14,7 +14,7 @@ export type Customer = {
   governorate: string | null; address: string | null; notes: string | null; internalNotes: string | null; createdAt: string;
   vehicles: Vehicle[]; balancePt?: number; hasDebt?: boolean;
 };
-export type User = { id: string; displayName: string; username?: string; role: Role; permissions?: string[] | null; active?: boolean; owner?: boolean };
+export type User = { id: string; displayName: string; username?: string; role: Role; permissions?: string[] | null; active?: boolean; owner?: boolean; priceHistoryLimit?: number | null };
 export type Technician = { id: string; name: string; phone: string | null; active: boolean };
 
 export type WorkOrderRow = {
@@ -37,10 +37,14 @@ export type WorkOrder = WorkOrderRow & {
   customer: { id: string; name: string; mobile: string | null; whatsapp: string | null; internalNotes: string | null };
   technicians: { id: string; name: string }[]; marks: Mark[]; approvals: Approval[]; statement: { id: string; number: number } | null;
   previousOdometer: { km: number; at: string } | null; editable: boolean; lines: Line[];
+  /** Old prices (phase L): a closed job whose statement is hidden from this user; line prices, estimate and approvals are null then. */
+  pricesHidden?: boolean;
 };
 
 export type StatementRow = {
-  id: string; number: number; kind: "statement" | "direct_sale" | "byte"; status: "final" | "cancelled"; date: string; exitAt: string | null; amountDuePt: number; paidPt: number;
+  id: string; number: number; kind: "statement" | "direct_sale" | "byte"; status: "final" | "cancelled"; date: string; exitAt: string | null; amountDuePt: number | null; paidPt: number | null;
+  /** Old prices (phase L): the amounts are null for this user. */
+  pricesHidden?: boolean;
   methods: string[]; customer: { id: string; name: string }; vehicle: { id: string; plateType: string; plateLetters: string | null; plateDigits: string | null } | null; workOrderNumber: number | null; by: string | null;
 };
 export type Payment = { id: string; methodId: string; amountPt: number; reference: string | null; kind: "statement" | "debt_settlement" | "refund"; paidAt: string };
@@ -49,6 +53,10 @@ export type Statement = {
   discounts: Record<string, { mode: "amount"; valuePt: number } | { mode: "percent"; valueBp: number }>; totals: Totals; amountDuePt: number; notDone: string | null;
   status: "final" | "cancelled"; cancelReason: string | null; version: number; createdBy: string | null; createdAt: string; amountInWords: string; locked: boolean;
   lines: Line[]; payments: Payment[];
+  /** Old prices (phase L): totals, amounts, words, line prices and payment amounts are null for this user. */
+  pricesHidden?: boolean;
+  /** Direct sale to a counter buyer (phase L): the typed name and mobile; customerId is then the hidden «عميل كاونتر». */
+  buyerName?: string | null; buyerMobile?: string | null;
 };
 export const STATEMENT_KIND: Record<"statement" | "direct_sale" | "byte", string> = { statement: "بيان عميل", direct_sale: "بيع مباشر", byte: "بيان من بايت" };
 export type PlateType = { id: string; label: string; barColor: string | null; textColor: string; digitsOnly: boolean; small: boolean; toConfirm: boolean; sort: number; active: boolean };
@@ -66,14 +74,16 @@ export type CatalogHit = {
 };
 export type Package = { id: string; name: string; lines: { variantId: string; qtyMilli: number }[] };
 
-export type Supplier = { id: string; name: string; contact: string | null; phone: string | null; whatsapp: string | null; address: string | null; balancePt: number; lastPurchase: string | null; whatsappValid: boolean };
-export type LedgerRow = { at: string; kind: string; refType: string | null; refId: string | null; amountPt: number; balancePt: number };
+export type Supplier = { id: string; name: string; contact: string | null; phone: string | null; whatsapp: string | null; address: string | null; balancePt: number; lastPurchase: string | null; whatsappValid: boolean; paymentMethodId: string | null; paymentDetails: string | null; openingBalancePt: number };
+export type LedgerRow = { at: string; kind: string; refType: string | null; refId: string | null; amountPt: number; balancePt: number; methodId: string | null; reference: string | null; note: string | null; fromCash: boolean | null; paidAt: string | null; purchaseNumber: number | null; purchaseKind: string | null; supplierRef: string | null };
+export type SupplierInvoice = { id: string; number: number; kind: "invoice" | "old"; date: string; supplierRef: string | null; dueDate: string | null; note: string | null; totalPt: number; paidPt: number; remainingPt: number; status: "paid" | "partial" | "unpaid" };
+export type SupplierInvoices = { openingPt: number; openingRemainingPt: number; balancePt: number; invoices: SupplierInvoice[] };
 export type CashCurrent =
   | { open: false }
   | { open: true; session: { id: string; openedAt: string; openingPt: number; createdBy: string }; inPt: number; outPt: number; expectedPt: number; movements: { id: string; amountPt: number; kind: string; note: string | null; movedAt: string; by: string | null; refType: string | null }[] };
 export type Dashboard = { carsInShop: number; readyForPickup: number; myOpen: number; lowStock: number; salesTodayPt?: number; statementsToday?: number; cashInDrawerPt?: number | null; customerDebtPt?: number };
 export type History = {
   vehicle: Vehicle; odometer: { km: number; at: string; workOrderId: string | null; overrideReason: string | null }[];
-  visits: { workOrder: { id: string; number: number; type: WOType; status: WOStatus; enteredAt: string; odometerIn: number | null; complaint: string | null; engineer: string | null }; lines: { name: string; category: Category }[]; statement: { id: string; number: number; amountDuePt: number; status: string; exitAt: string } | null }[];
+  visits: { workOrder: { id: string; number: number; type: WOType; status: WOStatus; enteredAt: string; odometerIn: number | null; complaint: string | null; engineer: string | null }; lines: { name: string; category: Category }[]; statement: { id: string; number: number; amountDuePt: number | null; status: string; exitAt: string; pricesHidden?: boolean } | null }[];
 };
 export type LookupHit = { vehicle: Vehicle; customer: { id: string; name: string; mobile: string | null; whatsapp: string | null } };

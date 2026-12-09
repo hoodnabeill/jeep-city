@@ -1,8 +1,8 @@
 /** Statement list, direct sale (بيع مباشر, no car), sales returns (مرتجع المبيعات). */
-import { and, desc, eq, gte, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, cairoDay, divRound, searchKey, uuidv7 } from "@jc/core";
+import { amountInWords, cairoDay, can, deniedMessage, divRound, searchKey, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -12,8 +12,9 @@ import {
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
+import { hiddenStatements } from "./prices";
 import { recordPayments, totalsFor, validatePayments } from "./statements";
-import { move } from "./stock";
+import { lineCategory, move } from "./stock";
 import { int } from "../http";
 
 
@@ -32,52 +33,125 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const ids = rows.map((r) => r.s.id);
     const pays = ids.length ? await db.select({ statementId: payments.statementId, methodId: payments.methodId, net: sql<string>`sum(${payments.amountPt})` }).from(payments).where(inArray(payments.statementId, ids)).groupBy(payments.statementId, payments.methodId) : [];
     const methods = await db.select().from(paymentMethods);
+    const hidden = await hiddenStatements(db, actorOf(req), rows.map(({ s }) => s));
     return rows.map(({ s, c, v, woNumber, by }) => {
       const mine = pays.filter((p) => p.statementId === s.id && Number(p.net) > 0);
       const paidPt = mine.filter((p) => !methods.find((m) => m.id === p.methodId)?.isCredit).reduce((a, p) => a + Number(p.net), 0);
+      const off = hidden.has(s.id);
       return {
-        id: s.id, number: s.number, kind: s.kind, status: s.status, date: s.statementDate, exitAt: s.exitAt, amountDuePt: s.amountDuePt, paidPt,
-        methods: mine.map((p) => p.methodId), customer: c, vehicle: v?.id ? v : null, workOrderNumber: woNumber, by,
+        id: s.id, number: s.number, kind: s.kind, status: s.status, date: s.statementDate, exitAt: s.exitAt, amountDuePt: off ? null : s.amountDuePt, paidPt: off ? null : paidPt,
+        methods: mine.map((p) => p.methodId), customer: s.buyerName ? { ...c, name: s.buyerName } : c, vehicle: v?.id ? v : null, workOrderNumber: woNumber, by, ...(off ? { pricesHidden: true } : {}),
       };
     });
   });
 
-  /* Direct sale: a statement with its own lines and number series, no car or work order. */
+  /*
+   * Direct sale: a statement with its own lines and number series, no car or work order.
+   * Phase L: with no customerId the buyer is a counter buyer, a typed name and mobile kept on the statement, and the sale hangs
+   * on the hidden «عميل كاونتر». A counter buyer pays in full, never آجل. A typed line «بند حر» needs labor.free, as on work orders.
+   */
+  const COUNTER_NAME = "عميل كاونتر";
+  const CatalogLine = z.object({ variantId: z.uuid(), qtyMilli: int.positive() });
+  const FreeLine = z.object({ name: z.string().trim().min(2, "اكتب اسم البند.").max(80), category: z.enum(["service", "part", "labor"]), qtyMilli: int.positive(), unitPricePt: int.nonnegative() });
   const DirectSale = z.object({
     id: z.uuid(),
-    customerId: z.uuid(),
-    lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: int.positive() })).min(1).max(50),
+    customerId: z.uuid().optional(),
+    buyerName: z.string().trim().max(80).optional(),
+    buyerMobile: z.string().trim().max(20).optional(),
+    lines: z.array(z.union([CatalogLine, FreeLine])).min(1).max(50),
     payments: z.array(z.object({ methodId: z.string(), amountPt: int.positive(), reference: z.string().trim().max(64).optional() })).max(10),
   });
   app.post("/direct-sales", { preHandler: [auth, requirePerm("statement.create")] }, async (req, reply) => {
     const d = DirectSale.parse(req.body);
     const actor = actorOf(req);
+    if (d.lines.some((l) => !("variantId" in l)) && !can(actor, "labor.free")) throw new AppError(403, "forbidden", deniedMessage("labor.free"));
+    const counter = !d.customerId || d.customerId === WALK_IN_CUSTOMER_ID;
+    const customerId = counter ? WALK_IN_CUSTOMER_ID : d.customerId!;
+    const buyer = counter ? { buyerName: d.buyerName || COUNTER_NAME, buyerMobile: d.buyerMobile ? westernDigits(d.buyerMobile) : null } : {};
     const res = await db.transaction(async (tx) => {
-      const [c] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, d.customerId));
+      const [c] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId));
       if (!c) throw notFound("العميل");
       const lines = [];
       for (const l of d.lines) {
+        if (!("variantId" in l)) { lines.push({ category: l.category, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, name: l.name, row: null }); continue; }
         const [row] = await tx.select({ v: itemVariants, i: items }).from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).where(eq(itemVariants.id, l.variantId));
         if (!row) throw notFound("الصنف");
-        lines.push({ ...l, v: row.v, i: row.i });
+        lines.push({ category: lineCategory(row.i), qtyMilli: l.qtyMilli, unitPricePt: row.v.sellPricePt, name: row.i.nameAr, row });
       }
-      const totals = await totalsFor(tx, lines.map((l) => ({ category: l.i.type, qtyMilli: l.qtyMilli, unitPricePt: l.v.sellPricePt })), {}, false);
+      const totals = await totalsFor(tx, lines, {}, false);
+      if (counter) {
+        const all = await tx.select().from(paymentMethods);
+        if (d.payments.some((p) => all.find((m) => m.id === p.methodId)?.isCredit))
+          throw new AppError(422, "counter_credit", "البيع لعميل كاونتر لازم يتدفع كامل. اختار عميل مسجل عشان الآجل.");
+      }
       const methods = await validatePayments(tx, d.payments, totals.amountDuePt);
       const number = await nextNumber(tx, "direct_sale");
       const now = new Date();
-      await tx.insert(statements).values({ id: d.id, number, kind: "direct_sale", customerId: d.customerId, statementDate: cairoDay(now), exitAt: now, discounts: {}, totals, amountDuePt: totals.amountDuePt, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+      await tx.insert(statements).values({ id: d.id, number, kind: "direct_sale", customerId, ...buyer, statementDate: cairoDay(now), exitAt: now, discounts: {}, totals, amountDuePt: totals.amountDuePt, createdBy: actor.id, deviceId: actor.deviceId ?? null });
       for (const l of lines) {
         const lineId = uuidv7();
-        await tx.insert(docLines).values({ id: lineId, statementId: d.id, category: l.i.type, itemId: l.i.id, variantId: l.v.id, code: l.i.code, name: l.i.nameAr, grade: l.v.grade, unit: l.i.unit, qtyMilli: l.qtyMilli, unitPricePt: l.v.sellPricePt, stockQtyMilli: l.i.trackStock ? l.qtyMilli : 0, createdBy: actor.id });
-        if (l.i.trackStock) await move(tx, actor, { variantId: l.v.id, qtyMilli: -l.qtyMilli, kind: "sale_out", refType: "doc_line", refId: lineId });
+        const it = l.row;
+        // A typed line has no item: no stock, saved by name and price only.
+        await tx.insert(docLines).values({
+          id: lineId, statementId: d.id, category: l.category, itemId: it?.i.id ?? null, variantId: it?.v.id ?? null, code: it?.i.code ?? null, name: l.name, grade: it?.v.grade ?? null,
+          unit: it?.i.unit ?? null, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, stockQtyMilli: it?.i.trackStock ? l.qtyMilli : 0, createdBy: actor.id,
+        });
+        if (it?.i.trackStock) await move(tx, actor, { variantId: it.v.id, qtyMilli: -l.qtyMilli, kind: "sale_out", refType: "doc_line", refId: lineId });
       }
-      await tx.insert(customerLedger).values({ id: uuidv7(), customerId: d.customerId, amountPt: totals.amountDuePt, kind: "statement", refType: "statement", refId: d.id, createdBy: actor.id });
-      await recordPayments(tx, actor, { id: d.id, customerId: d.customerId }, d.payments, methods, "statement");
-      await audit(tx, actor, "directSale.create", "statement", d.id, null, { number, amountDuePt: totals.amountDuePt });
+      await tx.insert(customerLedger).values({ id: uuidv7(), customerId, amountPt: totals.amountDuePt, kind: "statement", refType: "statement", refId: d.id, createdBy: actor.id });
+      await recordPayments(tx, actor, { id: d.id, customerId }, d.payments, methods, "statement");
+      await audit(tx, actor, "directSale.create", "statement", d.id, null, { number, amountDuePt: totals.amountDuePt, ...buyer });
       return { id: d.id, number, totals, amountInWords: amountInWords(totals.amountDuePt) };
     });
     reply.status(201);
     return res;
+  });
+
+  /** searchKey() in SQL, for the typed buyer name (no key column): drop marks, tatweel, spaces and dots; one form per letter. */
+  const keyOf = (col: typeof statements.buyerName) =>
+    sql`lower(translate(regexp_replace(coalesce(${col}, ''), ${"[ً-ٰـ \t._/-]"}, '', 'g'), 'أإآٱةىؤئ', 'ااااهيوي'))`;
+
+  /** «سجل البيع المباشر»: direct sales newest first, with the buyer (typed or registered), items and amounts; old-price rules apply. */
+  app.get("/direct-sales", { preHandler: [auth, requirePerm("statement.create")] }, async (req) => {
+    const q = z.object({ q: z.string().max(60).optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
+    const key = searchKey(q.q ?? "");
+    const like = `%${key}%`;
+    const rows = await db.select({ s: statements, c: { name: customers.name, mobile: customers.mobile } }).from(statements).innerJoin(customers, eq(customers.id, statements.customerId))
+      .where(and(
+        eq(statements.kind, "direct_sale"), q.from ? gte(statements.statementDate, q.from) : undefined, q.to ? lte(statements.statementDate, q.to) : undefined,
+        key ? or(sql`${statements.number}::text like ${like}`, sql`${keyOf(statements.buyerName)} like ${like}`, ilike(statements.buyerMobile, like), ilike(customers.nameKey, like), ilike(customers.mobile, like)) : undefined,
+      )).orderBy(desc(statements.statementDate), desc(statements.createdAt)).limit(q.limit);
+    const ids = rows.map((r) => r.s.id);
+    const lines = ids.length ? await db.select({ statementId: docLines.statementId, name: docLines.name }).from(docLines).where(and(inArray(docLines.statementId, ids), isNull(docLines.archivedAt))).orderBy(docLines.createdAt) : [];
+    const pays = ids.length ? await db.select({ statementId: payments.statementId, methodId: payments.methodId, net: sql<string>`sum(${payments.amountPt})` }).from(payments).where(inArray(payments.statementId, ids)).groupBy(payments.statementId, payments.methodId) : [];
+    const methods = await db.select().from(paymentMethods);
+    const hidden = await hiddenStatements(db, actorOf(req), rows.map(({ s }) => s));
+    return rows.map(({ s, c }) => {
+      const names = lines.filter((l) => l.statementId === s.id).map((l) => l.name);
+      const paidPt = pays.filter((p) => p.statementId === s.id && Number(p.net) > 0 && !methods.find((m) => m.id === p.methodId)?.isCredit).reduce((a, p) => a + Number(p.net), 0);
+      const off = hidden.has(s.id);
+      return {
+        id: s.id, number: s.number, date: s.statementDate, exitAt: s.exitAt, status: s.status, counter: s.customerId === WALK_IN_CUSTOMER_ID,
+        buyer: s.buyerName ?? c.name, mobile: s.buyerMobile ?? c.mobile, items: names.slice(0, 4).join("، "), lineCount: names.length,
+        amountDuePt: off ? null : s.amountDuePt, paidPt: off ? null : paidPt, ...(off ? { pricesHidden: true } : {}),
+      };
+    });
+  });
+
+  /** Counter buyers seen before (their own list, apart from the customers): name and mobile, most recent first. */
+  app.get("/direct-sales/buyers", { preHandler: [auth, requirePerm("statement.create")] }, async (req) => {
+    const { q } = z.object({ q: z.string().max(60).optional() }).parse(req.query);
+    const key = searchKey(q ?? "");
+    const digits = westernDigits(q ?? "").replace(/\D/g, "");
+    const last = sql`max(${statements.createdAt})`;
+    const rows = await db.select({ name: statements.buyerName, mobile: statements.buyerMobile }).from(statements)
+      .where(and(
+        eq(statements.kind, "direct_sale"), eq(statements.customerId, WALK_IN_CUSTOMER_ID), isNotNull(statements.buyerName),
+        // The default name with no mobile says nothing about who it was.
+        sql`not (${statements.buyerName} = ${COUNTER_NAME} and ${statements.buyerMobile} is null)`,
+        key ? or(sql`${keyOf(statements.buyerName)} like ${`%${key}%`}`, digits ? ilike(statements.buyerMobile, `%${digits}%`) : undefined) : undefined,
+      )).groupBy(statements.buyerName, statements.buyerMobile).orderBy(sql`${last} desc`).limit(8);
+    return rows;
   });
 
   /**

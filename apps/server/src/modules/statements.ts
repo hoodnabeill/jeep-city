@@ -12,6 +12,7 @@ import {
   cashMovements, customerLedger, docLines, items, itemVariants, paymentMethods, payments, statementRevisions, statements, workOrders,
 } from "../db/schema";
 import { getSetting } from "./settings";
+import { statementHidden } from "./prices";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { lineCategory, move } from "./stock";
@@ -242,12 +243,12 @@ export async function getStatement(db: Db, actor: Actor, statementId: string) {
   if (!st) throw notFound("البيان");
   const lines = await activeLines(db, st.id);
   const pays = await db.select().from(payments).where(eq(payments.statementId, st.id));
+  const base = { ...st, amountInWords: amountInWords(st.amountDuePt), locked: !can(actor, "statement.editSaved"), lines: lines.map(({ stockQtyMilli: _s, ...l }) => l), payments: pays };
+  if (!(await statementHidden(db, actor, st.id))) return base;
+  // Old prices (phase L): names, quantities, dates and numbers stay; every amount goes.
   return {
-    ...st,
-    amountInWords: amountInWords(st.amountDuePt),
-    locked: !can(actor, "statement.editSaved"),
-    lines: lines.map(({ stockQtyMilli: _s, ...l }) => l),
-    payments: pays,
+    ...base, totals: null, discounts: {}, amountDuePt: null, amountInWords: null, pricesHidden: true as const,
+    lines: base.lines.map((l) => ({ ...l, unitPricePt: null })), payments: pays.map((p) => ({ ...p, amountPt: null })),
   };
 }
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  ArrowRight, BellRing, CircleCheck, ClipboardCheck, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
+  ArrowRight, BellRing, CircleCheck, ClipboardCheck, EyeOff, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
 } from "lucide-react";
 import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { PageState } from "../shell/Shell";
@@ -52,6 +52,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const v = wo.vehicle, c = wo.customer;
   const t = totalsOf(wo.lines, {}, vat);
   const editable = wo.editable;
+  // Old prices (phase L): a closed job whose statement is hidden from this user comes with no prices.
+  const hidden = !!wo.pricesHidden;
   const over = wo.estimatePt ? t.statementGrossPt > wo.estimatePt : false;
   const car = carName(v);
   const technicians = (techs.data ?? []).filter((x) => x.active);
@@ -108,7 +110,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
               : wo.type === "repair" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
             <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
               { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
-              ...(billPrice ? [{ label: "اطبع بيان مبدئي", icon: <ReceiptText />, onSelect: () => go(`/print/draft-statement/${wo.id}`) }] : []),
+              ...(billPrice && !hidden ? [{ label: "اطبع بيان مبدئي", icon: <ReceiptText />, onSelect: () => go(`/print/draft-statement/${wo.id}`) }] : []),
               { label: "رسالة واتساب", icon: <MessageCircle />, onSelect: () => setWaOpen(true) },
               ...(wo.vehicle ? [{ label: "تذكير صيانة", icon: <BellRing />, onSelect: () => setRemOpen(true) }] : []),
               { label: "توقيع العميل", icon: <FileSignature />, onSelect: () => { setSig(null); setSigOpen(true); } },
@@ -129,13 +131,14 @@ export function WorkOrderScreen({ id }: { id: string }) {
 
           {tab === "work" && (
             <>
+              {hidden && <div className="lock-note"><EyeOff /><div>الأسعار القديمة مخفية لحسابك.</div></div>}
               <Panel title="العمليات" icon={<Wrench />} flush className="wo-jobs"
                 sub={editable ? "صرف القطعة يخصم من المخزن فورًا، وحذف البند يرجع الكمية للمخزن." : undefined}
                 actions={laborJobs > 0 && <span className="wo-jobs__done">انتهى <b className="num">{f.n(doneJobs)}</b> من <b className="num">{f.n(laborJobs)}</b></span>}>
                 <div className="jobs">
                   {/* An empty order still shows one job's shape (sections, header rows, totals foot), so the advisor sees where lines will land. */}
                   {(jobs.length ? jobs : [{ labor: null, parts: [] }]).map((j, i, all) => (
-                    <JobCard key={j.labor?.id ?? "loose"} job={j} n={i + 1} editable={editable} technicians={technicians} vat={vat} priceEditable={canPrice} onChange={changeLine} onRemove={removeLine}
+                    <JobCard key={j.labor?.id ?? "loose"} job={j} n={i + 1} editable={editable} technicians={technicians} vat={vat} priceEditable={canPrice} hidePrices={hidden} onChange={changeLine} onRemove={removeLine}
                       picker={editable && jobs.length > 0 && i === all.length - 1 && <ItemPicker kind="parts" issueMode onPick={addLine} onCustomer={addCustomerPart} />} />
                   ))}
                 </div>
@@ -194,7 +197,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                 <thead><tr><th>الوقت</th><th className="num">التقدير السابق</th><th className="num">التقدير الجديد</th><th>وافق</th><th>الطريقة</th></tr></thead>
                 <tbody>
                   {wo.approvals.map((a) => (
-                    <tr key={a.id}><td><When iso={a.approvedAt} /></td><td className="num">{a.oldPt != null ? <Money pt={a.oldPt} cur={false} /> : "—"}</td><td className="num"><Money pt={a.newPt} cur={false} /></td><td>{a.approvedByName}</td><td>{{ phone: "تليفون", whatsapp: "واتساب", in_person: "حضوريًا" }[a.method] ?? a.method}</td></tr>
+                    <tr key={a.id}><td><When iso={a.approvedAt} /></td><td className="num">{a.oldPt != null ? <Money pt={a.oldPt} cur={false} /> : "—"}</td><td className="num">{a.newPt != null ? <Money pt={a.newPt} cur={false} /> : "—"}</td><td>{a.approvedByName}</td><td>{{ phone: "تليفون", whatsapp: "واتساب", in_person: "حضوريًا" }[a.method] ?? a.method}</td></tr>
                   ))}
                   {!wo.approvals.length && <tr><td colSpan={5} className="hint-line" style={{ textAlign: "center" }}>لا توجد تكلفة تقديرية مسجلة.</td></tr>}
                 </tbody>
@@ -206,7 +209,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
 
         <aside className="sticky-side stack">
-          <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}`}>
+          {!hidden && <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}`}>
             <div className="totals__due">
               <div className="totals__due-label"><span>الإجمالي حتى الآن</span><span>قبل الخصم</span></div>
               <div className="totals__due-value"><Money pt={t.amountDuePt} /></div>
@@ -222,7 +225,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                 {over && editable && <Button size="sm" onClick={() => setApproveOpen(true)}>تسجيل موافقة</Button>}
               </div>
             )}
-          </div>
+          </div>}
           <div className="wo-facts">
             <h2 className="wo-facts__title">بيانات الزيارة</h2>
             <dl className="wo-meta">

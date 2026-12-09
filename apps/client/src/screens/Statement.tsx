@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, XCircle } from "lucide-react";
+import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, XCircle } from "lucide-react";
 import { Badge, Button, DL, Dialog, Field, IconButton, Input, Menu, Money, Panel, Segmented, Select, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { amountInWords, uuidv7, toPt, type Category, type Discount } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
@@ -63,6 +63,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
 
   const locked = !!saved && !editing;
   const cancelled = saved?.status === "cancelled";
+  // Old prices (phase L): the server sent no amounts; names and quantities stay, printing and sending are off.
+  const hidden = !!saved?.pricesHidden;
   const discounts: Partial<Record<Category, Discount>> = {};
   const dl = toDiscount(dLabor), dp = toDiscount(dParts), ds = toDiscount(dServices);
   if (dl) discounts.labor = dl;
@@ -70,14 +72,16 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   if (ds) discounts.service = ds;
   // «الخدمات» shows only on statements that have service lines, so older ones look as before.
   const hasServices = lines.some((l) => l.category === "service");
-  const t = locked ? saved!.totals : totalsOf(lines, discounts, vat);
+  const t = hidden ? totalsOf([], {}, vat) : locked ? saved!.totals : totalsOf(lines, discounts, vat);
   const payPt = (p: PayRow) => toPt(p.amount) || 0;
   const isCredit = (id: string) => methods.find((m) => m.id === id)?.isCredit;
   const paid = pays.filter((p) => !isCredit(p.methodId)).reduce((a, p) => a + payPt(p), 0);
   const credit = pays.filter((p) => isCredit(p.methodId)).reduce((a, p) => a + payPt(p), 0);
   const remaining = t.amountDuePt - paid - credit;
   const v = wo?.vehicle ?? null;
-  const c = wo?.customer ?? (customer ? { id: customer.id, name: customer.name, mobile: customer.mobile, whatsapp: customer.whatsapp } : null);
+  // A counter buyer (phase L) shows the typed name and mobile; the hidden «عميل كاونتر» behind it has no page to open.
+  const buyer = saved?.buyerName ? { name: saved.buyerName, mobile: saved.buyerMobile ?? null } : null;
+  const c = wo?.customer ?? (customer ? { id: customer.id, name: buyer?.name ?? customer.name, mobile: buyer ? buyer.mobile : customer.mobile, whatsapp: buyer ? buyer.mobile : customer.whatsapp } : null);
   const payBody = () => pays.filter((p) => payPt(p) > 0).map((p) => ({ methodId: p.methodId, amountPt: payPt(p), reference: p.reference || undefined }));
 
   const validate = () => {
@@ -120,7 +124,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   };
 
   useHotkey("s", save, [locked, busy, pays, lines, dLabor, dParts, dServices, notDone]);
-  useHotkey("p", () => saved && go(`/print/statement/${saved.id}`), [saved?.id]);
+  useHotkey("p", () => saved && !hidden && go(`/print/statement/${saved.id}`), [saved?.id, hidden]);
 
   return (
     <div className="stack">
@@ -131,15 +135,15 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
         </>}
         sub={saved ? <>تاريخ البيان <span className="num">{f.date(saved.statementDate)}</span>{saved.exitAt && <> · الخروج <When iso={saved.exitAt} /></>}</> : <>من أمر الشغل {f.s(wo!.number)}. الخروج يُسجل عند الحفظ.</>}
         actions={<>
-          {saved && c && <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`مرحبًا ${c.name}، هذا بيان سيارتك رقم ${saved.number} من Jeep City. المطلوب ${f.ptReal(saved.amountDuePt)} جنيه. شكرًا لزيارتك.`} />}
-          {saved && canEditSaved && locked && !cancelled && saved.kind !== "byte" && <Button icon={<PenLine />} onClick={() => setEditing(true)}>تعديل</Button>}
-          {saved && <Menu label="المزيد" icon={<MoreHorizontal />} items={[
+          {saved && c && !hidden && <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`مرحبًا ${c.name}، هذا بيان سيارتك رقم ${saved.number} من Jeep City. المطلوب ${f.ptReal(saved.amountDuePt)} جنيه. شكرًا لزيارتك.`} />}
+          {saved && canEditSaved && locked && !cancelled && !hidden && saved.kind !== "byte" && <Button icon={<PenLine />} onClick={() => setEditing(true)}>تعديل</Button>}
+          {saved && (canEditSaved || !hidden || (canCancel && !cancelled && saved?.kind !== "byte")) && <Menu label="المزيد" icon={<MoreHorizontal />} items={[
             ...(canEditSaved ? [{ label: "سجل التعديلات", icon: <History />, onSelect: () => setHistOpen(true) }] : []),
-            { label: "إيصال حراري 80 مم", icon: <ReceiptText />, onSelect: () => go(`/print/receipt/${saved.id}`) },
+            ...(hidden ? [] : [{ label: "إيصال حراري 80 مم", icon: <ReceiptText />, onSelect: () => go(`/print/receipt/${saved.id}`) }]),
             ...(canCancel && !cancelled && saved?.kind !== "byte" ? [{ label: "إلغاء البيان", icon: <XCircle />, danger: true, onSelect: () => setCancelOpen(true) }] : []),
           ]} />}
           {locked
-            ? <Button variant="primary" icon={<Printer />} kbd="Ctrl P" onClick={() => go(`/print/statement/${saved!.id}`)}>طباعة</Button>
+            ? !hidden && <Button variant="primary" icon={<Printer />} kbd="Ctrl P" onClick={() => go(`/print/statement/${saved!.id}`)}>طباعة</Button>
             : <>
                 {saved && <Button onClick={() => { setEditing(false); setLines(saved.lines); }}>إلغاء التعديل</Button>}
                 <Button variant="primary" icon={<Save />} kbd="Ctrl S" disabled={busy} onClick={save}>{saved ? "حفظ التعديل" : busy ? "جاري الحفظ…" : "حفظ البيان"}</Button>
@@ -147,7 +151,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
         </>}
       />
 
-      {locked && !canEditSaved && (
+      {hidden && <div className="lock-note"><EyeOff /><div>الأسعار القديمة مخفية لحسابك.</div></div>}
+      {locked && !canEditSaved && !hidden && (
         <div className="lock-note"><LockKeyhole /><div><b>هذا البيان محفوظ ولا يمكن تعديله إلا من الإدارة.</b><br /><span className="muted">لو فيه خطأ، اطلب من الإدارة فتحه للتعديل. كل تعديل يُسجل باسم من عدّله ووقته.</span></div></div>
       )}
       {cancelled && saved?.cancelReason && <div className="lock-note" style={{ background: "var(--bad-bg)", color: "var(--bad)", borderColor: "transparent" }}><XCircle /><div><b>بيان ملغي.</b> السبب: {saved.cancelReason}</div></div>}
@@ -161,7 +166,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
               <span className="vin">{v?.chassis}</span>
             </div>
             <DL cols={3} items={[
-              { label: "اسم العميل", value: c ? <Link to={`/customers/${c.id}`} className="link">{c.name}</Link> : "—" },
+              { label: "اسم العميل", value: c ? (buyer ? <>{c.name} <Badge tone="outline">كاونتر</Badge></> : <Link to={`/customers/${c.id}`} className="link">{c.name}</Link>) : "—" },
               { label: "رقم أمر الشغل", value: wo ? <Link to={`/work-orders/${wo.id}`} className="link num">{f.s(wo.number)}</Link> : "بيع مباشر" },
               { label: "مهندس الاستقبال", value: wo?.engineer ?? "—" },
               { label: "تاريخ ووقت الدخول", value: wo ? <When iso={wo.enteredAt} /> : "—" },
@@ -174,14 +179,14 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
           </div>
 
           <Panel title="المصنعيات" flush>
-            <LinesTable kind="labor" lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
+            <LinesTable kind="labor" hidePrices={hidden} lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
           </Panel>
           <Panel title="قطع الغيار" sub="تشمل الزيوت والخامات المصروفة على السيارة" flush>
-            <LinesTable kind="parts" lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
+            <LinesTable kind="parts" hidePrices={hidden} lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
           </Panel>
           {hasServices && (
             <Panel title="الخدمات" sub="غسيل وشغل برا الورشة" flush>
-              <LinesTable kind="services" lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
+              <LinesTable kind="services" hidePrices={hidden} lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
             </Panel>
           )}
           {!saved && <p className="hint-line">لتعديل البنود ارجع إلى <Link to={`/work-orders/${wo!.id}`} className="link">أمر الشغل</Link>. البيان يأخذ البنود كما هي عند الحفظ.</p>}
@@ -192,6 +197,17 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
         </div>
 
         <aside className="sticky-side stack" aria-label="الإجماليات والدفع">
+          {hidden ? (
+            <div className="totals">
+              <div className="totals__title"><span>الإجماليات والدفع</span></div>
+              <div className="totals__rows">
+                <div className="totals__row strong"><span>إجمالي المطلوب</span><span className="subtle">—</span></div>
+                {[...new Map((saved?.payments ?? []).filter((p) => p.kind === "statement").map((p) => [p.methodId, p])).values()].map((p) => (
+                  <div key={p.methodId} className="totals__row"><span><b>{methods.find((m) => m.id === p.methodId)?.label ?? p.methodId}</b>{p.reference && <span className="muted"> · مرجع <span className="lat">{p.reference}</span></span>}</span><span className="subtle">—</span></div>
+                ))}
+              </div>
+            </div>
+          ) : <>
           <div className="totals">
             <div className="totals__title"><span>الإجماليات</span></div>
             {!locked && (
@@ -219,7 +235,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
               <Row label="إجمالي بيان" pt={t.statementGrossPt} strong rule />
             </div>
             <div className="totals__due">
-              <span className="totals__due-label"><span>أجمالي المطلوب</span></span>
+              <span className="totals__due-label"><span>إجمالي المطلوب</span></span>
               <span className="totals__due-value"><Money pt={t.amountDuePt} /></span>
               <span className="totals__words">{f.hidden ? "" : amountInWords(t.amountDuePt)}</span>
             </div>
@@ -270,6 +286,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
               <div className="pay__sum done"><span><CircleCheck size={16} style={{ display: "inline", verticalAlign: -3 }} /> تم تسجيل المبلغ بالكامل</span><span /></div>
             )}
           </div>
+          </>}
         </aside>
       </div>
 

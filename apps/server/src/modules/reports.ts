@@ -135,7 +135,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
       const pw = await one(sql`select count(*) as n, sum(w.amount_pt) as total from partner_withdrawals w where ${inRange(sql`w.taken_at`)}`);
       if (pw.n) add(OUT, "مسحوبات الشركاء", pw.total, pw.n);
       for (const p of await rows(db, sql`select p.payment, count(*)::int as n, sum(p.total_pt) as total from purchases p where p.kind = 'invoice' and p.purchase_date between ${from} and ${to} group by p.payment`))
-        add(OUT, p.payment === "credit" ? "مشتريات آجل" : "مشتريات نقدي", Number(p.total), Number(p.n));
+        add(OUT, p.payment === "credit" ? "مشتريات آجل" : p.payment === "partial" ? "مشتريات جزء مدفوع" : "مشتريات نقدي", Number(p.total), Number(p.n));
       const sp = await one(sql`select count(*) as n, sum(-l.amount_pt) as total from supplier_ledger l where l.kind = 'payment' and ${inRange(sql`l.created_at`)}`);
       if (sp.n) add(OUT, "مدفوعات للموردين", sp.total, sp.n);
 

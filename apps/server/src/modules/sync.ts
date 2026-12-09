@@ -1,7 +1,7 @@
 /**
  * Sync (PLAN §5). The server is the source of truth.
  *  - pull:   rows changed after a cursor (`server_seq`), filtered for what a PC may keep (never cost, cash or ledgers, D-20;
- *            item selling prices only for a user who may bill, seesBillPrice).
+ *            item selling prices only for a user who may bill, seesBillPrice; no statement amounts for a user with a price limit).
  *  - push:   writes queued on a PC while offline, replayed IN ORDER through the normal API (same validation,
  *            permissions and audit), each exactly once thanks to its mutation id.
  *  - events: Server-Sent Events: "something changed up to seq N"; the PC then pulls and refreshes its screens.
@@ -10,7 +10,7 @@ import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { z } from "zod";
-import { seesBillPrice, type PermissionHolder } from "@jc/core";
+import { priceHistoryLimit, seesBillPrice, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
@@ -48,7 +48,7 @@ export async function currentSeq(db: Db): Promise<number> {
 }
 
 /** Rows changed after `since`, at most `limit` per table; the cursor never skips a row of a table that hit its limit. */
-export async function pull(db: Db, who: PermissionHolder, since: number, limit = 2000) {
+export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?: number | null }, since: number, limit = 2000) {
   const raw: Record<string, Row[]> = {};
   let cursor = Infinity, more = false;
   for (const t of PULL) {
@@ -60,6 +60,12 @@ export async function pull(db: Db, who: PermissionHolder, since: number, limit =
   const out: Record<string, Row[]> = {};
   for (const t of PULL) out[t.name] = raw[t.name].filter((r) => Number(r.serverSeq) <= cursor).map((r) => (t.map ? t.map(r) : r));
   if (!seesBillPrice(who)) out.itemVariants = out.itemVariants.map((r) => omit(r, "sellPricePt"));
+  // Old prices (phase L): a user with a price limit keeps no statement amounts on the device; online the server applies N.
+  if (priceHistoryLimit(who) !== null) {
+    out.statements = out.statements.map((r) => omit(r, "amountDuePt", "totals", "discounts"));
+    out.payments = out.payments.map((r) => omit(r, "amountPt"));
+    out.docLines = out.docLines.map((r) => (r.statementId ? omit(r, "unitPricePt") : r));
+  }
   // Technicians of a work order live in a link table; send them on the work order row.
   const woIds = out.workOrders.map((w) => w.id as string);
   const links = woIds.length ? await db.select().from(workOrderTechnicians).where(inArray(workOrderTechnicians.workOrderId, woIds)) : [];
@@ -75,7 +81,8 @@ const REPLAYABLE = [
   /^\S+ \/work-orders(\/|$)/, /^\S+ \/statements(\/|$)/, /^\S+ \/customers(\/|$)/, /^\S+ \/vehicles(\/|$)/, /^\S+ \/direct-sales$/,
   /^PUT \/stock-counts\/[^/]+\/lines$/, /^POST \/stock-counts\/[^/]+\/scan$/,
   /^POST \/stock\/adjust$/, /^POST \/purchases$/, /^POST \/purchase-returns$/, /^POST \/items$/, /^PATCH \/items\/[^/]+$/,
-  /^POST \/suppliers\/[^/]+\/payments$/, /^POST \/cash\/movements$/, /^POST \/expenses$/, /^POST \/staff\/(entries|salaries)$/,
+  /^POST \/suppliers\/[^/]+\/(payments|old-invoices)$/, /^POST \/cash\/movements$/, /^POST \/expenses$/, /^POST \/staff\/(entries|salaries)$/,
+  /^PUT \/attendance$/,
 ];
 type Mut = { method: string; path: string; body?: unknown };
 const keys = (b: unknown) => (b && typeof b === "object" ? Object.keys(b) : []);

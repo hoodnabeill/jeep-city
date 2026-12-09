@@ -58,11 +58,11 @@ export function authenticate(db: Db, cfg: Config) {
       throw SESSION_ENDED();
     }
     // Role, permissions and active flag come from the database, never only from the token.
-    const [u] = await db.select({ id: users.id, role: users.role, permissions: users.permissions, active: users.active, isOwner: users.isOwner, mustChangePassword: users.mustChangePassword }).from(users).where(eq(users.id, sub));
+    const [u] = await db.select({ id: users.id, role: users.role, permissions: users.permissions, active: users.active, isOwner: users.isOwner, mustChangePassword: users.mustChangePassword, priceHistoryLimit: users.priceHistoryLimit }).from(users).where(eq(users.id, sub));
     if (!u || !u.active) throw SESSION_ENDED();
     // A password an admin typed (or one from before the owners release) must be replaced before anything else works.
     if (u.mustChangePassword && !PASSWORD_FREE.has(req.routeOptions.url ?? "")) throw new AppError(403, "password_change_required", "غيّر كلمة المرور الأول عشان تكمل.");
-    req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, owner: u.isOwner, sid, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
+    req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, owner: u.isOwner, priceHistoryLimit: u.priceHistoryLimit, sid, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
   };
 }
 
@@ -105,7 +105,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     }
     const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null);
     await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id);
-    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword } };
+    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword, priceHistoryLimit: u.priceHistoryLimit } };
   });
 
   app.post("/auth/refresh", async (req) => {
@@ -139,7 +139,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   app.get("/auth/me", { preHandler: auth }, async (req) => {
     const a = actorOf(req);
-    const [u] = await db.select({ id: users.id, name: users.displayName, username: users.username, role: users.role, permissions: users.permissions, owner: users.isOwner, mustChangePassword: users.mustChangePassword }).from(users).where(eq(users.id, a.id));
+    const [u] = await db.select({ id: users.id, name: users.displayName, username: users.username, role: users.role, permissions: users.permissions, owner: users.isOwner, mustChangePassword: users.mustChangePassword, priceHistoryLimit: users.priceHistoryLimit }).from(users).where(eq(users.id, a.id));
     return u;
   });
 

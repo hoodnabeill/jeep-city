@@ -12,6 +12,7 @@ import { actorOf } from "../auth/auth";
 import type { Db } from "../db/client";
 import { customers, docLines, payments, paymentMethods, shareTokens, statements, vehicles, workOrders } from "../db/schema";
 import { getSetting } from "./settings";
+import { statementHidden } from "./prices";
 import { AppError } from "../errors";
 
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -22,6 +23,9 @@ export function shareRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const { workOrderId } = z.object({ workOrderId: z.uuid() }).parse(req.body);
     const [wo] = await db.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.id, workOrderId));
     if (!wo) throw new AppError(404, "not_found", "أمر الشغل غير موجود.");
+    // The public page shows the job's statement amounts: no link for someone who may not see that statement's prices (phase L).
+    const [st] = await db.select({ id: statements.id }).from(statements).where(and(eq(statements.workOrderId, wo.id), eq(statements.status, "final")));
+    if (await statementHidden(db, actorOf(req), st?.id)) throw new AppError(403, "prices_hidden", "الأسعار القديمة مخفية لحسابك.");
     const days = Number(await getSetting(db, "share.days"));
     const token = randomBytes(24).toString("base64url");
     const actor = actorOf(req);

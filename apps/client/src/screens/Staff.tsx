@@ -2,11 +2,11 @@
  * الموظفين: everything about the engineers and technicians in one section, apart from the general reports.
  * - Performance: the people report (cars, comebacks, labor, parts, bonuses) for any period.
  * - Money: advances, debts, repayments, expenses spent on them, bonuses, and what each one owes the shop.
- * - Attendance: waits for the network fingerprint clock.
+ * - Attendance: Attendance.tsx.
  * - Employees, the file and the salary sheet: Employees.tsx and Salaries.tsx.
  */
 import { useState } from "react";
-import { Fingerprint, HandCoins, ReceiptText, UsersRound } from "lucide-react";
+import { HandCoins, ReceiptText, UsersRound } from "lucide-react";
 import { Badge, Button, EmptyState, Input, Money, Panel, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { useApi } from "../data/hooks";
@@ -77,16 +77,6 @@ export function StaffMoney() {
         </Panel>
       </div>}
       {d && <EntryDialog people={people} who={d.who} onClose={() => setD(null)} onSaved={() => { setD(null); s.reload(); }} />}
-    </div>
-  );
-}
-
-export function StaffAttendance() {
-  return (
-    <div className="bo">
-      <PageHead title="الحضور والانصراف" sub="حضور وانصراف المهندسين والفنيين من جهاز البصمة." />
-      <EmptyState icon={<Fingerprint />} title="مستني جهاز البصمة"
-        body="أول ما جهاز البصمة يتركّب على شبكة المحل، الحضور والانصراف هيتسجلوا هنا لوحدهم: مين جه، مين اتأخر، مين غاب، والساعات الإضافية لكل موظف." />
     </div>
   );
 }

@@ -76,6 +76,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     password: z.string().min(8, "كلمة المرور 8 حروف على الأقل.").max(128),
     /** null = the role's defaults. */
     permissions: z.array(z.enum(ACTIONS as [Action, ...Action[]])).max(ACTIONS.length).nullable().optional(),
+    /** Old prices (phase L): how many of a car's last statements show prices; null = all. */
+    priceHistoryLimit: z.number().int().min(0).max(1000).nullable().optional(),
   });
   // Owners (set only on the server, src/tools/set-owners.ts): nobody else can change an owner's account, and once owners
   // exist only an owner can create or change an admin account. Before any owner is set, admins manage admins as before.
@@ -84,7 +86,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   const ADMIN_OWNERS_ONLY = () => new AppError(403, "owners_only", "حسابات الإدارة يضيفها ويعدّلها المالك بس.");
 
   app.get("/users", { preHandler: auth }, async (req) => {
-    const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active, owner: users.isOwner }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
+    const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active, owner: users.isOwner, priceHistoryLimit: users.priceHistoryLimit }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
     // Everyone else needs the list to pick a reception engineer, nothing more.
     return can(actorOf(req), "settings.manage") ? all : all.filter((u) => u.active).map(({ id, displayName, role }) => ({ id, displayName, role }));
   });
@@ -94,9 +96,11 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, u.username));
     if (exists) throw new AppError(409, "username_taken", "اسم الدخول مستخدم من قبل.");
     const id = uuidv7();
+    // New engineers see no old prices unless set; admins see all.
+    const priceHistoryLimit = u.priceHistoryLimit !== undefined ? u.priceHistoryLimit : u.role === "engineer" ? 0 : null;
     // The admin typed this password, so the new user replaces it at the first login.
-    await db.insert(users).values({ id, username: u.username, displayName: u.displayName, role: u.role, permissions: u.permissions ?? null, passwordHash: await hashPassword(u.password), mustChangePassword: true, createdBy: actorOf(req).id });
-    await audit(db, actorOf(req), "user.create", "user", id, null, { username: u.username, role: u.role, permissions: u.permissions ?? null });
+    await db.insert(users).values({ id, username: u.username, displayName: u.displayName, role: u.role, permissions: u.permissions ?? null, priceHistoryLimit, passwordHash: await hashPassword(u.password), mustChangePassword: true, createdBy: actorOf(req).id });
+    await audit(db, actorOf(req), "user.create", "user", id, null, { username: u.username, role: u.role, permissions: u.permissions ?? null, priceHistoryLimit });
     reply.status(201);
     return { id };
   });
@@ -108,16 +112,16 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const me = actorOf(req);
     if (u.isOwner && u.id !== me.id) throw OWNER_LOCKED();
     // An owner keeps every permission: on their own account only the name and password change.
-    if (u.isOwner && (p.role !== undefined || p.permissions !== undefined || p.active !== undefined)) throw new AppError(422, "owner_fixed", "صلاحيات المالك ثابتة ومش بتتغير.");
+    if (u.isOwner && (p.role !== undefined || p.permissions !== undefined || p.active !== undefined || p.priceHistoryLimit !== undefined)) throw new AppError(422, "owner_fixed", "صلاحيات المالك ثابتة ومش بتتغير.");
     if ((u.role === "admin" || p.role === "admin") && !u.isOwner && !me.owner && (await ownersExist())) throw ADMIN_OWNERS_ONLY();
-    const next = { role: p.role ?? u.role, permissions: p.permissions === undefined ? u.permissions : p.permissions, active: p.active ?? u.active };
+    const next = { role: p.role ?? u.role, permissions: p.permissions === undefined ? u.permissions : p.permissions, active: p.active ?? u.active, priceHistoryLimit: p.priceHistoryLimit === undefined ? u.priceHistoryLimit : p.priceHistoryLimit };
     // Only a user manager can get here, so refusing to lock yourself out keeps at least one manager forever.
     if (id === actorOf(req).id && !(next.active && can(next, "settings.manage"))) throw new AppError(422, "self_lockout", "لا يمكنك إيقاف حسابك أو سحب صلاحية إدارة المستخدمين من نفسك.");
     const passwordHash = p.password ? await hashPassword(p.password) : u.passwordHash;
     // One transaction: a rename is replayed from the offline queue (phase F), so a 5xx must mean nothing was saved.
     await db.transaction(async (tx) => {
       await tx.update(users).set({
-        displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active,
+        displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active, priceHistoryLimit: next.priceHistoryLimit,
         passwordHash, updatedAt: new Date(),
         // A password typed by someone else is temporary; your own is not.
         mustChangePassword: p.password ? id !== me.id : u.mustChangePassword,
@@ -126,7 +130,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       // A new password ends that user's logins; on your own account your device stays logged in.
       if (p.password) await revokeSessions(tx, id, id === me.id ? me.sid : undefined);
       if (p.active !== undefined) await tx.update(employees).set({ active: p.active, updatedAt: new Date() }).where(eq(employees.userId, id));
-      await audit(tx, actorOf(req), "user.update", "user", id, { displayName: u.displayName, role: u.role, permissions: u.permissions, active: u.active }, { ...p, password: p.password ? "(changed)" : undefined });
+      await audit(tx, actorOf(req), "user.update", "user", id, { displayName: u.displayName, role: u.role, permissions: u.permissions, active: u.active, priceHistoryLimit: u.priceHistoryLimit }, { ...p, password: p.password ? "(changed)" : undefined });
     });
     return { id };
   });

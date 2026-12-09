@@ -43,6 +43,7 @@ export const PERMISSIONS = {
   "settings.manage": ADMIN,            // settings, users, technicians, devices, import, backups
   "audit.view": ADMIN,
   "ping.send": ADMIN,                  // ping a staff member again and again until they do a job (register a car)
+  "attendance.manage": ADMIN,          // manual check-in / check-out until the fingerprint machine (phase L)
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Action = keyof typeof PERMISSIONS;
@@ -102,6 +103,7 @@ export const PERMISSION_INFO: Record<Exclude<Action, "session.use">, { section: 
   "settings.manage": { section: "users", label: "الإعدادات والمستخدمين والأجهزة" },
   "audit.view": { section: "users", label: "سجل العمليات" },
   "ping.send": { section: "staff", label: "تنبيه الموظفين بإشعار متكرر لحد ما يعملوا المطلوب" },
+  "attendance.manage": { section: "staff", label: "تسجيل الحضور والانصراف" },
 };
 
 /** Arabic message shown when the server refuses an action. */
@@ -114,3 +116,10 @@ export const DENIED_MESSAGE: Partial<Record<Action, string>> = {
   "price.view": "سعر البيع مش ظاهر لحسابك. اطلب من الإدارة تفعيله.",
 };
 export const deniedMessage = (a: Action) => DENIED_MESSAGE[a] ?? "ليس لديك صلاحية لهذا الإجراء. اطلب من الإدارة تفعيلها.";
+
+/** Old prices (phase L): how many of a car's newest saved statements show prices to this user; null = all. Owners see all. */
+export const priceHistoryLimit = (who: { owner?: boolean; priceHistoryLimit?: number | null } | undefined | null): number | null =>
+  !who || who.owner ? null : who.priceHistoryLimit ?? null;
+
+/** The hidden customer every counter sale (direct sale without a registered customer) hangs on; migration 0019. */
+export const WALK_IN_CUSTOMER_ID = "00000000-0000-7000-8000-00000000c0de";

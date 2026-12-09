@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, Eraser, MessageCircle, Phone } from "lucide-react";
 import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt, useToast } from "@jc/ui";
-import { DEFAULT_CAR_MAKES, normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
+import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS, normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
 import { copyText, daysIn, Link, since } from "../lib";
 import { usePlateTypes } from "../data/plates";
 import { useAction, useApi, useSetting } from "../data/hooks";
@@ -60,6 +60,41 @@ export function MakeSelect({ value, onChange }: { value: string; onChange: (make
     <Select value={value} onChange={(e) => (e.target.value === ADD_MAKE ? setAdding(true) : onChange(e.target.value))}>
       {list.map((x) => <option key={x} value={x}>{x}</option>)}
       <option value={ADD_MAKE}>+ ماركة جديدة…</option>
+    </Select>
+  );
+}
+/** Model picker for a make: the shop's list (setting "vehicles.models"), «—» for none, «+ موديل جديد» to add one for everyone. */
+export function ModelSelect({ make, value, onChange }: { make: string; value: string; onChange: (model: string) => void }) {
+  const map = useSetting<Record<string, string[]>>("vehicles.models", DEFAULT_CAR_MODELS);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const add = useAction();
+  if (adding) {
+    const save = async () => {
+      const r = await add(() => api<Record<string, string[]>>("/vehicles/models", { method: "POST", body: { make: make.trim(), name } }), "اتضافت للقايمة.");
+      if (!r) return;
+      const key = Object.keys(r).find((k) => k.toLowerCase() === make.trim().toLowerCase());
+      onChange((key ? r[key]?.find((m) => m.toLowerCase() === name.trim().toLowerCase()) : undefined) ?? name.trim());
+      setAdding(false); setName("");
+    };
+    return (
+      <div className="row" style={{ gap: 6 }}>
+        <Input className="lat" dir="ltr" autoFocus maxLength={60} placeholder="Grand Cherokee WK2" value={name} onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) { e.preventDefault(); void save(); } if (e.key === "Escape") setAdding(false); }} />
+        <Button variant="primary" disabled={!name.trim() || !make.trim()} onClick={() => void save()}>إضافة</Button>
+        <Button variant="ghost" onClick={() => setAdding(false)}>رجوع</Button>
+      </div>
+    );
+  }
+  const key = Object.keys(map).find((k) => k.toLowerCase() === make.trim().toLowerCase());
+  const models = key ? map[key] ?? [] : [];
+  // An old car's model (or one typed before the make changed) stays selectable.
+  const list = value && !models.includes(value) ? [value, ...models] : models;
+  return (
+    <Select value={value} onChange={(e) => (e.target.value === ADD_MAKE ? setAdding(true) : onChange(e.target.value))}>
+      <option value="">—</option>
+      {list.map((x) => <option key={x} value={x}>{x}</option>)}
+      <option value={ADD_MAKE}>+ موديل جديد…</option>
     </Select>
   );
 }

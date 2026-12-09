@@ -31,16 +31,19 @@ export const jobsOf = (lines: Line[]) => lines.reduce<Job[]>((jobs, l) => {
 }, []);
 
 /** One job as a collapsible card: name, technician and state in the head; one table with a header row per section (labor / parts / oils, empty ones kept); the finish action and subtotal / tax / job total in one footer row. */
-export function JobCard({ job, n, editable, technicians, onChange, onRemove, picker, vat = NO_VAT, priceEditable }: {
+export function JobCard({ job, n, editable, technicians, onChange, onRemove, picker, vat = NO_VAT, priceEditable, hidePrices }: {
   job: Job; n: number; editable: boolean; technicians: Technician[]; picker?: ReactNode; vat?: Vat;
   /** Admin (item.manage): the price of each line can be changed on the open work order; the server audits it. */
   priceEditable?: boolean;
+  /** Old prices (phase L): a closed job whose prices are hidden from this user; every amount shows «—». */
+  hidePrices?: boolean;
   onChange: (line: Line, patch: LinePatch) => void; onRemove: (line: Line) => void;
 }) {
   const f = useFmt();
   const { labor, parts } = job;
   const service = labor?.category === "service";
   const jt = totalsOf(labor ? [labor, ...parts] : parts, {}, vat);
+  const M = (pt: number, cur = false) => (hidePrices ? <span className="subtle">—</span> : <Money pt={pt} cur={cur} />);
   const empty = !labor && !parts.length;
   const techName = (l: Line) => l.technician ?? technicians.find((t) => t.id === l.technicianId)?.name;
   const tech = labor && techName(labor);
@@ -74,8 +77,8 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
         ) : techName(l) ?? <span className="subtle">—</span>}
       </td>
       <td className="num" data-label={qtyLabel}>{editable ? <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} /> : <>{f.n(l.qtyMilli / 1000)} <span className="job__unit">{l.unit}</span></>}</td>
-      <td className="num" data-label="السعر">{editable && priceEditable && !l.customerSupplied ? <PriceInput key={l.unitPricePt} line={l} onCommit={(pt) => onChange(l, { unitPricePt: pt })} /> : <Money pt={l.unitPricePt} cur={false} />}</td>
-      <td className="num job__amt" data-label="القيمة"><Money pt={amountOf(l)} cur={false} /></td>
+      <td className="num" data-label="السعر">{editable && priceEditable && !l.customerSupplied ? <PriceInput key={l.unitPricePt} line={l} onCommit={(pt) => onChange(l, { unitPricePt: pt })} /> : M(l.unitPricePt)}</td>
+      <td className="num job__amt" data-label="القيمة">{M(amountOf(l))}</td>
       {editable && <td><IconButton size="sm" label={`حذف ${l.name}`} className="row-del" onClick={() => onRemove(l)}><Trash2 /></IconButton></td>}
     </tr>
   );
@@ -86,7 +89,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
         <span className="job__title"><b>{labor?.name ?? (empty ? editable ? "عملية جديدة" : "لا توجد عمليات" : "قطع بدون مصنعية")}</b>{labor?.code && <span className="lat">{labor.code}</span>}</span>
         {tech && <span className="job__tech">الفني <b>{tech}</b></span>}
         {labor && (labor.finishedAt ? <Badge tone="ok" dot>انتهى</Badge> : <Badge tone="work" dot>جاري</Badge>)}
-        <span className="job__sum"><Money pt={jt.amountDuePt} cur={false} /></span>
+        <span className="job__sum">{M(jt.amountDuePt)}</span>
         <ChevronDown className="job__chev" aria-hidden />
       </summary>
       <div className="table-wrap">
@@ -107,17 +110,19 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
             : empty && <span className="job__hint">{editable ? "ابدأ بمصنعية أو اصرف قطعة من خانة الإضافة." : "لم تُسجل عمليات على أمر الشغل."}</span>}
         </div>
         <dl className="job__sums">
-          <div><dt>الإجمالي الفرعي</dt><dd><Money pt={jt.statementGrossPt} cur={false} /></dd></div>
-          <div><dt>الضريبة</dt><dd>{vat.enabled ? <Money pt={jt.taxPt} cur={false} /> : <span className="subtle" title="الضريبة غير مفعلة في الإعدادات">—</span>}</dd></div>
-          <div className="job__total"><dt>إجمالي العملية <span>قبل الخصم</span></dt><dd><Money pt={jt.amountDuePt} /></dd></div>
+          <div><dt>الإجمالي الفرعي</dt><dd>{M(jt.statementGrossPt)}</dd></div>
+          <div><dt>الضريبة</dt><dd>{vat.enabled ? M(jt.taxPt) : <span className="subtle" title="الضريبة غير مفعلة في الإعدادات">—</span>}</dd></div>
+          <div className="job__total"><dt>إجمالي العملية <span>قبل الخصم</span></dt><dd>{M(jt.amountDuePt, true)}</dd></div>
         </dl>
       </div>
     </details>
   );
 }
 
-export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onChange, onRemove, issueMode }: {
+export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onChange, onRemove, issueMode, hidePrices }: {
   kind: "labor" | "parts" | "services"; lines: Line[]; editable: boolean; technicians?: Technician[]; issueMode?: boolean;
+  /** Old prices (phase L): a statement whose prices are hidden from this user; every amount shows «—». */
+  hidePrices?: boolean;
   onAdd?: (hit: CatalogHit, qtyMilli: number) => Promise<unknown>;
   onChange?: (line: Line, patch: { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null }) => void;
   onRemove?: (line: Line) => void;
@@ -125,6 +130,7 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
   const f = useFmt();
   const rows = lines.filter((l) => (kind === "labor" ? l.category === "labor" : kind === "services" ? l.category === "service" : l.category !== "labor" && l.category !== "service"));
   const sum = rows.reduce((a, l) => a + Math.round((l.qtyMilli * l.unitPricePt) / 1000), 0);
+  const M = (pt: number) => (hidePrices ? <span className="subtle">—</span> : <Money pt={pt} cur={false} />);
   return (
     <div className="table-wrap">
       <table className="table lines">
@@ -150,8 +156,8 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
                   <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} />
                 ) : <>{f.n(l.qtyMilli / 1000)} <span className="muted" style={{ fontFamily: "var(--font-ar)", fontSize: 12 }}>{l.unit}</span></>}
               </td>
-              <td className="num"><Money pt={l.unitPricePt} cur={false} /></td>
-              <td className="num" style={{ fontWeight: 700 }}><Money pt={Math.round((l.qtyMilli * l.unitPricePt) / 1000)} cur={false} /></td>
+              <td className="num">{M(l.unitPricePt)}</td>
+              <td className="num" style={{ fontWeight: 700 }}>{M(Math.round((l.qtyMilli * l.unitPricePt) / 1000))}</td>
               <td>
                 {editable && onChange ? (
                   <Select size="sm" className="tech-select" value={l.technicianId ?? ""} aria-label="الفني" onChange={(e) => onChange(l, { technicianId: e.target.value || null })}>
@@ -179,7 +185,7 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
         {rows.length > 0 && (
           <tfoot><tr>
             <td colSpan={kind === "parts" ? 4 : 3}>{kind === "labor" ? "إجمالي المصنعيات" : kind === "services" ? "إجمالي الخدمات" : "إجمالي قطع الغيار والزيوت والخامات"}</td>
-            <td className="num"><Money pt={sum} cur={false} /></td>
+            <td className="num">{M(sum)}</td>
             <td colSpan={(editable ? 3 : 2) - (kind === "services" ? 1 : 0)} />
           </tr></tfoot>
         )}

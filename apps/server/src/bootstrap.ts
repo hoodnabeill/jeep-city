@@ -50,6 +50,7 @@ export async function bootstrap(db: Db, opts: { workOrderStart?: number; stateme
   await ensureSeries(db, "purchase", 1180);
   await ensureSeries(db, "purchase_return", 1);
   await ensureSeries(db, "sales_return", 1);
+  await ensureSeries(db, "purchase_old", 1);
 }
 
 export async function createUser(db: Db, u: { username: string; displayName: string; role: "admin" | "engineer"; password: string }) {

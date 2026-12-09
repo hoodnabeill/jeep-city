@@ -4,7 +4,7 @@ import type { Db } from "../db/client";
 import { numberBlocks, numberSeries } from "../db/schema";
 import { AppError } from "../errors";
 
-export type Series = "work_order" | "statement" | "direct_sale" | "purchase" | "purchase_return" | "sales_return";
+export type Series = "work_order" | "statement" | "direct_sale" | "purchase" | "purchase_return" | "sales_return" | "purchase_old";
 
 /**
  * Next number of a series. Call inside the transaction that saves the document: if the transaction

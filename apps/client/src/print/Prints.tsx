@@ -156,6 +156,9 @@ const Cell = ({ l, v, en, span }: { l: string; v: ReactNode; en?: string; span?:
 const PlateText = ({ v }: { v?: { plateType?: string | null; plateLetters: string | null; plateDigits: string | null } | null }) =>
   v?.plateLetters || v?.plateDigits ? <CarPlate v={v} /> : <>—</>;
 
+/** Old prices (phase L): a statement whose prices are hidden from this user is not printed. */
+const OLD_PRICES_HIDDEN = "الأسعار القديمة مخفية لحسابك، الطباعة مش متاحة.";
+
 /** Statement + its work order (or customer for a direct sale) + payment method names. Staff names stay off customer prints. */
 function useStatementPrint(id: string) {
   const st = useApi<Statement>(`/statements/${id}`);
@@ -165,7 +168,7 @@ function useStatementPrint(id: string) {
   const shop = useShop();
   const ready = st.data && methods.data && shop && (st.data.workOrderId ? wo.data : cust.data);
   const error = st.error ?? wo.error ?? cust.error;
-  return { ready: !!ready, error, s: st.data!, wo: wo.data, customerName: wo.data?.customer.name ?? cust.data?.name ?? "", mobile: wo.data?.customer.mobile ?? cust.data?.mobile ?? "", methods: methods.data ?? [], shop: shop! };
+  return { ready: !!ready, error, s: st.data!, wo: wo.data, customerName: wo.data?.customer.name ?? st.data?.buyerName ?? cust.data?.name ?? "", mobile: wo.data?.customer.mobile ?? (st.data?.buyerName ? st.data.buyerMobile : cust.data?.mobile) ?? "", methods: methods.data ?? [], shop: shop! };
 }
 
 function netPayments(s: Statement) {
@@ -181,6 +184,7 @@ export function PrintStatement({ id }: { id: string }) {
   const sheet = useRef<HTMLElement>(null);
   const fit = useFitSheet(sheet, 277, [d.ready]);
   if (!d.ready) return <div className="print-stage"><PageState loading={!d.error} error={d.error} /></div>;
+  if (d.s.pricesHidden) return <div className="print-stage"><PageState loading={false} error={{ message: OLD_PRICES_HIDDEN }} /></div>;
   const { s, wo, shop } = d;
   const v = wo?.vehicle;
   const t = s.totals;
@@ -309,6 +313,7 @@ export function PrintDraftStatement({ id }: { id: string }) {
   useFitSheet(sheet, 277, [!!q.data && !!shop]);
   if (!allowed) return <div className="print-stage"><PageState loading={false} error={{ message: "ما عندكش صلاحية تشوف الأسعار." }} /></div>;
   if (!q.data || !shop) return <div className="print-stage"><PageState loading={!q.error} error={q.error} /></div>;
+  if (q.data.pricesHidden) return <div className="print-stage"><PageState loading={false} error={{ message: OLD_PRICES_HIDDEN }} /></div>;
   const wo = q.data, v = wo.vehicle;
   const t = totalsOf(wo.lines, {}, vat);
   const T = ({ l, pt }: { l: string; pt: number }) => <tr><th>{l}</th><td className="lat">{f.pt(pt)}</td></tr>;
@@ -496,6 +501,7 @@ export function PrintReceipt({ id }: { id: string }) {
   const d = useStatementPrint(id);
   const f = useFmt();
   if (!d.ready) return <div className="print-stage"><PageState loading={!d.error} error={d.error} /></div>;
+  if (d.s.pricesHidden) return <div className="print-stage"><PageState loading={false} error={{ message: OLD_PRICES_HIDDEN }} /></div>;
   const { s, wo, shop } = d;
   const v = wo?.vehicle;
   const t = s.totals;

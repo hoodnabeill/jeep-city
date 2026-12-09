@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { count, eq, sql } from "drizzle-orm";
+import { count, eq, ne, sql } from "drizzle-orm";
+import { WALK_IN_CUSTOMER_ID } from "@jc/core";
 import { describe, expect, it } from "vitest";
 import { bootstrap, createUser } from "../src/bootstrap";
 import { openDb } from "../src/db/client";
@@ -37,7 +38,7 @@ describe("Byte import (IMPORT_REPLACE_HISTORY)", () => {
 
       expect((await db.select({ n: count() }).from(stockLevels))[0].n).toBe(0);
       expect((await db.select({ n: count() }).from(stockMovements))[0].n).toBe(0);
-      expect((await db.select({ n: count() }).from(customers))[0].n).toBe(3);
+      expect((await db.select({ n: count() }).from(customers).where(ne(customers.id, WALK_IN_CUSTOMER_ID)))[0].n).toBe(3); // the hidden counter customer stays
       expect((await db.select({ number: workOrders.number }).from(workOrders).orderBy(workOrders.number)).map((w) => w.number)).toEqual([9001, 9002, 9003, 9004]);
       expect((await db.select({ number: statements.number }).from(statements).orderBy(statements.number)).map((s) => s.number)).toEqual([9001, 9002, 9003, 9004]);
 

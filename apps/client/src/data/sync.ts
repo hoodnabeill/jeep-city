@@ -7,7 +7,7 @@ import { api, authHeaders, forgetApiBase, isOnline, onConn, refreshSession, reso
 import { invalidateAll } from "./hooks";
 import { adoptDb, blockLeft, failures, getCursor, loadLocal, mergePull, onLocalChange, pending, setBlock, setPriceScope, settle, type Failed, type Mutation } from "./local";
 
-let running = false, userId = "", billPrice = true;
+let running = false, userId = "", billPrice = true, allHistory = true;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let stream: AbortController | null = null;
 let offConn: (() => void) | null = null, offLocal: (() => void) | null = null;
@@ -95,13 +95,13 @@ async function listen() {
   }
 }
 
-export async function startSync(id: string, seesBillPrice: boolean) {
-  if (running && userId === id && billPrice === seesBillPrice) return;
+export async function startSync(id: string, seesBillPrice: boolean, seesAllHistory = true) {
+  if (running && userId === id && billPrice === seesBillPrice && allHistory === seesAllHistory) return;
   stopSync();
-  running = true; userId = id; billPrice = seesBillPrice;
+  running = true; userId = id; billPrice = seesBillPrice; allHistory = seesAllHistory;
   await loadLocal();
   await pulling; // a pull of the previous user must not land after the price cleanup
-  await setPriceScope(seesBillPrice);
+  await setPriceScope(seesBillPrice, seesAllHistory);
   setFlushHook(flush);
   offConn = onConn((c) => { if (c === "online") { void flush(); void ensureNumbers(); } });
   offLocal = onLocalChange(() => { if (isOnline()) void flush(); });

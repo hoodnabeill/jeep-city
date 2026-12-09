@@ -77,8 +77,8 @@ export function Dashboard() {
                   <td className="num" style={{ textAlign: "right" }}>{f.s(s.number)}</td>
                   <td className="cell-main">{s.customer.name}</td>
                   <td className="hide-sm">{s.vehicle && <CarPlate v={s.vehicle} />}</td>
-                  <td className="num"><Money pt={s.amountDuePt} cur={false} /></td>
-                  <td>{s.status === "cancelled" ? <Badge tone="bad">ملغي</Badge> : s.paidPt >= s.amountDuePt ? <Badge tone="ok">مدفوع</Badge> : <Badge tone="warn">آجل</Badge>}</td>
+                  <td className="num">{s.amountDuePt === null ? <span className="muted">—</span> : <Money pt={s.amountDuePt} cur={false} />}</td>
+                  <td>{s.status === "cancelled" ? <Badge tone="bad">ملغي</Badge> : s.paidPt === null || s.amountDuePt === null ? <span className="muted">—</span> : s.paidPt >= s.amountDuePt ? <Badge tone="ok">مدفوع</Badge> : <Badge tone="warn">آجل</Badge>}</td>
                 </tr>
               ))}
               {recent.data?.length === 0 && <tr><td colSpan={5} className="hint-line" style={{ textAlign: "center" }}>لا توجد بيانات بعد.</td></tr>}

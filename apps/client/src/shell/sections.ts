@@ -44,7 +44,7 @@ export const SECTIONS: AppSection[] = [
       { to: "/staff/performance", label: "الأداء", icon: TrendingUp, perm: "staff.manage" },
       { to: "/staff/salaries", label: "المرتبات", icon: Banknote, perm: "staff.manage" },
       { to: "/staff/money", label: "السلف والمصروفات", icon: HandCoins, perm: "staff.manage" },
-      { to: "/staff/attendance", label: "الحضور والانصراف", icon: Fingerprint, perm: "staff.manage" },
+      { to: "/staff/attendance", label: "الحضور والانصراف", icon: Fingerprint, perm: "attendance.manage" },
       { to: "/pings", label: "تنبيه الشغالين", icon: BellRing, perm: "ping.send" },
       { to: "/staff", label: "الموظفين", icon: Users, perm: "staff.manage" },
     ],

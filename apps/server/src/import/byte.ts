@@ -11,8 +11,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { count, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { cairoDay, searchKey, uuidv7 } from "@jc/core";
+import { count, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { cairoDay, searchKey, uuidv7, WALK_IN_CUSTOMER_ID } from "@jc/core";
 import { bootstrap, createUser } from "../bootstrap";
 import { loadConfig } from "../config";
 import { openDb, type Db } from "../db/client";
@@ -40,7 +40,8 @@ export async function importByte(db: Db, dir: string, opts: ByteImportOptions = 
   const cars = read("cars"), wos = read("workorders").sort((a, b) => a.no - b.no), lines = read("lines"), itemRows = opts.skipItems || replace ? [] : read("items");
   // IMPORT_SKIP_ITEMS=1: start inventory empty. History lines keep their own name, code and price, with no item link.
 
-  const [{ n: existing }] = await db.select({ n: count() }).from(customers);
+  // The hidden counter customer (migration 0019) does not count as data.
+  const [{ n: existing }] = await db.select({ n: count() }).from(customers).where(ne(customers.id, WALK_IN_CUSTOMER_ID));
   if (existing && !replace) throw new Error("The target database already has customers. The Byte import only runs into an empty database.");
   await bootstrap(db);
   if (!replace) await createUser(db, { username: opts.adminUser ?? "ahmed", displayName: "أحمد الطنطاوي", role: "admin", password: password! });
@@ -243,7 +244,7 @@ export async function importByte(db: Db, dir: string, opts: ByteImportOptions = 
       await t.delete(workOrderPhotos); await t.delete(workOrderTechnicians); await t.delete(salesReturnLines); await t.delete(salesReturns);
       await t.delete(bonuses).where(isNotNull(bonuses.statementId)); await t.delete(statementRevisions); await t.delete(payments); await t.delete(customerLedger);
       await t.delete(reminders); await t.delete(docLines); await t.delete(statements); await t.delete(odometerReadings); await t.delete(workOrders);
-      await t.delete(vehicles); await t.delete(customers); await t.delete(shareTokens); await t.delete(syncMutations);
+      await t.delete(vehicles); await t.delete(customers).where(ne(customers.id, WALK_IN_CUSTOMER_ID)); await t.delete(shareTokens); await t.delete(syncMutations);
       await t.delete(cashMovements).where(inArray(cashMovements.kind, ["statement_payment", "debt_payment", "refund"]));
       await t.delete(stockCountLines); await t.delete(stockCounts); await t.delete(stockMovements); await t.delete(stockLevels);
       for (const l of ledgers) await t.execute(sql.raw(`alter table ${l} enable trigger ${l}_append_only`));

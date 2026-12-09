@@ -8,7 +8,8 @@ import { ChangePassword } from "./screens/ChangePassword";
 import { Dashboard } from "./screens/Dashboard";
 import { Home } from "./screens/Home";
 import { PartnersScreen } from "./screens/Partners";
-import { StaffAttendance, StaffMoney, StaffPerformance } from "./screens/Staff";
+import { StaffMoney, StaffPerformance } from "./screens/Staff";
+import { StaffAttendance } from "./screens/Attendance";
 import { EmployeeFile, StaffEmployees } from "./screens/Employees";
 import { StaffSalaries } from "./screens/Salaries";
 import { PingsScreen } from "./screens/Pings";
@@ -72,7 +73,7 @@ const routes: Route[] = [
   { path: "/staff/salaries", render: () => <StaffSalaries />, perm: "staff.manage" },
   { path: "/staff/performance", render: () => <StaffPerformance />, perm: "staff.manage" },
   { path: "/staff/money", render: () => <StaffMoney />, perm: "staff.manage" },
-  { path: "/staff/attendance", render: () => <StaffAttendance />, perm: "staff.manage" },
+  { path: "/staff/attendance", render: () => <StaffAttendance />, perm: "attendance.manage" },
   { path: "/settings", render: () => <SettingsScreen />, perm: "settings.manage" },
   { path: "/print/statement/:id", render: (p) => <PrintStatement id={p.id} />, bare: true },
   { path: "/print/draft-statement/:id", render: (p) => <PrintDraftStatement id={p.id} />, bare: true },

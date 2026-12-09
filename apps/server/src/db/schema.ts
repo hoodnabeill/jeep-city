@@ -50,6 +50,8 @@ export const users = pgTable("users", {
   isOwner: boolean("is_owner").notNull().default(false),
   /** Next login goes to the change-password page first; set for every account by migration 0013 and by any password an admin types. */
   mustChangePassword: boolean("must_change_password").notNull().default(false),
+  /** How many of a car's newest saved statements show their prices to this user; null = all (phase L). Owners see all. */
+  priceHistoryLimit: integer("price_history_limit"),
 }, (t) => [uniqueIndex("users_username_uq").on(t.username)]);
 
 export const sessions = pgTable("sessions", {
@@ -332,6 +334,9 @@ export const statements = pgTable("statements", {
   cancelReason: text("cancel_reason"),
   cancelledAt: ts("cancelled_at"),
   version: integer("version").notNull().default(1),
+  /** Direct sale to a counter buyer (phase L): the typed name and mobile; the customer is then the hidden «عميل كاونتر». */
+  buyerName: text("buyer_name"),
+  buyerMobile: text("buyer_mobile"),
 }, (t) => [uniqueIndex("statements_kind_number_uq").on(t.kind, t.number), index("statements_customer_ix").on(t.customerId)]);
 
 export const docLines = pgTable("doc_lines", {
@@ -406,17 +411,24 @@ export const suppliers = pgTable("suppliers", {
   address: text("address"),
   notes: text("notes"),
   openingBalancePt: money("opening_balance_pt").notNull().default(0),
+  /** How the shop usually pays this supplier, and where to send a transfer (account / InstaPay). */
+  paymentMethodId: text("payment_method_id").references(() => paymentMethods.id),
+  paymentDetails: text("payment_details"),
 });
 
 export const purchases = pgTable("purchases", {
   ...base(),
   number: bigint("number", { mode: "number" }).notNull(),
-  kind: text("kind").notNull().default("invoice"), // invoice | return
+  kind: text("kind").notNull().default("invoice"), // invoice | return | old (an invoice from before the system: money only, no stock)
   supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
   purchaseDate: text("purchase_date").notNull(),
-  payment: text("payment").notNull(), // paid | credit
+  payment: text("payment").notNull(), // paid | credit | partial
   totalPt: money("total_pt").notNull(),
   supplierRef: text("supplier_ref"),
+  /** paid when it was recorded (partial or paid); null on rows from before phase L */
+  paidPt: money("paid_pt"),
+  dueDate: text("due_date"),
+  note: text("note"),
 }, (t) => [uniqueIndex("purchases_kind_number_uq").on(t.kind, t.number)]);
 
 export const purchaseLines = pgTable("purchase_lines", {
@@ -435,6 +447,12 @@ export const supplierLedger = pgTable("supplier_ledger", {
   kind: text("kind").notNull(),
   refType: text("ref_type"),
   refId: uuid("ref_id"),
+  /** Payments (phase L): how, when, and whether the cash left the shop drawer. */
+  methodId: text("method_id").references(() => paymentMethods.id),
+  reference: text("reference"),
+  note: text("note"),
+  fromCash: boolean("from_cash"),
+  paidAt: ts("paid_at"),
 });
 
 export const cashSessions = pgTable("cash_sessions", {
@@ -565,6 +583,17 @@ export const staffEntries = pgTable("staff_entries", {
   approvedBy: uuid("approved_by").references(() => users.id),
   paymentMethodId: text("payment_method_id").references(() => paymentMethods.id),
 }, (t) => [index("staff_entries_at_ix").on(t.at), index("staff_entries_employee_ix").on(t.employeeId, t.at)]);
+
+/** Manual check-in/out per employee and Cairo day (phase L); the fingerprint machine will write here too (source). */
+export const attendance = pgTable("attendance", {
+  ...base(),
+  employeeId: uuid("employee_id").notNull().references(() => employees.id),
+  day: text("day").notNull(), // YYYY-MM-DD, Cairo
+  checkIn: ts("check_in"),
+  checkOut: ts("check_out"),
+  note: text("note"),
+  source: text("source").notNull().default("manual"),
+}, (t) => [uniqueIndex("attendance_employee_day_uq").on(t.employeeId, t.day), index("attendance_day_ix").on(t.day)]);
 
 export const reminders = pgTable("reminders", {
   ...base(), ...archived(),

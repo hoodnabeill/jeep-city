@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { api, ApiError, hasStoredSession, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
 import { startSync, stopSync } from "./data/sync";
 import { onInvalidate } from "./data/hooks";
-import { can, seesBillPrice, type Action } from "@jc/core";
+import { can, priceHistoryLimit, seesBillPrice, type Action } from "@jc/core";
 
 /* ---------- Hash router (the app runs from a file in Tauri, so hash URLs) ---------- */
 export function useHashPath() {
@@ -56,7 +56,7 @@ export function Link({ to, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & 
   return <a href={`#${to}`} {...rest} />;
 }
 
-export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean };
+export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean; priceHistoryLimit?: number | null };
 type Session = { user: SessionUser | null; ready: boolean; sync: Conn; signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void>; reload: () => Promise<void> };
 const SessionCtx = createContext<Session>(null!);
 
@@ -80,11 +80,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .finally(() => setReady(true));
   }, []);
   const billPrice = seesBillPrice(user);
+  // Old prices (phase L): a user with a price limit keeps no statement amounts on this device.
+  const allHistory = priceHistoryLimit(user) === null;
   useEffect(() => {
     setApiUser(user?.id ?? "");
     // Nothing syncs until a temporary password is replaced (the server refuses it anyway).
-    if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice); } else stopSync();
-  }, [user?.id, billPrice, user?.mustChangePassword]);
+    if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice, allHistory); } else stopSync();
+  }, [user?.id, billPrice, allHistory, user?.mustChangePassword]);
   const signIn = async (u: string, p: string) => {
     const r = await login(u, p);
     rememberUser({ username: r.user.username, name: r.user.name, role: r.user.role });

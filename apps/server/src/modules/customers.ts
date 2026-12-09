@@ -11,6 +11,7 @@ import {
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
+import { hiddenStatements } from "./prices";
 import { once } from "./repeat";
 import { getSetting } from "./settings";
 import { Id, opt } from "../http";
@@ -156,6 +157,21 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     return next;
   });
 
+  /* Add a model under a make (case ignored, no duplicates); same permission as makes. */
+  app.post("/vehicles/models", { preHandler: manage }, async (req) => {
+    const b = z.object({ make: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(60) }).parse(req.body);
+    const make = b.make.replace(/\s+/g, " "), name = b.name.replace(/\s+/g, " ");
+    const map = await getSetting<Record<string, string[]>>(db, "vehicles.models");
+    const key = Object.keys(map).find((k) => k.toLowerCase() === make.toLowerCase()) ?? make;
+    const list = map[key] ?? [];
+    if (list.some((m) => m.toLowerCase() === name.toLowerCase())) return map;
+    const next = { ...map, [key]: [...list, name] };
+    await db.insert(settings).values({ key: "vehicles.models", value: next, updatedBy: actorOf(req).id })
+      .onConflictDoUpdate({ target: settings.key, set: { value: next, updatedAt: new Date(), updatedBy: actorOf(req).id } });
+    await audit(db, actorOf(req), "settings.update", "setting", "vehicles.models", map, next);
+    return next;
+  });
+
   app.post("/vehicles", { preHandler: manage }, async (req, reply) => {
     const v = VehicleIn.parse(req.body);
     const id = v.id ?? uuidv7();
@@ -187,7 +203,8 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
       .where(and(eq(workOrders.vehicleId, id), isNull(workOrders.archivedAt))).orderBy(desc(workOrders.enteredAt));
     const woIds = wos.map((w) => w.wo.id);
     const lines = woIds.length ? await db.select({ workOrderId: docLines.workOrderId, name: docLines.name, category: docLines.category }).from(docLines).where(and(inArray(docLines.workOrderId, woIds), isNull(docLines.archivedAt))) : [];
-    const sts = woIds.length ? await db.select({ id: statements.id, number: statements.number, workOrderId: statements.workOrderId, amountDuePt: statements.amountDuePt, status: statements.status, exitAt: statements.exitAt }).from(statements).where(inArray(statements.workOrderId, woIds)) : [];
+    const sts = woIds.length ? await db.select({ id: statements.id, number: statements.number, workOrderId: statements.workOrderId, amountDuePt: statements.amountDuePt, status: statements.status, exitAt: statements.exitAt, vehicleId: statements.vehicleId, customerId: statements.customerId, statementDate: statements.statementDate }).from(statements).where(inArray(statements.workOrderId, woIds)) : [];
+    const hidden = await hiddenStatements(db, actorOf(req), sts);
     const odo = await db.select().from(odometerReadings).where(eq(odometerReadings.vehicleId, id)).orderBy(desc(odometerReadings.readAt));
     return {
       vehicle: v,
@@ -195,7 +212,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
       visits: wos.map(({ wo, engineer }) => ({
         workOrder: { id: wo.id, number: wo.number, type: wo.type, status: wo.status, enteredAt: wo.enteredAt, odometerIn: wo.odometerIn, complaint: wo.complaint, engineer },
         lines: lines.filter((l) => l.workOrderId === wo.id).map((l) => ({ name: l.name, category: l.category })),
-        statement: sts.find((s) => s.workOrderId === wo.id && s.status === "final") ?? null,
+        statement: ((s) => s && ({ id: s.id, number: s.number, workOrderId: s.workOrderId, status: s.status, exitAt: s.exitAt, ...(hidden.has(s.id) ? { amountDuePt: null, pricesHidden: true } : { amountDuePt: s.amountDuePt }) }))(sts.find((s) => s.workOrderId === wo.id && s.status === "final")) ?? null,
       })),
     };
   });

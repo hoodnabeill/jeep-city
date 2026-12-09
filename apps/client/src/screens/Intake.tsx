@@ -10,7 +10,7 @@ import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
 import { CarDiagram, MARK_KIND, type Mark } from "./CarDiagram";
-import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeSelect, plateError, PlateInput, SignaturePad } from "./common";
+import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeSelect, ModelSelect, plateError, PlateInput, SignaturePad } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -193,7 +193,7 @@ export function Intake() {
                   <PlateInput value={nc} onChange={(p) => { setNc({ ...nc, ...p }); setNcErr({ ...ncErr, plate: "" }); }} error={ncErr.plate} />
                   <Field label="رقم الشاسيه (VIN)" hint="17 حرفًا ورقمًا"><Input className="lat" dir="ltr" value={nc.chassis} onChange={set("chassis")} placeholder="1C4RJFAG5FC625874" maxLength={17} /></Field>
                   <Field label="الماركة"><MakeSelect value={nc.make} onChange={(make) => setNc({ ...nc, make })} /></Field>
-                  <Field label="الموديل والطراز"><Input className="lat" value={nc.model} onChange={set("model")} placeholder="Grand Cherokee WK2" /></Field>
+                  <Field label="الموديل"><ModelSelect make={nc.make} value={nc.model} onChange={(model) => setNc({ ...nc, model })} /></Field>
                   <Field label="سنة الصنع"><Input num value={nc.year} onChange={set("year")} placeholder="2018" /></Field>
                   <Field label="اللون"><ColorInput value={nc.color ?? ""} onChange={set("color")} /></Field>
                   <Field label="رقم الرخصة"><Input num value={nc.licenseNo} onChange={set("licenseNo")} /></Field>

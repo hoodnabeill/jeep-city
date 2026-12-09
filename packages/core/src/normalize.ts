@@ -170,5 +170,12 @@ export const isNewerVersion = (a: string, b: string) => {
   return false;
 };
 
+/** Models per make for the new-car forms; the shop adds more from the form (setting "vehicles.models"). */
+export const DEFAULT_CAR_MODELS: Record<string, string[]> = {
+  Jeep: ["Wrangler", "Wrangler Unlimited", "Grand Cherokee", "Grand Cherokee L", "Cherokee", "Compass", "Renegade", "Gladiator", "Commander", "Liberty", "Patriot", "Wagoneer", "Grand Wagoneer"],
+  Dodge: ["Durango", "Charger", "Challenger", "Journey", "Nitro", "Caliber"],
+  Chrysler: ["300C", "300", "Pacifica", "Town & Country"],
+  RAM: ["1500", "2500"],
+};
 /** The car makes the new-car forms start with; the shop adds more from the form (setting "vehicles.makes"). */
 export const DEFAULT_CAR_MAKES = ["Jeep", "Dodge", "Chrysler", "RAM", "Ford", "Chevrolet", "GMC", "Cadillac", "Land Rover", "Range Rover"];

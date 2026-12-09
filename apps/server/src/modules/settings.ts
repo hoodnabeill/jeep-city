@@ -1,6 +1,6 @@
 /** Shop settings: the first-run defaults, and one reader that falls back to them. */
 import { eq } from "drizzle-orm";
-import { DEFAULT_CAR_MAKES } from "@jc/core";
+import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS } from "@jc/core";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 
@@ -17,6 +17,8 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   "display.digits": "latn",
   "workshop.longStayDays": 3,
   "alerts.debtDays": 30,
+  // The shop opens at this Cairo time; a check-in after it is late (attendance).
+  "attendance.startTime": "09:00",
   // Condition report (4c): the checks a new report starts with.
   "condition.checklist": [
     { system: "المحرك", item: "تهريب زيت" },
@@ -47,6 +49,8 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   ],
   // Car makes in the new-car forms; anyone who adds cars can add one (POST /vehicles/makes).
   "vehicles.makes": DEFAULT_CAR_MAKES,
+  // Car models per make; POST /vehicles/models adds one.
+  "vehicles.models": DEFAULT_CAR_MODELS,
   "share.days": 30,
   // Public address of the server for QR status links (the VPS, Phase 6). Empty = this PC's own address.
   "share.baseUrl": "",

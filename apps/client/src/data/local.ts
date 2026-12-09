@@ -53,11 +53,12 @@ export async function adoptDb(dbId: string | undefined) {
   const reset = !!known || cursor > 0;
   if (reset) {
     failed = [...failed, ...outbox.map((m) => ({ ...m, message: "تغيّرت قاعدة بيانات الخادم، فلم يُرسل هذا التغيير." }))];
-    const scope = await kvGet<boolean>("priceScope");
+    const scope = await kvGet<boolean>("priceScope"), history = await kvGet<boolean>("historyScope");
     await kvClear();
     mirror = {}; cursor = 0; outbox = []; block = null;
     await kvSet("failed", failed);
     if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
+    if (history !== undefined) await kvSet("historyScope", history);
   }
   await kvSet("dbId", dbId);
   changed();
@@ -80,19 +81,27 @@ export async function mergePull(rows: Record<string, Row[]>, nextCursor: number)
 /**
  * The copy on a shared PC follows who logs in (Phase C, assumption 8): a user without the bill price wipes the selling
  * prices already on disk; the next user allowed to see them pulls everything again from 0 (mergePull upserts).
+ * Old prices (phase L): a user with a price limit (`allHistory` false) wipes every statement amount the same way.
  */
-export async function setPriceScope(canSee: boolean) {
+export async function setPriceScope(canSee: boolean, allHistory = true) {
   await loadLocal();
-  const was = await kvGet<boolean>("priceScope");
-  if (!canSee) {
-    for (const v of T("itemVariants")) delete v.sellPricePt;
+  const was = await kvGet<boolean>("priceScope"), wasAll = await kvGet<boolean>("historyScope");
+  if (!canSee) for (const v of T("itemVariants")) delete v.sellPricePt;
+  if (!allHistory) {
+    for (const s of T("statements")) { delete s.amountDuePt; delete s.totals; delete s.discounts; }
+    for (const p of T("payments")) delete p.amountPt;
+    for (const l of T("docLines")) if (l.statementId) delete l.unitPricePt;
+  }
+  if (!canSee || !allHistory) {
     await kvSet("mirror", mirror);
     changed();
-  } else if (was === false) {
+  }
+  if ((canSee && was === false) || (allHistory && wasAll === false)) {
     cursor = 0;
     await kvSet("cursor", cursor);
   }
   await kvSet("priceScope", canSee);
+  await kvSet("historyScope", allHistory);
 }
 
 export const pending = () => outbox;
@@ -153,6 +162,8 @@ export function buildWorkOrder(id: string): WorkOrder | null {
   const c = T("customers").find((x) => x.id === w.customerId);
   const st = T("statements").find((s) => s.workOrderId === id && s.status === "final");
   const prev = T("odometerReadings").filter((o) => o.vehicleId === w.vehicleId && o.workOrderId !== id).sort((a, b) => String(b.readAt).localeCompare(String(a.readAt)))[0];
+  // Old prices (phase L): a limited user's copy has no statement amounts, so a closed job shows none.
+  const off = !!st && !("amountDuePt" in st) && w.status !== "open" && w.status !== "ready";
   return {
     ...(w as WorkOrder), ...woRow(w), vehicle: v as WorkOrder["vehicle"],
     customer: { id: w.customerId, name: c?.name ?? "", mobile: c?.mobile ?? null, whatsapp: c?.whatsapp ?? null, internalNotes: c?.internalNotes ?? null },
@@ -163,7 +174,8 @@ export function buildWorkOrder(id: string): WorkOrder | null {
     previousOdometer: prev ? { km: prev.km, at: prev.readAt } : null,
     editable: w.status === "open" || w.status === "ready",
     lines: T("docLines").filter((l) => l.workOrderId === id && live(l)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
-      .map((l) => ({ ...(l as Line), technician: techName(l.technicianId) })),
+      .map((l) => ({ ...(l as Line), technician: techName(l.technicianId) })), // a hidden job's lines carry no unitPricePt here
+    ...(off ? { pricesHidden: true, estimatePt: null } : {}),
   };
 }
 
@@ -227,7 +239,7 @@ export function localGet(path: string): unknown {
         return {
           workOrder: { id: w.id, number: w.number, type: w.type, status: w.status, enteredAt: w.enteredAt, odometerIn: w.odometerIn, complaint: w.complaint, engineer: userName(w.receptionUserId) },
           lines: T("docLines").filter((l) => l.workOrderId === w.id && live(l)).map((l) => ({ name: l.name, category: l.category })),
-          statement: st ? { id: st.id, number: st.number, amountDuePt: st.amountDuePt, status: st.status, exitAt: st.exitAt } : null,
+          statement: st ? { id: st.id, number: st.number, amountDuePt: st.amountDuePt ?? null, status: st.status, exitAt: st.exitAt, ...("amountDuePt" in st ? {} : { pricesHidden: true }) } : null,
         };
       }),
     };
@@ -251,6 +263,7 @@ const QUEUEABLE: [RegExp, string][] = [
   [/^PATCH \/work-orders\/[0-9a-f-]{36}\/lines\/[0-9a-f-]{36}$/, "تعديل بند"],
   [/^DELETE \/work-orders\/[0-9a-f-]{36}\/lines\/[0-9a-f-]{36}$/, "حذف بند"],
   [/^POST \/statements$/, "حفظ بيان"],
+  [/^PUT \/attendance$/, "حضور وانصراف"],
   // Phase F: inventory and money writes (each money and stock create carries its form id, so a repeat is applied once).
   [new RegExp(`^PUT /stock-counts/${ID}/lines$`), "إدخال جرد"],
   [new RegExp(`^POST /stock-counts/${ID}/scan$`), "إدخال جرد"],
@@ -261,6 +274,7 @@ const QUEUEABLE: [RegExp, string][] = [
   [new RegExp(`^PATCH /items/${ID}$`), "تعديل صنف"],
   [new RegExp(`^POST /customers/${ID}/payments$`), "دفعة عميل"],
   [new RegExp(`^POST /suppliers/${ID}/payments$`), "دفعة مورد"],
+  [new RegExp(`^POST /suppliers/${ID}/old-invoices$`), "فاتورة مورد قديمة"],
   [/^POST \/cash\/movements$/, "حركة خزنة"],
   [/^POST \/expenses$/, "مصروف"],
   [/^POST \/staff\/entries$/, "حركة موظف"],

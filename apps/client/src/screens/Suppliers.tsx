@@ -1,17 +1,20 @@
 import { useEffect, useId, useState } from "react";
-import { Banknote, FilePlus2, Plus, RotateCcw, Search, Trash2, Truck, UserPlus, X } from "lucide-react";
-import { Button, Dialog, EmptyState, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, useFmt, When } from "@jc/ui";
-import { uuidv7, toPt, toMilli } from "@jc/core";
+import { Banknote, FilePlus2, History, Pencil, Plus, RotateCcw, Search, Trash2, Truck, UserPlus, X } from "lucide-react";
+import { Badge, Button, Dialog, EmptyState, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, When } from "@jc/ui";
+import { uuidv7, toPt, toMilli, cairoDay } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { queryParam } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
-import type { CatalogHit, LedgerRow, PaymentMethod, Supplier } from "../data/types";
+import type { CatalogHit, LedgerRow, PaymentMethod, Supplier, SupplierInvoices } from "../data/types";
 import { WhatsAppButton } from "./common";
 import { noEnter, useSubmitOnce } from "./Items";
 
-const NO_SUPPLIER = { name: "", contact: "", phone: "", whatsapp: "", address: "" };
-const LEDGER_LABEL: Record<string, string> = { opening: "رصيد افتتاحي", purchase: "فاتورة مشتريات", payment: "دفعة", purchase_return: "مرتجع مشتريات", refund_received: "رد نقدي من المورد" };
+const NO_SUPPLIER = { name: "", contact: "", phone: "", whatsapp: "", address: "", opening: "", methodId: "", details: "" };
+const STATUS: Record<string, { tone: "ok" | "warn" | "bad"; label: string }> = { paid: { tone: "ok", label: "مدفوعة" }, partial: { tone: "warn", label: "جزء" }, unpaid: { tone: "bad", label: "آجل" } };
+type PayForm = { id: string; methodId: string; amount: string; reference: string; date: string; note: string; fromCash: boolean }; // id: the form id (phase F), kept until a save succeeds
+type OldForm = { id: string; ref: string; date: string; due: string; amount: string; note: string; paid: string; methodId: string; reference: string; fromCash: boolean };
+const LEDGER_LABEL: Record<string, string> = { opening: "رصيد افتتاحي", purchase: "فاتورة مشتريات", payment: "دفعة", purchase_return: "مرتجع مشتريات", refund_received: "رد نقدي من المورد", old_invoice: "فاتورة قديمة" };
 
 export function Suppliers() {
   const f = useFmt();
@@ -19,16 +22,30 @@ export function Suppliers() {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(queryParam("id"));
   const [doc, setDoc] = useState<"purchase" | "return" | null>(null);
-  const [pay, setPay] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
+  const [pay, setPay] = useState<PayForm | null>(null);
+  const [old, setOld] = useState<OldForm | null>(null);
+  const [tab, setTab] = useState<"invoices" | "ledger">("invoices");
   const [newOpen, setNewOpen] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null); // the supplier being edited (the same dialog as a new one)
   const [ns, setNs] = useState(NO_SUPPLIER);
-  const payForm = useId(), newForm = useId();
-  const paySubmit = useSubmitOnce(), newSubmit = useSubmitOnce();
+  const payForm = useId(), newForm = useId(), oldForm = useId();
+  const paySubmit = useSubmitOnce(), newSubmit = useSubmitOnce(), oldSubmit = useSubmitOnce();
   const list = useApi<Supplier[]>(`/suppliers?${qs({ q: q.trim() || undefined })}`);
   const methods = useApi<PaymentMethod[]>("/payment-methods");
   const rows = list.data ?? [];
   const s = rows.find((x) => x.id === sel) ?? null;
   const ledger = useApi<LedgerRow[]>(s ? `/suppliers/${s.id}/ledger` : null);
+  const invoices = useApi<SupplierInvoices>(s ? `/suppliers/${s.id}/invoices` : null);
+  const real = (methods.data ?? []).filter((m) => m.active && !m.isCredit);
+  const methodOf = (id: string | null) => methods.data?.find((m) => m.id === id);
+  const reload = () => { list.reload(); ledger.reload(); invoices.reload(); };
+  const openPay = () => setPay({ id: uuidv7(), methodId: s?.paymentMethodId ?? "cash", amount: "", reference: "", date: cairoDay(), note: "", fromCash: true });
+  const openOld = () => setOld({ id: uuidv7(), ref: "", date: cairoDay(), due: "", amount: "", note: "", paid: "", methodId: s?.paymentMethodId ?? "cash", reference: "", fromCash: true });
+  const openEdit = () => { if (!s) return; setNs({ name: s.name, contact: s.contact ?? "", phone: s.phone ?? "", whatsapp: s.whatsapp ?? "", address: s.address ?? "", opening: "", methodId: s.paymentMethodId ?? "", details: s.paymentDetails ?? "" }); setEditing(s.id); setNewOpen(true); };
+  const closeSupplier = () => { setNewOpen(false); setEditing(null); setNs(NO_SUPPLIER); };
+  const od = invoices.data;
+  const OPEN_ST = STATUS[!od || od.openingRemainingPt === 0 ? "paid" : od.openingRemainingPt < od.openingPt ? "partial" : "unpaid"];
+  const payMethod = methodOf(pay?.methodId ?? null), oldMethod = methodOf(old?.methodId ?? null);
   const owed = rows.reduce((a, x) => a + x.balancePt, 0);
   // Why the purchase buttons are greyed out: no supplier at all, or none left by the search.
   const why = !list.data || rows.length ? "" : q.trim() ? "امسح البحث واختار مورد الأول" : "ضيف مورد الأول";
@@ -70,51 +87,106 @@ export function Suppliers() {
         </div>
         {s && (
           <aside className="sticky-side">
-            <Panel title={s.name} sub={[s.contact, s.address].filter(Boolean).join(" · ")} actions={<IconButton label="إغلاق" onClick={() => setSel(null)}><X /></IconButton>} flush
-              footer={<><Button size="sm" icon={<Banknote />} onClick={() => setPay({ id: uuidv7(), methodId: "cash", amount: "", reference: "" })}>تسجيل دفعة</Button><Button size="sm" icon={<FilePlus2 />} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button></>}>
+            <Panel title={s.name} sub={[s.contact, s.address].filter(Boolean).join(" · ")} actions={<><IconButton label="تعديل المورد" onClick={openEdit}><Pencil /></IconButton><IconButton label="إغلاق" onClick={() => setSel(null)}><X /></IconButton></>} flush
+              footer={<><Button size="sm" icon={<Banknote />} onClick={openPay}>تسجيل دفعة</Button><Button size="sm" icon={<History />} onClick={openOld}>فاتورة قديمة</Button><Button size="sm" icon={<FilePlus2 />} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button></>}>
               <div className="row" style={{ padding: "16px 20px", justifyContent: "space-between", borderBottom: "1px solid var(--line)" }}>
-                <div><span className="hint-line">الرصيد المستحق للمورد</span><p style={{ font: "700 1.6rem var(--font-lat)" }}><Money pt={s.balancePt} /></p></div>
+                <div><span className="hint-line">الرصيد المستحق للمورد</span><p style={{ font: "700 1.6rem var(--font-lat)" }}><Money pt={s.balancePt} /></p>
+                  {(s.paymentMethodId || s.paymentDetails) && <span className="hint-line">{[methodOf(s.paymentMethodId)?.label, s.paymentDetails].filter(Boolean).join(" · ")}</span>}</div>
                 <WhatsAppButton phone={s.whatsapp} size="md" label="واتساب" text="السلام عليكم، عايزين نطلب قطع لـ Jeep City الرحاب." />
               </div>
-              <h3 style={{ padding: "14px 20px 4px", fontSize: 15, fontWeight: 700 }}>كشف حساب المورد</h3>
-              <table className="table table--compact">
-                <thead><tr><th>التاريخ</th><th>البيان</th><th className="num">المبلغ</th><th className="num">الرصيد</th></tr></thead>
-                <tbody>
-                  {(ledger.data ?? []).map((r, i) => (
-                    <tr key={i}><td><When iso={r.at} time={false} /></td><td>{LEDGER_LABEL[r.kind] ?? r.kind}</td><td className="num"><Money pt={r.amountPt} cur={false} /></td><td className="num" style={{ fontWeight: 700 }}><Money pt={r.balancePt} cur={false} /></td></tr>
-                  ))}
-                  {ledger.data?.length === 0 && <tr><td colSpan={4} className="hint-line" style={{ textAlign: "center" }}>لا توجد حركات.</td></tr>}
-                </tbody>
-              </table>
-              <p className="hint-line" style={{ padding: "12px 20px" }}>موجب = علينا للمورد · سالب = له علينا.</p>
+              <div style={{ padding: "12px 20px 4px" }}><Segmented label="عرض" value={tab} onChange={setTab} options={[{ value: "invoices", label: "الفواتير" }, { value: "ledger", label: "كشف الحساب" }]} /></div>
+              {tab === "invoices" ? (
+                <table className="table table--compact">
+                  <thead><tr><th>الفاتورة</th><th className="num">الإجمالي</th><th className="num">المدفوع</th><th className="num">الباقي</th><th>الحالة</th></tr></thead>
+                  <tbody>
+                    {(invoices.data?.openingPt ?? 0) > 0 && <tr><td><span className="cell-main">رصيد افتتاحي</span></td><td className="num"><Money pt={invoices.data!.openingPt} cur={false} /></td><td className="num"><Money pt={invoices.data!.openingPt - invoices.data!.openingRemainingPt} cur={false} /></td><td className="num"><Money pt={invoices.data!.openingRemainingPt} cur={false} /></td><td><Badge tone={OPEN_ST.tone}>{OPEN_ST.label}</Badge></td></tr>}
+                    {(invoices.data?.invoices ?? []).map((v) => (
+                      <tr key={v.id}>
+                        <td><span className="cell-main">{v.supplierRef || f.s(String(v.number))} {v.kind === "old" && <Badge>قديمة</Badge>}</span><span className="cell-sub"><When iso={v.date} time={false} />{v.dueDate ? <> · استحقاق <When iso={v.dueDate} time={false} /></> : null}</span></td>
+                        <td className="num"><Money pt={v.totalPt} cur={false} /></td>
+                        <td className="num"><Money pt={v.paidPt} cur={false} /></td>
+                        <td className="num" style={{ fontWeight: 700 }}><Money pt={v.remainingPt} cur={false} /></td>
+                        <td><Badge tone={STATUS[v.status].tone}>{STATUS[v.status].label}</Badge></td>
+                      </tr>
+                    ))}
+                    {invoices.data && !invoices.data.invoices.length && !(invoices.data.openingPt > 0) && <tr><td colSpan={5} className="hint-line" style={{ textAlign: "center" }}>لا توجد فواتير.</td></tr>}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="table table--compact">
+                  <thead><tr><th>التاريخ</th><th>البيان</th><th className="num">المبلغ</th><th className="num">الرصيد</th></tr></thead>
+                  <tbody>
+                    {(ledger.data ?? []).map((r, i) => {
+                      const m = methodOf(r.methodId);
+                      const sub = [m?.label, r.reference, r.fromCash === false && m?.isCash ? "من برا الخزنة" : null, r.supplierRef && r.kind !== "payment" ? r.supplierRef : null, r.note].filter(Boolean).join(" · ");
+                      return <tr key={i}><td><When iso={r.paidAt ?? r.at} time={false} /></td><td>{LEDGER_LABEL[r.kind] ?? r.kind}{sub && <span className="cell-sub">{sub}</span>}</td><td className="num"><Money pt={r.amountPt} cur={false} /></td><td className="num" style={{ fontWeight: 700 }}><Money pt={r.balancePt} cur={false} /></td></tr>;
+                    })}
+                    {ledger.data?.length === 0 && <tr><td colSpan={4} className="hint-line" style={{ textAlign: "center" }}>لا توجد حركات.</td></tr>}
+                  </tbody>
+                </table>
+              )}
+              <p className="hint-line" style={{ padding: "12px 20px" }}>{tab === "ledger" ? "موجب = علينا للمورد · سالب = له علينا." : "الدفعات والمرتجعات بتسدّد الأقدم الأول، والرصيد الافتتاحي قبل الفواتير."}</p>
             </Panel>
           </aside>
         )}
       </div>
 
-      {doc && <PurchaseDialog kind={doc} suppliers={rows} supplierId={s?.id ?? rows[0]?.id} methods={methods.data ?? []} onClose={() => setDoc(null)} />}
+      {doc && <PurchaseDialog kind={doc} suppliers={rows} supplierId={s?.id ?? rows[0]?.id} methods={methods.data ?? []} onClose={() => { setDoc(null); reload(); }} />}
       <Dialog open={!!pay} onClose={() => setPay(null)} title={`دفعة للمورد · ${s?.name ?? ""}`}
-        footer={<><Button onClick={() => setPay(null)}>رجوع</Button><Button type="submit" form={payForm} variant="primary" disabled={!pay?.amount || !s || paySubmit.saving}>{paySubmit.saving ? "جاري الحفظ…" : "حفظ الدفعة"}</Button></>}>
-        {pay && <form id={payForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={paySubmit.submit(pay.amount && s, async () => {
-          const r = await run(() => api(`/suppliers/${s!.id}/payments`, { method: "POST", body: { id: pay.id, methodId: pay.methodId, amountPt: toPt(pay.amount), reference: pay.reference || undefined } }), "سُجلت الدفعة.");
-          if (r) setPay(null);
+        footer={<><Button onClick={() => setPay(null)}>رجوع</Button><Button type="submit" form={payForm} variant="primary" disabled={!(Number(pay?.amount) > 0) || !s || paySubmit.saving}>{paySubmit.saving ? "جاري الحفظ…" : "حفظ الدفعة"}</Button></>}>
+        {pay && <form id={payForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={paySubmit.submit(Number(pay.amount) > 0 && s, async () => {
+          const r = await run(() => api(`/suppliers/${s!.id}/payments`, { method: "POST", body: { id: pay.id, methodId: pay.methodId, amountPt: toPt(pay.amount), reference: pay.reference || undefined, paidAt: pay.date || undefined, note: pay.note || undefined, fromCash: payMethod?.isCash ? pay.fromCash : undefined } }), "سُجلت الدفعة.");
+          if (r) { setPay(null); reload(); }
         })}>
+          <p className="hint-line span-all">الرصيد الحالي للمورد <b><Money pt={s?.balancePt ?? 0} /></b>{s?.paymentDetails && <> · بيانات التحويل: <span className="lat">{s.paymentDetails}</span></>}</p>
           <Field label="المبلغ" required><Input num type="number" min={0} value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></Field>
-          <Field label="طريقة الدفع" hint="الكاش يُخصم من الصندوق"><Select value={pay.methodId} onChange={(e) => setPay({ ...pay, methodId: e.target.value })}>{(methods.data ?? []).filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
-          <Field label="رقم المرجع" className="span-all"><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field>
+          <Field label="طريقة الدفع"><Select value={pay.methodId} onChange={(e) => setPay({ ...pay, methodId: e.target.value })}>{real.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
+          <Field label="التاريخ"><Input type="date" value={pay.date} max={cairoDay()} onChange={(e) => setPay({ ...pay, date: e.target.value })} /></Field>
+          <Field label="رقم المرجع" required={!!payMethod?.needsReference}><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field>
+          <Field label="ملاحظة" className="span-all"><Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></Field>
+          {payMethod?.isCash && <div className="span-all"><Switch checked={pay.fromCash} onChange={(v) => setPay({ ...pay, fromCash: v })}>من خزنة المحل</Switch></div>}
         </form>}
       </Dialog>
-      <Dialog open={newOpen} onClose={() => setNewOpen(false)} title="مورد جديد"
-        footer={<><Button onClick={() => setNewOpen(false)}>رجوع</Button><Button type="submit" form={newForm} variant="primary" disabled={ns.name.trim().length < 2 || newSubmit.saving}>{newSubmit.saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
+      <Dialog open={!!old} onClose={() => setOld(null)} title={`فاتورة قديمة · ${s?.name ?? ""}`}
+        footer={<><Button onClick={() => setOld(null)}>رجوع</Button><Button type="submit" form={oldForm} variant="primary" disabled={!(Number(old?.amount) > 0) || !s || oldSubmit.saving}>{oldSubmit.saving ? "جاري الحفظ…" : "حفظ الفاتورة"}</Button></>}>
+        {old && <form id={oldForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={oldSubmit.submit(Number(old.amount) > 0 && Number(old.paid || 0) <= Number(old.amount) && s, async () => {
+          const paid = Number(old.paid) > 0 ? toPt(old.paid) : 0;
+          const r = await run(() => api(`/suppliers/${s!.id}/old-invoices`, { method: "POST", body: { id: old.id, supplierRef: old.ref || undefined, invoiceDate: old.date, dueDate: old.due || undefined, amountPt: toPt(old.amount), note: old.note || undefined, ...(paid ? { paidPt: paid, methodId: old.methodId, reference: old.reference || undefined, fromCash: oldMethod?.isCash ? old.fromCash : undefined } : {}) } }), "تم تسجيل الفاتورة القديمة على حساب المورد.");
+          if (r) { setOld(null); reload(); }
+        })}>
+          <p className="hint-line span-all">فاتورة من قبل النظام: بتزوّد اللي علينا للمورد بس، ومبتدخلش المخزن.</p>
+          <Field label="رقم فاتورة المورد"><Input value={old.ref} onChange={(e) => setOld({ ...old, ref: e.target.value })} /></Field>
+          <Field label="المبلغ" required><Input num type="number" min={0} value={old.amount} onChange={(e) => setOld({ ...old, amount: e.target.value })} /></Field>
+          <Field label="التاريخ" required><Input type="date" value={old.date} max={cairoDay()} onChange={(e) => setOld({ ...old, date: e.target.value })} /></Field>
+          <Field label="تاريخ الاستحقاق"><Input type="date" value={old.due} onChange={(e) => setOld({ ...old, due: e.target.value })} /></Field>
+          <Field label="ملاحظة" className="span-all"><Input value={old.note} onChange={(e) => setOld({ ...old, note: e.target.value })} /></Field>
+          <Field label="اتدفع منها" hint="اتركه فاضي لو لسه متدفعش حاجة" error={Number(old.paid) > Number(old.amount) ? "أكبر من مبلغ الفاتورة" : undefined}><Input num type="number" min={0} value={old.paid} onChange={(e) => setOld({ ...old, paid: e.target.value })} /></Field>
+          {Number(old.paid) > 0 && <>
+            <Field label="طريقة الدفع"><Select value={old.methodId} onChange={(e) => setOld({ ...old, methodId: e.target.value })}>{real.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
+            <Field label="رقم المرجع" required={!!oldMethod?.needsReference}><Input value={old.reference} onChange={(e) => setOld({ ...old, reference: e.target.value })} /></Field>
+            {oldMethod?.isCash && <div className="span-all"><Switch checked={old.fromCash} onChange={(v) => setOld({ ...old, fromCash: v })}>من خزنة المحل</Switch></div>}
+          </>}
+        </form>}
+      </Dialog>
+      <Dialog open={newOpen} onClose={closeSupplier} title={editing ? "تعديل المورد" : "مورد جديد"}
+        footer={<><Button onClick={closeSupplier}>رجوع</Button><Button type="submit" form={newForm} variant="primary" disabled={ns.name.trim().length < 2 || newSubmit.saving}>{newSubmit.saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
         <form id={newForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={newSubmit.submit(ns.name.trim().length >= 2, async () => {
-          const r = await run(() => api<{ id: string }>("/suppliers", { method: "POST", body: { name: ns.name, contact: ns.contact || null, phone: ns.phone || null, whatsapp: ns.whatsapp || null, address: ns.address || null } }), "تمت إضافة المورد.");
-          if (r) { setNewOpen(false); setNs(NO_SUPPLIER); setQ(""); setSel(r.id); }
+          const body = { name: ns.name, contact: ns.contact || null, phone: ns.phone || null, whatsapp: ns.whatsapp || null, address: ns.address || null, paymentMethodId: ns.methodId || null, paymentDetails: ns.details || null };
+          const r = editing
+            ? await run(() => api<{ id: string }>(`/suppliers/${editing}`, { method: "PATCH", body }), "تم حفظ بيانات المورد.")
+            : await run(() => api<{ id: string }>("/suppliers", { method: "POST", body: { ...body, ...(Number(ns.opening) > 0 ? { openingBalancePt: toPt(ns.opening) } : {}) } }), "تمت إضافة المورد.");
+          if (r) { closeSupplier(); if (!editing) { setQ(""); setSel(r.id); } reload(); }
         })}>
           <Field label="اسم المورد" required><Input value={ns.name} onChange={(e) => setNs({ ...ns, name: e.target.value })} /></Field>
           <Field label="المسؤول"><Input value={ns.contact} onChange={(e) => setNs({ ...ns, contact: e.target.value })} /></Field>
           <Field label="التليفون"><Input num value={ns.phone} onChange={(e) => setNs({ ...ns, phone: e.target.value })} /></Field>
           <Field label="واتساب" hint="موبايل مصري"><Input num value={ns.whatsapp} onChange={(e) => setNs({ ...ns, whatsapp: e.target.value })} /></Field>
           <Field label="العنوان" className="span-all"><Input value={ns.address} onChange={(e) => setNs({ ...ns, address: e.target.value })} /></Field>
+          {editing
+            ? <p className="hint-line span-all">الرصيد القديم: <b><Money pt={rows.find((x) => x.id === editing)?.openingBalancePt ?? 0} /></b> (مبيتعدلش من هنا. استخدم فاتورة قديمة أو دفعة للتصحيح)</p>
+            : <Field label="رصيد قديم علينا للمورد" hint="اختياري" className="span-all"><Input num type="number" min={0} value={ns.opening} onChange={(e) => setNs({ ...ns, opening: e.target.value })} /></Field>}
+          <Field label="طريقة الدفع المعتادة" hint="اختياري"><Select value={ns.methodId} onChange={(e) => setNs({ ...ns, methodId: e.target.value })}><option value="">بدون</option>{real.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
+          <Field label="بيانات التحويل (رقم حساب / إنستاباي)"><Input value={ns.details} maxLength={300} onChange={(e) => setNs({ ...ns, details: e.target.value })} /></Field>
         </form>
       </Dialog>
     </div>
@@ -128,8 +200,11 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const [sup, setSup] = useState(supplierId ?? "");
   const [date, setDate] = useState(new Date().toLocaleDateString("en-CA"));
   const [ref, setRef] = useState("");
-  const [payment, setPayment] = useState<"credit" | "paid" | "cash">(kind === "purchase" ? "credit" : "credit");
+  const [payment, setPayment] = useState<"credit" | "paid" | "partial" | "cash">("credit");
+  const [paidAmt, setPaidAmt] = useState("");
+  const [fromCash, setFromCash] = useState(true);
   const [methodId, setMethodId] = useState("cash");
+  const [payRef, setPayRef] = useState("");
   const [lines, setLines] = useState<PLine[]>([]);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<CatalogHit[]>([]);
@@ -143,14 +218,18 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   }, [q]);
   const value = (l: PLine) => Math.round((Number(l.qty) || 0) * (Number(l.cost) || 0) * 100);
   const total = lines.reduce((a, l) => a + value(l), 0);
+  const payM = methods.find((m) => m.id === methodId);
+  const isCash = !!payM?.isCash;
+  const pays = kind === "purchase" && (payment === "paid" || payment === "partial");
+  const partialOk = payment !== "partial" || (toPt(paidAmt) > 0 && toPt(paidAmt) < total);
   const save = async () => {
     const body = kind === "purchase"
-      ? { id: formId, supplierId: sup, purchaseDate: date, supplierRef: ref || undefined, payment: payment === "credit" ? "credit" : "paid", paidMethodId: methodId, lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) }
+      ? { id: formId, supplierId: sup, purchaseDate: date, supplierRef: ref || undefined, payment: payment === "credit" ? "credit" : payment === "partial" ? "partial" : "paid", ...(payment === "partial" ? { paidPt: toPt(paidAmt) } : {}), paidMethodId: methodId, paidReference: payRef || undefined, ...(isCash && payment !== "credit" ? { fromCash } : {}), lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) }
       : { id: formId, supplierId: sup, purchaseDate: date, refund: payment === "cash" ? "cash" : "credit", reason: ref, lines: lines.map((l) => ({ variantId: l.hit.variantId, qtyMilli: toMilli(l.qty), unitCostPt: toPt(l.cost) })) };
     const r = await run(() => api<{ number: number }>(kind === "purchase" ? "/purchases" : "/purchase-returns", { method: "POST", body }), kind === "purchase" ? "تم حفظ فاتورة المشتريات ودخلت الكميات المخزن." : "تم حفظ المرتجع وخرجت الكميات من المخزن.");
     if (r) onClose();
   };
-  const valid = sup && lines.length && lines.every((l) => Number(l.qty) > 0 && Number(l.cost) >= 0) && (kind === "purchase" || ref.trim().length >= 3);
+  const valid = sup && lines.length && lines.every((l) => Number(l.qty) > 0 && Number(l.cost) >= 0) && (kind === "purchase" || ref.trim().length >= 3) && partialOk && (!pays || !payM?.needsReference || payRef.trim());
   return (
     <Dialog open wide onClose={onClose} title={kind === "purchase" ? "فاتورة مشتريات" : "مرتجع مشتريات"}
       footer={<><span className="hint-line" style={{ marginInlineEnd: "auto" }}>الإجمالي <b><Money pt={total} /></b></span><Button onClick={onClose}>رجوع</Button><Button type="submit" form={fid} variant="primary" disabled={!valid || saving}>{saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
@@ -160,9 +239,12 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
           <Field label="التاريخ" hint="سنة-شهر-يوم"><Input num value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           <Field label={kind === "purchase" ? "رقم فاتورة المورد" : "سبب المرتجع"} required={kind === "return"}><Input value={ref} onChange={(e) => setRef(e.target.value)} /></Field>
           <Field label={kind === "purchase" ? "الدفع" : "طريقة الرد"}>
-            <Segmented label="الدفع" value={payment} onChange={setPayment} options={kind === "purchase" ? [{ value: "credit", label: "آجل على الحساب" }, { value: "paid", label: "مدفوعة" }] : [{ value: "credit", label: "خصم من الحساب" }, { value: "cash", label: "استلام كاش" }]} />
+            <Segmented label="الدفع" value={payment} onChange={setPayment} options={kind === "purchase" ? [{ value: "credit", label: "آجل على الحساب" }, { value: "partial", label: "جزء مدفوع" }, { value: "paid", label: "مدفوعة" }] : [{ value: "credit", label: "خصم من الحساب" }, { value: "cash", label: "استلام كاش" }]} />
           </Field>
-          {kind === "purchase" && payment === "paid" && <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => setMethodId(e.target.value)}>{methods.filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>}
+          {kind === "purchase" && payment === "partial" && <Field label="المبلغ المدفوع" required error={paidAmt && !partialOk ? "لازم يكون أكبر من صفر وأقل من الإجمالي" : undefined}><Input num type="number" min={0} value={paidAmt} onChange={(e) => setPaidAmt(e.target.value)} /></Field>}
+          {pays && <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => setMethodId(e.target.value)}>{methods.filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>}
+          {pays && payM?.needsReference && <Field label="رقم المرجع" required><Input value={payRef} onChange={(e) => setPayRef(e.target.value)} /></Field>}
+          {pays && isCash && <div className="span-all"><Switch checked={fromCash} onChange={setFromCash}>من خزنة المحل</Switch></div>}
         </div>
         <table className="table table--compact">
           <thead><tr><th>الصنف</th><th className="num" style={{ width: 110 }}>الكمية</th><th className="num" style={{ width: 130 }}>تكلفة الوحدة</th><th className="num" style={{ width: 120 }}>القيمة</th><th style={{ width: 44 }} /></tr></thead>

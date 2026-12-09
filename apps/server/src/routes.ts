@@ -25,6 +25,7 @@ import { staffRoutes } from "./modules/staff";
 import { employeeRoutes } from "./modules/employees";
 import { countRoutes } from "./modules/counts";
 import { fileRoutes } from "./modules/files";
+import { attendanceRoutes } from "./modules/attendance";
 import { pingRoutes } from "./modules/pings";
 import { Id } from "./http";
 
@@ -49,6 +50,7 @@ export function routes(app: FastifyInstance, db: Db, cfg: Config) {
   partnerRoutes(app, db, auth);
   staffRoutes(app, db, auth);
   employeeRoutes(app, db, auth);
+  attendanceRoutes(app, db, auth);
   pingRoutes(app, db, auth, cfg);
   countRoutes(app, db, auth);
   fileRoutes(app, db, cfg, auth);
