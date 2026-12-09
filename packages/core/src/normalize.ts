@@ -169,3 +169,6 @@ export const isNewerVersion = (a: string, b: string) => {
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   return false;
 };
+
+/** The car makes the new-car forms start with; the shop adds more from the form (setting "vehicles.makes"). */
+export const DEFAULT_CAR_MAKES = ["Jeep", "Dodge", "Chrysler", "RAM", "Ford", "Chevrolet", "GMC", "Cadillac", "Land Rover", "Range Rover"];

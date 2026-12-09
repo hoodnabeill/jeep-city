@@ -1,5 +1,6 @@
 /** Shop settings: the first-run defaults, and one reader that falls back to them. */
 import { eq } from "drizzle-orm";
+import { DEFAULT_CAR_MAKES } from "@jc/core";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 
@@ -44,6 +45,8 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
     { system: "التكييف", item: "كفاءة التكييف" },
     { system: "التكييف", item: "فلتر التكييف" },
   ],
+  // Car makes in the new-car forms; anyone who adds cars can add one (POST /vehicles/makes).
+  "vehicles.makes": DEFAULT_CAR_MAKES,
   "share.days": 30,
   // Public address of the server for QR status links (the VPS, Phase 6). Empty = this PC's own address.
   "share.baseUrl": "",

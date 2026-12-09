@@ -7,7 +7,7 @@ import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Customer, History, LedgerRow, PaymentMethod } from "../data/types";
-import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeInput, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
+import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeSelect, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -236,7 +236,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           <PlateInput value={nv} onChange={(p) => setNv({ ...nv, ...p })} />
           <Field label="الشاسيه"><Input className="lat" dir="ltr" maxLength={17} value={nv.chassis} onChange={(e) => setNv({ ...nv, chassis: e.target.value })} /></Field>
-          <Field label="الماركة" hint="اختار أو اكتب أي ماركة"><MakeInput value={nv.make} onChange={(e) => setNv({ ...nv, make: e.target.value })} /></Field>
+          <Field label="الماركة"><MakeSelect value={nv.make} onChange={(make) => setNv({ ...nv, make })} /></Field>
           <Field label="الموديل"><Input className="lat" value={nv.model} onChange={(e) => setNv({ ...nv, model: e.target.value })} /></Field>
           <Field label="السنة"><Input num value={nv.year} onChange={(e) => setNv({ ...nv, year: e.target.value })} /></Field>
           <Field label="اللون"><ColorInput value={nv.color} onChange={(e) => setNv({ ...nv, color: e.target.value })} /></Field>

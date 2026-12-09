@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, Eraser, MessageCircle, Phone } from "lucide-react";
 import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt, useToast } from "@jc/ui";
-import { normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
+import { DEFAULT_CAR_MAKES, normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
 import { copyText, daysIn, Link, since } from "../lib";
 import { usePlateTypes } from "../data/plates";
-import { useApi } from "../data/hooks";
+import { useAction, useApi, useSetting } from "../data/hooks";
+import { api } from "../data/api";
 import type { PlateType, WOStatus, WOType, WorkOrderRow } from "../data/types";
 
 export const WO_STATUS: Record<WOStatus, { label: string; tone: "work" | "ok" | "neutral" | "bad" }> = {
@@ -28,13 +29,42 @@ export function useWaTemplates(): WaTemplate[] {
   return (s.data?.["whatsapp.templates"] as WaTemplate[] | undefined) ?? [];
 }
 
-/** Suggestions only: the shop is mostly American cars but takes any make, so the field accepts free text. */
-const CAR_MAKES = ["Jeep", "Dodge", "Chrysler", "RAM", "Ford", "Lincoln", "Chevrolet", "GMC", "Cadillac", "Hummer",
-  "Land Rover", "Range Rover", "Toyota", "Lexus", "Nissan", "Mitsubishi", "Hyundai", "Kia", "Mercedes-Benz", "BMW", "Audi", "Volkswagen", "Porsche"];
 const CAR_COLORS = ["أبيض", "أسود", "فضي", "رمادي", "أحمر", "أزرق", "كحلي", "أخضر", "زيتي", "بيج", "بني", "ذهبي", "برتقالي", "أصفر"];
-type TextInputProps = { value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void };
-export const MakeInput = (p: TextInputProps) => <><Input className="lat" dir="ltr" list="jc-car-makes" maxLength={40} placeholder="Jeep / Land Rover / ..." {...p} /><datalist id="jc-car-makes">{CAR_MAKES.map((x) => <option key={x} value={x} />)}</datalist></>;
-export const ColorInput = (p: TextInputProps) => <><Input list="jc-car-colors" maxLength={30} placeholder="أبيض، أسود، فضي..." {...p} /><datalist id="jc-car-colors">{CAR_COLORS.map((x) => <option key={x} value={x} />)}</datalist></>;
+const ADD_MAKE = "\u0000add";
+
+/** Make picker: the shop's list (setting "vehicles.makes"), and «+ ماركة جديدة» to add one to it for everyone. */
+export function MakeSelect({ value, onChange }: { value: string; onChange: (make: string) => void }) {
+  const makes = useSetting<string[]>("vehicles.makes", DEFAULT_CAR_MAKES);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const add = useAction();
+  if (adding) {
+    const save = async () => {
+      const r = await add(() => api<string[]>("/vehicles/makes", { method: "POST", body: { name } }), "اتضافت للقايمة.");
+      if (!r) return;
+      onChange((Array.isArray(r) ? r.find((m) => m.toLowerCase() === name.trim().toLowerCase()) : undefined) ?? name.trim());
+      setAdding(false); setName("");
+    };
+    return (
+      <div className="row" style={{ gap: 6 }}>
+        <Input className="lat" dir="ltr" autoFocus maxLength={40} placeholder="Land Rover" value={name} onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) { e.preventDefault(); void save(); } if (e.key === "Escape") setAdding(false); }} />
+        <Button variant="primary" disabled={!name.trim()} onClick={() => void save()}>إضافة</Button>
+        <Button variant="ghost" onClick={() => setAdding(false)}>رجوع</Button>
+      </div>
+    );
+  }
+  // An old car can carry a make that is not on the list; keep it selectable.
+  const list = value && !makes.includes(value) ? [value, ...makes] : makes;
+  return (
+    <Select value={value} onChange={(e) => (e.target.value === ADD_MAKE ? setAdding(true) : onChange(e.target.value))}>
+      {list.map((x) => <option key={x} value={x}>{x}</option>)}
+      <option value={ADD_MAKE}>+ ماركة جديدة…</option>
+    </Select>
+  );
+}
+export const ColorInput = (p: { value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void }) =>
+  <><Input list="jc-car-colors" maxLength={30} placeholder="أبيض، أسود، فضي..." {...p} /><datalist id="jc-car-colors">{CAR_COLORS.map((x) => <option key={x} value={x} />)}</datalist></>;
 
 export const carName = (v?: { make: string | null; model: string | null; variant?: string | null } | null) =>
   v ? [v.make, v.model, v.variant].filter(Boolean).join(" ") : "";

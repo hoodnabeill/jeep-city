@@ -7,11 +7,12 @@ import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
-  cashMovements, customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, statements, users, vehicles, workOrders,
+  cashMovements, customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, settings, statements, users, vehicles, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
 import { once } from "./repeat";
+import { getSetting } from "./settings";
 import { Id, opt } from "../http";
 
 const CustomerIn = z.object({
@@ -141,6 +142,18 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     await db.update(customers).set({ ...c, ...(wa ? { whatsapp: wa } : {}), ...(c.name ? { nameKey: searchKey(c.name) } : {}), updatedAt: new Date() }).where(eq(customers.id, id));
     await audit(db, actorOf(req), "customer.update", "customer", id, old, c);
     return { id };
+  });
+
+  /* Add a make to the new-car list. Reception adds cars, so this needs customer.manage, not settings.manage. */
+  app.post("/vehicles/makes", { preHandler: manage }, async (req) => {
+    const name = z.object({ name: z.string().trim().min(1).max(40) }).parse(req.body).name.replace(/\s+/g, " ");
+    const list = await getSetting<string[]>(db, "vehicles.makes");
+    if (list.some((m) => m.toLowerCase() === name.toLowerCase())) return list;
+    const next = [...list, name];
+    await db.insert(settings).values({ key: "vehicles.makes", value: next, updatedBy: actorOf(req).id })
+      .onConflictDoUpdate({ target: settings.key, set: { value: next, updatedAt: new Date(), updatedBy: actorOf(req).id } });
+    await audit(db, actorOf(req), "settings.update", "setting", "vehicles.makes", list, next);
+    return next;
   });
 
   app.post("/vehicles", { preHandler: manage }, async (req, reply) => {
