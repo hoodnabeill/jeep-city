@@ -118,7 +118,7 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
   const { saving, submit } = useSubmitOnce();
   const save = async () => {
     const body = {
-      ...(item ? {} : { id: formId }), ...d, nameEn: d.nameEn || null, location: d.location || null, isService: d.type === "labor" && d.isService,
+      ...(item ? {} : { id: formId }), ...d, code: d.code.trim() || undefined, nameEn: d.nameEn || null, location: d.location || null, isService: d.type === "labor" && d.isService,
       variants: vs.map((v) => ({
         id: v.id, grade: v.grade || null, sellPricePt: toPt(v.price), minQtyMilli: toMilli(v.min || 0), barcode: v.barcode || null,
         ...(!item && v.opening ? { openingQtyMilli: toMilli(v.opening), openingCostPt: toPt(v.cost || 0) } : {}),
@@ -127,13 +127,13 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
     const r = await run(() => api(item ? `/items/${item.id}` : "/items", { method: item ? "PATCH" : "POST", body }), item ? "تم حفظ الصنف." : "تمت إضافة الصنف.");
     if (r) onClose();
   };
-  const valid = d.code.trim() && d.nameAr.trim().length >= 2 && vs.every((v) => v.price !== "" && Number(v.price) >= 0);
+  const valid = (item ? d.code.trim() : true) && d.nameAr.trim().length >= 2 && vs.every((v) => v.price !== "" && Number(v.price) >= 0);
   return (
     <Dialog open onClose={onClose} title={item ? `تعديل ${item.nameAr}` : "صنف جديد"} wide
       footer={<><Button onClick={onClose}>رجوع</Button><Button type="submit" form={fid} variant="primary" disabled={!valid || saving}>{saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
       <form id={fid} className="stack" style={{ gap: 16 }} onSubmit={submit(valid, save)}>
         <div className="form-grid" style={{ ["--cols" as string]: 3 }}>
-          <Field label="الكود" required><Input className="lat" dir="ltr" value={d.code} onChange={(e) => setD({ ...d, code: e.target.value })} placeholder="P-2201" /></Field>
+          <Field label="الكود" required={!!item} hint={item ? undefined : "يتعمل لوحده لو سبته فاضي"}><Input className="lat" dir="ltr" value={d.code} onChange={(e) => setD({ ...d, code: e.target.value })} placeholder="P-2201" /></Field>
           <Field label="الاسم بالعربي" required><Input value={d.nameAr} onChange={(e) => setD({ ...d, nameAr: e.target.value })} /></Field>
           <Field label="الاسم بالإنجليزي"><Input className="lat" dir="ltr" value={d.nameEn} onChange={(e) => setD({ ...d, nameEn: e.target.value })} /></Field>
           <Field label="النوع"><Select value={d.type} onChange={(e) => setD({ ...d, type: e.target.value as ItemType, unit: e.target.value === "oil" ? "لتر" : e.target.value === "labor" ? "عملية" : d.unit })}>{(["part", "oil", "material", "labor"] as const).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</Select></Field>

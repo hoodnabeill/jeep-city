@@ -84,4 +84,49 @@ describe("suppliers (phase L)", () => {
     await call("POST", `/suppliers/${id}/payments`, t.adminToken, { id: uuidv7(), methodId: "cash", amountPt: egp(100) });
     expect(await drawer()).toBe(d0 - egp(100));
   });
+
+  it("phase M: edit an old invoice up and down, ledger fix rows, below paid refused, repeat is a no-op", async () => {
+    const id = await supplier();
+    const body = { id: uuidv7(), invoiceDate: "2026-01-05", amountPt: egp(1000), paidPt: egp(300), methodId: "cash" };
+    await call("POST", `/suppliers/${id}/old-invoices`, t.adminToken, body);
+    const url = `/suppliers/${id}/old-invoices/${body.id}`;
+    const state = async () => (await call("GET", `/suppliers/${id}/invoices`, t.adminToken)).json();
+    const fixes = async () => (await call("GET", `/suppliers/${id}/ledger`, t.adminToken)).json().filter((l: { kind: string }) => l.kind === "old_invoice_fix");
+    expect((await call("PATCH", url, t.adminToken, { amountPt: egp(600), supplierRef: "B-1", note: "صُحّحت" })).statusCode).toBe(200);
+    let s = await state();
+    expect(s.balancePt).toBe(egp(300));
+    expect(s.invoices[0]).toMatchObject({ totalPt: egp(600), paidPt: egp(300), remainingPt: egp(300), supplierRef: "B-1", note: "صُحّحت", status: "partial" });
+    expect(await fixes()).toHaveLength(1);
+    expect((await fixes())[0]).toMatchObject({ amountPt: -egp(400), note: expect.stringContaining("تعديل فاتورة قديمة رقم 2") });
+    // same values again: nothing written
+    await call("PATCH", url, t.adminToken, { amountPt: egp(600) });
+    expect(await fixes()).toHaveLength(1);
+    // below what was paid when recorded
+    const low = await call("PATCH", url, t.adminToken, { amountPt: egp(200) });
+    expect(low.statusCode).toBe(422);
+    expect(low.json().message ?? low.json().error).toBeTruthy();
+    // up, and down to exactly paid (becomes paid)
+    await call("PATCH", url, t.adminToken, { amountPt: egp(1500) });
+    s = await state();
+    expect(s.balancePt).toBe(egp(1200));
+    expect(s.invoices[0].remainingPt).toBe(egp(1200));
+    await call("PATCH", url, t.adminToken, { amountPt: egp(300) });
+    s = await state();
+    expect(s).toMatchObject({ balancePt: 0 });
+    expect(s.invoices[0]).toMatchObject({ remainingPt: 0, status: "paid" });
+    expect(await fixes()).toHaveLength(3);
+    expect((await call("PATCH", url, t.engineerToken, { amountPt: egp(400) })).statusCode).toBe(403);
+    expect((await call("PATCH", `/suppliers/${id}/old-invoices/${uuidv7()}`, t.adminToken, { amountPt: egp(400) })).statusCode).toBe(404);
+  });
+
+  it("phase M: POST /items without a code generates N-<n>", async () => {
+    const mk = (nameAr: string, code?: string) => call("POST", "/items", t.adminToken, { id: uuidv7(), nameAr, type: "part", unit: "قطعة", ...(code ? { code } : {}), variants: [{ grade: "original", sellPricePt: egp(10) }] });
+    const a = await mk("صنف جديد أول");
+    expect(a.statusCode).toBe(201);
+    await mk("صنف يدوي", "N-7");
+    const b = await mk("صنف جديد تاني");
+    const codes = (await call("GET", "/items", t.adminToken)).json().map((i: { code: string }) => i.code);
+    expect(codes).toEqual(expect.arrayContaining(["N-1", "N-7", "N-8"]));
+    expect(b.statusCode).toBe(201);
+  });
 });

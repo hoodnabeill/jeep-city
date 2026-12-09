@@ -27,6 +27,7 @@ const VariantIn = z.object({
 const VariantPatch = VariantIn.extend({ grade: VariantIn.shape.grade.removeDefault().optional(), minQtyMilli: int.nonnegative().optional(), active: z.boolean().optional() });
 const ItemIn = z.object({
   id: z.uuid().optional(),
+  /** optional on create: the next free N-<n> is generated */
   code: z.string().trim().min(1).max(32),
   nameAr: z.string().trim().min(2).max(120),
   nameEn: z.string().trim().max(120).nullable().optional(),
@@ -130,14 +131,19 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
   });
 
   app.post("/items", { preHandler: manage }, async (req, reply) => {
-    const input = ItemIn.parse(req.body);
+    const input = ItemIn.omit({ code: true }).extend({ code: ItemIn.shape.code.optional() }).parse(req.body);
     const actor = actorOf(req);
     const id = input.id ?? uuidv7();
     const r = await once(db, actor, items, input.id, async (tx) => {
-      const [dup] = await tx.select({ id: items.id }).from(items).where(eq(items.code, input.code));
-      if (dup) throw new AppError(409, "code_taken", `الكود ${input.code} مستخدم لصنف آخر.`);
+      let code = input.code;
+      if (!code) {
+        const [m] = await tx.select({ n: sql<string>`coalesce(max(substring(${items.code} from '^N-(\\d+)$')::bigint), 0)` }).from(items);
+        code = `N-${Number(m.n) + 1}`;
+      }
+      const [dup] = await tx.select({ id: items.id }).from(items).where(eq(items.code, code));
+      if (dup) throw new AppError(409, "code_taken", `الكود ${code} مستخدم لصنف آخر.`);
       await tx.insert(items).values({
-        id, code: input.code, nameAr: input.nameAr, nameEn: input.nameEn ?? null, nameKey: searchKey(`${input.nameAr} ${input.nameEn ?? ""}`), type: input.type,
+        id, code, nameAr: input.nameAr, nameEn: input.nameEn ?? null, nameKey: searchKey(`${input.nameAr} ${input.nameEn ?? ""}`), type: input.type,
         categoryId: input.categoryId ?? null, unit: input.unit, location: input.location ?? null, notes: input.notes ?? null,
         trackStock: input.trackStock ?? input.type !== "labor", active: input.active, isService: input.type === "labor" && !!input.isService, createdBy: actor.id, deviceId: actor.deviceId ?? null,
       });
@@ -147,8 +153,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
         if (v.openingQtyMilli) await move(tx, actor, { variantId: vid, qtyMilli: v.openingQtyMilli, kind: "opening", unitCostPt: v.openingCostPt ?? 0, refType: "item", refId: id });
       }
       await audit(tx, actor, "item.create", "item", id, null, input);
-      return { id };
-    }, (row) => ({ id: row.id }));
+      return { id, code };
+    }, (row) => ({ id: row.id, code: row.code }));
     reply.status(r.repeat ? 200 : 201);
     return r.body;
   });

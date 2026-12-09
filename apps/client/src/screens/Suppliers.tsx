@@ -3,8 +3,8 @@ import { Banknote, FilePlus2, History, Pencil, Plus, RotateCcw, Search, Trash2, 
 import { Badge, Button, Dialog, EmptyState, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, When } from "@jc/ui";
 import { uuidv7, toPt, toMilli, cairoDay } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
-import { queryParam } from "../lib";
-import { api } from "../data/api";
+import { queryParam, useCan } from "../lib";
+import { api, ApiError } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { CatalogHit, LedgerRow, PaymentMethod, Supplier, SupplierInvoices } from "../data/types";
 import { WhatsAppButton } from "./common";
@@ -13,8 +13,8 @@ import { noEnter, useSubmitOnce } from "./Items";
 const NO_SUPPLIER = { name: "", contact: "", phone: "", whatsapp: "", address: "", opening: "", methodId: "", details: "" };
 const STATUS: Record<string, { tone: "ok" | "warn" | "bad"; label: string }> = { paid: { tone: "ok", label: "مدفوعة" }, partial: { tone: "warn", label: "جزء" }, unpaid: { tone: "bad", label: "آجل" } };
 type PayForm = { id: string; methodId: string; amount: string; reference: string; date: string; note: string; fromCash: boolean }; // id: the form id (phase F), kept until a save succeeds
-type OldForm = { id: string; ref: string; date: string; due: string; amount: string; note: string; paid: string; methodId: string; reference: string; fromCash: boolean };
-const LEDGER_LABEL: Record<string, string> = { opening: "رصيد افتتاحي", purchase: "فاتورة مشتريات", payment: "دفعة", purchase_return: "مرتجع مشتريات", refund_received: "رد نقدي من المورد", old_invoice: "فاتورة قديمة" };
+type OldForm = { edit?: boolean; id: string; ref: string; date: string; due: string; amount: string; note: string; paid: string; methodId: string; reference: string; fromCash: boolean };
+const LEDGER_LABEL: Record<string, string> = { opening: "رصيد افتتاحي", purchase: "فاتورة مشتريات", payment: "دفعة", purchase_return: "مرتجع مشتريات", refund_received: "رد نقدي من المورد", old_invoice: "فاتورة قديمة", old_invoice_fix: "تعديل فاتورة قديمة" };
 
 export function Suppliers() {
   const f = useFmt();
@@ -41,6 +41,7 @@ export function Suppliers() {
   const reload = () => { list.reload(); ledger.reload(); invoices.reload(); };
   const openPay = () => setPay({ id: uuidv7(), methodId: s?.paymentMethodId ?? "cash", amount: "", reference: "", date: cairoDay(), note: "", fromCash: true });
   const openOld = () => setOld({ id: uuidv7(), ref: "", date: cairoDay(), due: "", amount: "", note: "", paid: "", methodId: s?.paymentMethodId ?? "cash", reference: "", fromCash: true });
+  const editOld = (v: SupplierInvoices["invoices"][number]) => setOld({ edit: true, id: v.id, ref: v.supplierRef ?? "", date: v.date, due: v.dueDate ?? "", amount: String(v.totalPt / 100), note: v.note ?? "", paid: "", methodId: "cash", reference: "", fromCash: true });
   const openEdit = () => { if (!s) return; setNs({ name: s.name, contact: s.contact ?? "", phone: s.phone ?? "", whatsapp: s.whatsapp ?? "", address: s.address ?? "", opening: "", methodId: s.paymentMethodId ?? "", details: s.paymentDetails ?? "" }); setEditing(s.id); setNewOpen(true); };
   const closeSupplier = () => { setNewOpen(false); setEditing(null); setNs(NO_SUPPLIER); };
   const od = invoices.data;
@@ -102,7 +103,7 @@ export function Suppliers() {
                     {(invoices.data?.openingPt ?? 0) > 0 && <tr><td><span className="cell-main">رصيد افتتاحي</span></td><td className="num"><Money pt={invoices.data!.openingPt} cur={false} /></td><td className="num"><Money pt={invoices.data!.openingPt - invoices.data!.openingRemainingPt} cur={false} /></td><td className="num"><Money pt={invoices.data!.openingRemainingPt} cur={false} /></td><td><Badge tone={OPEN_ST.tone}>{OPEN_ST.label}</Badge></td></tr>}
                     {(invoices.data?.invoices ?? []).map((v) => (
                       <tr key={v.id}>
-                        <td><span className="cell-main">{v.supplierRef || f.s(String(v.number))} {v.kind === "old" && <Badge>قديمة</Badge>}</span><span className="cell-sub"><When iso={v.date} time={false} />{v.dueDate ? <> · استحقاق <When iso={v.dueDate} time={false} /></> : null}</span></td>
+                        <td><span className="cell-main">{v.supplierRef || f.s(String(v.number))} {v.kind === "old" && <><Badge>قديمة</Badge> <Button size="sm" variant="ghost" icon={<Pencil />} onClick={() => editOld(v)}>تعديل</Button></>}</span><span className="cell-sub"><When iso={v.date} time={false} />{v.dueDate ? <> · استحقاق <When iso={v.dueDate} time={false} /></> : null}</span></td>
                         <td className="num"><Money pt={v.totalPt} cur={false} /></td>
                         <td className="num"><Money pt={v.paidPt} cur={false} /></td>
                         <td className="num" style={{ fontWeight: 700 }}><Money pt={v.remainingPt} cur={false} /></td>
@@ -147,21 +148,23 @@ export function Suppliers() {
           {payMethod?.isCash && <div className="span-all"><Switch checked={pay.fromCash} onChange={(v) => setPay({ ...pay, fromCash: v })}>من خزنة المحل</Switch></div>}
         </form>}
       </Dialog>
-      <Dialog open={!!old} onClose={() => setOld(null)} title={`فاتورة قديمة · ${s?.name ?? ""}`}
-        footer={<><Button onClick={() => setOld(null)}>رجوع</Button><Button type="submit" form={oldForm} variant="primary" disabled={!(Number(old?.amount) > 0) || !s || oldSubmit.saving}>{oldSubmit.saving ? "جاري الحفظ…" : "حفظ الفاتورة"}</Button></>}>
+      <Dialog open={!!old} onClose={() => setOld(null)} title={`${old?.edit ? "تعديل فاتورة قديمة" : "فاتورة قديمة"} · ${s?.name ?? ""}`}
+        footer={<><Button onClick={() => setOld(null)}>رجوع</Button><Button type="submit" form={oldForm} variant="primary" disabled={!(Number(old?.amount) > 0) || !s || oldSubmit.saving}>{oldSubmit.saving ? "جاري الحفظ…" : old?.edit ? "حفظ التعديل" : "حفظ الفاتورة"}</Button></>}>
         {old && <form id={oldForm} className="form-grid" style={{ ["--cols" as string]: 2 }} onSubmit={oldSubmit.submit(Number(old.amount) > 0 && Number(old.paid || 0) <= Number(old.amount) && s, async () => {
           const paid = Number(old.paid) > 0 ? toPt(old.paid) : 0;
-          const r = await run(() => api(`/suppliers/${s!.id}/old-invoices`, { method: "POST", body: { id: old.id, supplierRef: old.ref || undefined, invoiceDate: old.date, dueDate: old.due || undefined, amountPt: toPt(old.amount), note: old.note || undefined, ...(paid ? { paidPt: paid, methodId: old.methodId, reference: old.reference || undefined, fromCash: oldMethod?.isCash ? old.fromCash : undefined } : {}) } }), "تم تسجيل الفاتورة القديمة على حساب المورد.");
+          const r = old.edit
+            ? await run(() => api(`/suppliers/${s!.id}/old-invoices/${old.id}`, { method: "PATCH", body: { supplierRef: old.ref, invoiceDate: old.date, dueDate: old.due || null, amountPt: toPt(old.amount), note: old.note || null } }), "تم تعديل الفاتورة.")
+            : await run(() => api(`/suppliers/${s!.id}/old-invoices`, { method: "POST", body: { id: old.id, supplierRef: old.ref || undefined, invoiceDate: old.date, dueDate: old.due || undefined, amountPt: toPt(old.amount), note: old.note || undefined, ...(paid ? { paidPt: paid, methodId: old.methodId, reference: old.reference || undefined, fromCash: oldMethod?.isCash ? old.fromCash : undefined } : {}) } }), "تم تسجيل الفاتورة القديمة على حساب المورد.");
           if (r) { setOld(null); reload(); }
         })}>
-          <p className="hint-line span-all">فاتورة من قبل النظام: بتزوّد اللي علينا للمورد بس، ومبتدخلش المخزن.</p>
+          <p className="hint-line span-all">{old.edit ? "تغيير المبلغ بيتسجل في كشف الحساب كتعديل، ومينفعش يبقى أقل من اللي اتدفع وقت تسجيل الفاتورة." : "فاتورة من قبل النظام: بتزوّد اللي علينا للمورد بس، ومبتدخلش المخزن."}</p>
           <Field label="رقم فاتورة المورد"><Input value={old.ref} onChange={(e) => setOld({ ...old, ref: e.target.value })} /></Field>
           <Field label="المبلغ" required><Input num type="number" min={0} value={old.amount} onChange={(e) => setOld({ ...old, amount: e.target.value })} /></Field>
           <Field label="التاريخ" required><Input type="date" value={old.date} max={cairoDay()} onChange={(e) => setOld({ ...old, date: e.target.value })} /></Field>
           <Field label="تاريخ الاستحقاق"><Input type="date" value={old.due} onChange={(e) => setOld({ ...old, due: e.target.value })} /></Field>
           <Field label="ملاحظة" className="span-all"><Input value={old.note} onChange={(e) => setOld({ ...old, note: e.target.value })} /></Field>
-          <Field label="اتدفع منها" hint="اتركه فاضي لو لسه متدفعش حاجة" error={Number(old.paid) > Number(old.amount) ? "أكبر من مبلغ الفاتورة" : undefined}><Input num type="number" min={0} value={old.paid} onChange={(e) => setOld({ ...old, paid: e.target.value })} /></Field>
-          {Number(old.paid) > 0 && <>
+          {!old.edit && <Field label="اتدفع منها" hint="اتركه فاضي لو لسه متدفعش حاجة" error={Number(old.paid) > Number(old.amount) ? "أكبر من مبلغ الفاتورة" : undefined}><Input num type="number" min={0} value={old.paid} onChange={(e) => setOld({ ...old, paid: e.target.value })} /></Field>}
+          {!old.edit && Number(old.paid) > 0 && <>
             <Field label="طريقة الدفع"><Select value={old.methodId} onChange={(e) => setOld({ ...old, methodId: e.target.value })}>{real.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
             <Field label="رقم المرجع" required={!!oldMethod?.needsReference}><Input value={old.reference} onChange={(e) => setOld({ ...old, reference: e.target.value })} /></Field>
             {oldMethod?.isCash && <div className="span-all"><Switch checked={old.fromCash} onChange={(v) => setOld({ ...old, fromCash: v })}>من خزنة المحل</Switch></div>}
@@ -193,6 +196,9 @@ export function Suppliers() {
   );
 }
 
+const NEW_TYPES = { part: "قطع غيار", oil: "زيوت", material: "خامات", paint: "بويات" } as const;
+const GRADES = { original: "أصلي", copy: "تقليد", used: "مستعمل" } as const;
+type NewItem = { name: string; type: keyof typeof NEW_TYPES; unit: string; grade: keyof typeof GRADES; price: string; code: string; qty: string; cost: string };
 type PLine = { key: string; hit: CatalogHit; qty: string; cost: string };
 function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kind: "purchase" | "return"; suppliers: Supplier[]; supplierId?: string; methods: PaymentMethod[]; onClose: () => void }) {
   const f = useFmt();
@@ -211,6 +217,22 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const [formId] = useState(uuidv7); // made when the dialog opens: a retry after a lost answer sends the same id (phase F)
   const fid = useId();
   const { saving, submit } = useSubmitOnce();
+  const canNew = useCan("item.manage") && kind === "purchase";
+  const [ni, setNi] = useState<NewItem | null>(null); // the inline «صنف جديد» form
+  const openNew = () => setNi({ name: q.trim(), type: "part", unit: "قطعة", grade: "original", price: "", code: "", qty: "1", cost: "" });
+  const niOk = !!ni && ni.name.trim().length >= 2 && ni.price !== "" && Number(ni.price) >= 0 && Number(ni.qty) > 0 && Number(ni.cost || 0) >= 0;
+  // Created right away (client-made ids); a generated-code clash (409) is retried once. Then it is a line like a picked hit.
+  const addNew = async () => {
+    if (!ni || !niOk) return;
+    const itemId = uuidv7(), variantId = uuidv7();
+    const body = { id: itemId, code: ni.code.trim() || undefined, nameAr: ni.name.trim(), type: ni.type, unit: ni.unit.trim() || "قطعة", trackStock: true, variants: [{ id: variantId, grade: ni.grade, sellPricePt: toPt(ni.price) }] };
+    const post = () => api<{ id: string; code: string }>("/items", { method: "POST", body });
+    const r = await run(() => post().catch((e) => (e instanceof ApiError && e.status === 409 && !ni.code.trim() ? post() : Promise.reject(e))), "تم إنشاء الصنف.");
+    if (!r) return;
+    const hit: CatalogHit = { variantId, itemId, code: r.code ?? ni.code, name: ni.name.trim(), nameEn: null, type: ni.type, unit: body.unit, location: null, grade: ni.grade, trackStock: true, qtyMilli: 0, minQtyMilli: 0, barcode: null };
+    setLines((ls) => [...ls, { key: uuidv7(), hit, qty: ni.qty, cost: ni.cost }]);
+    setNi(null); setQ(""); setHits([]);
+  };
   useEffect(() => {
     if (!q.trim()) { setHits([]); return; }
     const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim(), kind: "parts" })}`).then((r) => setHits(r.filter((h) => h.trackStock))).catch(() => {}), 150);
@@ -262,8 +284,24 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
           </tbody>
         </table>
         <div style={{ position: "relative" }}>
+          {ni ? (
+            <div className="panel" style={{ padding: 16 }}>
+              <div className="form-grid" style={{ ["--cols" as string]: 3 }}>
+                <Field label="الاسم" required><Input value={ni.name} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, name: e.target.value })} /></Field>
+                <Field label="النوع"><Select value={ni.type} onChange={(e) => setNi({ ...ni, type: e.target.value as NewItem["type"], unit: e.target.value === "oil" ? "لتر" : ni.unit })}>{(Object.keys(NEW_TYPES) as NewItem["type"][]).map((t) => <option key={t} value={t}>{NEW_TYPES[t]}</option>)}</Select></Field>
+                <Field label="الوحدة"><Input value={ni.unit} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, unit: e.target.value })} /></Field>
+                <Field label="الجودة"><Select value={ni.grade} onChange={(e) => setNi({ ...ni, grade: e.target.value as NewItem["grade"] })}>{(Object.keys(GRADES) as NewItem["grade"][]).map((g) => <option key={g} value={g}>{GRADES[g]}</option>)}</Select></Field>
+                <Field label="سعر البيع" required><Input num type="number" min={0} value={ni.price} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, price: e.target.value })} /></Field>
+                <Field label="الكود" hint="يتعمل لوحده لو سبته فاضي"><Input className="lat" dir="ltr" value={ni.code} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, code: e.target.value })} /></Field>
+                <Field label="الكمية" required><Input num type="number" min={0} value={ni.qty} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, qty: e.target.value })} /></Field>
+                <Field label="تكلفة الوحدة"><Input num type="number" min={0} value={ni.cost} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, cost: e.target.value })} /></Field>
+              </div>
+              <div className="row" style={{ marginTop: 12, gap: 8 }}><Button type="button" variant="primary" disabled={!niOk} onClick={addNew}>إضافة</Button><Button type="button" onClick={() => setNi(null)}>إلغاء</Button></div>
+            </div>
+          ) : <>
           <div className="input-group"><Plus /><Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={noEnter} placeholder="أضف صنفًا: اسم، كود أو باركود" aria-label="إضافة صنف" /></div>
-          {hits.length > 0 && (
+          {canNew && <Button type="button" size="sm" variant="ghost" icon={<Plus />} onClick={openNew}>صنف جديد</Button>}
+          {(hits.length > 0 || (canNew && q.trim())) && (
             <div className="picker" role="listbox">
               {hits.map((h) => (
                 <button key={h.variantId} type="button" className="picker__row" onClick={() => { setLines([...lines, { key: uuidv7(), hit: h, qty: "1", cost: "" }]); setQ(""); setHits([]); }}>
@@ -273,8 +311,10 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
                   <span />
                 </button>
               ))}
+              {canNew && !hits.length && <button type="button" className="picker__row" onClick={openNew}><span className="picker__name">+ صنف جديد «{q.trim()}»</span><span /><span /><span /></button>}
             </div>
           )}
+          </>}
         </div>
       </form>
     </Dialog>

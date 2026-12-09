@@ -95,7 +95,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     if (!sup) throw notFound("المورد");
     const rows = await db.select({ kind: supplierLedger.kind, amountPt: supplierLedger.amountPt }).from(supplierLedger).where(eq(supplierLedger.supplierId, id));
     const balancePt = rows.reduce((a, r) => a + r.amountPt, 0);
-    let credit = -rows.filter((r) => r.amountPt < 0).reduce((a, r) => a + r.amountPt, 0) - rows.filter((r) => r.kind === "refund_received").reduce((a, r) => a + r.amountPt, 0);
+    let credit = -rows.filter((r) => r.amountPt < 0 && r.kind !== "old_invoice_fix").reduce((a, r) => a + r.amountPt, 0) - rows.filter((r) => r.kind === "refund_received").reduce((a, r) => a + r.amountPt, 0);
     const openingPt = rows.filter((r) => r.kind === "opening").reduce((a, r) => a + r.amountPt, 0);
     const take = (debt: number) => { const t = Math.max(0, Math.min(credit, debt)); credit -= t; return t; };
     const openingPaid = openingPt > 0 ? take(openingPt) : 0;
@@ -185,6 +185,27 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     }, stored);
     reply.status(res.repeat ? 200 : 201);
     return res.body;
+  });
+
+  /** Edit an old invoice. The ledger is append-only: a changed amount adds one `old_invoice_fix` row (new - old). */
+  const OldPatch = z.object({ supplierRef: z.string().trim().max(40).optional(), invoiceDate: z.iso.date().optional(), dueDate: z.iso.date().nullable().optional(), note: z.string().trim().max(300).nullable().optional(), amountPt: int.positive().optional() });
+  app.patch("/suppliers/:id/old-invoices/:pid", { preHandler: manage }, async (req) => {
+    const { id: supplierId, pid } = z.object({ id: z.uuid(), pid: z.uuid() }).parse(req.params);
+    const o = OldPatch.parse(req.body);
+    const actor = actorOf(req);
+    return db.transaction(async (tx) => {
+      const [p] = await tx.select().from(purchases).where(and(eq(purchases.id, pid), eq(purchases.supplierId, supplierId), eq(purchases.kind, "old"))).for("update"); // two edits at once: the second sees the first one's total
+      if (!p) throw notFound("الفاتورة");
+      const paid = p.paidPt ?? 0, total = o.amountPt ?? p.totalPt;
+      if (total < paid) throw new AppError(422, "below_paid", "المبلغ أقل من اللي اتدفع وقت تسجيل الفاتورة.");
+      const next = { supplierRef: o.supplierRef === undefined ? p.supplierRef : o.supplierRef || null, purchaseDate: o.invoiceDate ?? p.purchaseDate, dueDate: o.dueDate === undefined ? p.dueDate : o.dueDate, note: o.note === undefined ? p.note : o.note || null, totalPt: total, payment: (paid === 0 ? "credit" : paid >= total ? "paid" : "partial") as "credit" | "paid" | "partial" };
+      const before = { supplierRef: p.supplierRef, purchaseDate: p.purchaseDate, dueDate: p.dueDate, note: p.note, totalPt: p.totalPt, payment: p.payment };
+      if (JSON.stringify(before) === JSON.stringify(next)) return { id: pid, number: p.number, totalPt: p.totalPt };
+      await tx.update(purchases).set(next).where(eq(purchases.id, pid));
+      if (total !== p.totalPt) await tx.insert(supplierLedger).values({ id: uuidv7(), supplierId, amountPt: total - p.totalPt, kind: "old_invoice_fix", refType: "purchase", refId: pid, note: `تعديل فاتورة قديمة رقم ${p.number}`, createdBy: actor.id });
+      await audit(tx, actor, "supplier.oldInvoice.edit", "purchase", pid, before, next);
+      return { id: pid, number: p.number, totalPt: total };
+    });
   });
 
   /** Purchase return: stock out at the current average; the supplier owes us (or refunds cash). */
