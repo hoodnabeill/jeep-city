@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Jeep City
+Name[ar]=جيب سيتي
+Comment=Jeep City shop system
+Comment[ar]=نظام الورشة
+Exec=jeep-city
+Icon=jeep-city
+Terminal=false
+Categories=Office;
+StartupWMClass=jeep-city

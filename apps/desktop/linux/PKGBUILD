@@ -1,0 +1,19 @@
+# Packs the Linux build of the desktop app (apps/desktop/linux/install.sh builds it first) so it lands in the app
+# launcher. Uses the system WebKitGTK, so the binary stays small and follows system updates.
+pkgname=jeep-city
+pkgver=0.2.15
+pkgrel=1
+pkgdesc="Jeep City shop system"
+arch=(x86_64)
+url="https://github.com/hoodnabeill/jeep-city"
+license=(custom)
+depends=(webkit2gtk-4.1 gtk3)
+options=(!strip !debug)
+
+package() {
+  local desktop="${JC_DESKTOP:?run install.sh}"
+  install -Dm755 "$desktop/src-tauri/target/release/jeep-city" "$pkgdir/usr/bin/jeep-city"
+  install -Dm644 "$desktop/linux/jeep-city.desktop" "$pkgdir/usr/share/applications/jeep-city.desktop"
+  install -Dm644 "$desktop/src-tauri/icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/jeep-city.png"
+  install -Dm644 "$desktop/src-tauri/icons/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/jeep-city.png"
+}
