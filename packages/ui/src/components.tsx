@@ -352,10 +352,11 @@ export function Menu({ label, icon, items }: {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    // pointerdown, not mousedown: an iPhone sends no mouse events when the tap lands on plain text, so the menu never closed there.
+    const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    addEventListener("mousedown", close); addEventListener("keydown", esc);
-    return () => { removeEventListener("mousedown", close); removeEventListener("keydown", esc); };
+    addEventListener("pointerdown", close); addEventListener("keydown", esc);
+    return () => { removeEventListener("pointerdown", close); removeEventListener("keydown", esc); };
   }, [open]);
   return (
     <div className="menu" ref={ref}>

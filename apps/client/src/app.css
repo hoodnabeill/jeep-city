@@ -582,6 +582,13 @@ a.strip__cell:hover { background: var(--surface-hover); }
   .page-head__actions .btn { flex: none; }
   /* A row with a ⋯ menu wraps instead of scrolling: a scrolling row clips the menu's list, so it looked like it never opened. */
   .page-head__actions:has(.menu) { overflow: visible; flex-wrap: wrap; }
+  /* On a phone the ⋯ button sits at the right edge, and a list hung from it opened mostly off the screen.
+     There it opens as a sheet across the screen, above the floating button and the tab bar, on every page. */
+  .menu__list {
+    position: fixed; top: auto; inset-inline: 12px; min-width: 0; z-index: 60;
+    bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 56px + 28px);
+    max-height: 60vh; overflow-y: auto; box-shadow: 0 18px 48px -12px rgb(11 11 11 / 0.45);
+  }
   /* The one yellow action floats above the tab bar, at the thumb end of the screen. */
   .page-head__actions .btn--primary {
     position: fixed; z-index: 35; inset-inline-end: 16px; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 16px);
