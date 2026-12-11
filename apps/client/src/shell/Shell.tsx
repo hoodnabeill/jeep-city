@@ -139,7 +139,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
   }, []);
   const syncView = {
     online: q.pending ? { icon: <RefreshCw className="spin" />, label: `يتم المزامنة · ${f.n(q.pending)}`, cls: "is-syncing" }
-      : q.downloading ? { icon: <RefreshCw className="spin" />, label: "بينزّل البيانات على الجهاز", cls: "is-syncing" }
+      : q.downloading ? { icon: <RefreshCw className="spin" />, label: "بينزّل البيانات", cls: "is-syncing" }
       : { icon: <Wifi />, label: "متصل", cls: "is-online" },
     syncing: { icon: <RefreshCw className="spin" />, label: "يتم الحفظ", cls: "is-syncing" },
     offline: { icon: <CloudOff />, label: q.pending ? `غير متصل · ${f.n(q.pending)} بانتظار الرفع` : "غير متصل", cls: "is-offline" },
