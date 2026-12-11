@@ -126,10 +126,10 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     if (c.openingBalancePt && !can(actor, "customer.viewBalance")) throw new AppError(403, "forbidden", "الرصيد الافتتاحي من صلاحية الإدارة.");
     const wa = checkPhones(c);
     const id = c.id ?? uuidv7();
-    await db.transaction(async (tx) => {
+    await once(db, actor, customers, c.id, async (tx) => {
       await tx.insert(customers).values({ ...c, id, whatsapp: wa ?? c.whatsapp ?? null, nameKey: searchKey(c.name), openingBalancePt: c.openingBalancePt ?? 0, createdBy: actor.id, deviceId: actor.deviceId ?? null });
       if (c.openingBalancePt) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: id, amountPt: c.openingBalancePt, kind: "opening", createdBy: actor.id });
-    });
+    }, () => undefined);
     reply.status(201);
     return { id };
   });
@@ -175,12 +175,15 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
   app.post("/vehicles", { preHandler: manage }, async (req, reply) => {
     const v = VehicleIn.parse(req.body);
     const id = v.id ?? uuidv7();
-    if (v.chassis) {
-      const [dup] = await db.select({ id: vehicles.id }).from(vehicles).where(and(eq(vehicles.chassis, v.chassis), isNull(vehicles.archivedAt)));
-      if (dup) throw new AppError(409, "chassis_exists", "رقم الشاسيه مسجل لسيارة أخرى. ابحث عنها وافتح ملفها.", { vehicleId: dup.id });
-    }
-    const { plateType, plateLetters, plateDigits, ...rest } = v;
-    await db.insert(vehicles).values({ ...rest, ...(await plateFields(db, { plateType, plateLetters, plateDigits })), id, createdBy: actorOf(req).id, deviceId: actorOf(req).deviceId ?? null });
+    const actor = actorOf(req);
+    await once(db, actor, vehicles, v.id, async (tx) => {
+      if (v.chassis) {
+        const [dup] = await tx.select({ id: vehicles.id }).from(vehicles).where(and(eq(vehicles.chassis, v.chassis), isNull(vehicles.archivedAt)));
+        if (dup) throw new AppError(409, "chassis_exists", "رقم الشاسيه مسجل لسيارة أخرى. ابحث عنها وافتح ملفها.", { vehicleId: dup.id });
+      }
+      const { plateType, plateLetters, plateDigits, ...rest } = v;
+      await tx.insert(vehicles).values({ ...rest, ...(await plateFields(tx, { plateType, plateLetters, plateDigits })), id, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+    }, () => undefined);
     reply.status(201);
     return { id };
   });

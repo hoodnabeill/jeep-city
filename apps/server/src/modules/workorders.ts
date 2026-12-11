@@ -18,6 +18,7 @@ import { nextNumber } from "./numbering";
 import { statementHidden } from "./prices";
 import { guardOverIssue, issueToWorkOrder, lockLevel, mainWarehouseId, move } from "./stock";
 import { Id, int, opt } from "../http";
+import { once } from "./repeat";
 
 const LineParams = z.object({ id: z.uuid(), lineId: z.uuid() });
 
@@ -52,7 +53,8 @@ async function setTechnicians(tx: Db, woId: string, ids: string[]) {
 
 export async function createWorkOrder(db: Db, actor: Actor, raw: unknown) {
   const w = CreateWO.parse(raw);
-  return db.transaction(async (tx) => {
+  // A repeat of the same id (double tap, lost answer) answers "saved" with the job's number instead of an error.
+  const r = await once(db, actor, workOrders, w.id, async (tx) => {
     const [v] = await tx.select().from(vehicles).where(eq(vehicles.id, w.vehicleId));
     if (!v) throw notFound("السيارة");
     // Odometer rule (D-41): required; lower than the last reading needs Admin and a reason.
@@ -90,7 +92,8 @@ export async function createWorkOrder(db: Db, actor: Actor, raw: unknown) {
     if (prev !== null && w.odometerIn < prev) await audit(tx, actor, "odometer.lower", "vehicle", v.id, { km: prev }, { km: w.odometerIn, reason: w.odometerReason });
     await audit(tx, actor, "workOrder.create", "work_order", w.id, null, { number, vehicleId: v.id, odometerIn: w.odometerIn });
     return { id: w.id, number, previousKm: prev, differenceKm: prev === null ? null : w.odometerIn - prev };
-  });
+  }, (row) => ({ id: row.id, number: row.number, previousKm: null as number | null, differenceKm: null as number | null }));
+  return r.body;
 }
 
 export async function loadWorkOrder(db: Db, actor: Actor, id: string) {

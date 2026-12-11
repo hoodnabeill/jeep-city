@@ -16,6 +16,7 @@ import { statementHidden } from "./prices";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { lineCategory, move } from "./stock";
+import { repeatOf } from "./repeat";
 import { int } from "../http";
 
 const DiscountIn = z.discriminatedUnion("mode", [
@@ -114,6 +115,9 @@ export async function finalizeStatement(db: Db, actor: Actor, raw: unknown) {
   return db.transaction(async (tx) => {
     const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, input.workOrderId)).for("update");
     if (!wo) throw notFound("أمر الشغل");
+    // A repeat of the same invoice id (double tap, lost answer) gets the saved invoice back, not an error.
+    const prev = await repeatOf(tx, statements, input.id, actor);
+    if (prev) { actor.audited = true; return { id: prev.id, number: prev.number, totals: prev.totals as ReturnType<typeof computeTotals>, amountInWords: amountInWords(prev.amountDuePt) }; }
     const [existing] = await tx.select({ id: statements.id, number: statements.number }).from(statements).where(and(eq(statements.workOrderId, wo.id), eq(statements.status, "final")));
     if (existing || wo.status === "delivered" || wo.status === "closed" || wo.status === "cancelled")
       throw new AppError(409, "already_invoiced", existing ? `تم تحويل أمر الشغل إلى البيان رقم ${existing.number} من قبل.` : "أمر الشغل مقفول.");
