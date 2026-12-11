@@ -12,7 +12,11 @@ import { shrink, usePhoto } from "./CarPhotos";
 import { canListen, DeviceError, dictate } from "../device";
 import "../diagnosis.css";
 
-export const CHECK_LABEL = { unchecked: "لم يُفحص", good: "سليم", watch: "يحتاج متابعة", urgent: "عاجل" } as const;
+export const CHECK_LABEL = { unchecked: "لم يُفحص", good: "سليم", watch: "يلزم التغيير", urgent: "عاجل" } as const;
+/** Body, paint, glass and papers are noted, not replaced: there a finding reads «ملاحظة». */
+const NOTED = /الجسم|الدهان|العداد|الأوراق/;
+export const isNoted = (system: string) => NOTED.test(system);
+export const statusLabel = (status: keyof typeof CHECK_LABEL, system: string) => (status === "watch" && isNoted(system) ? "ملاحظة" : CHECK_LABEL[status]);
 export type CheckStatus = keyof typeof CHECK_LABEL;
 export type CheckItem = {
   id?: string; system: string; item: string; status: CheckStatus; note: string | null;
@@ -124,7 +128,7 @@ export function ConditionReport({ id }: { id: string }) {
         <div className="dx-progress__bar" role="progressbar" aria-valuemin={0} aria-valuemax={checks.length} aria-valuenow={done}><i style={{ width: `${pct}%` }} /></div>
         <div className="dx-progress__counts">
           {count("urgent") > 0 && <Badge tone="bad">{f.n(count("urgent"))} عاجل</Badge>}
-          {count("watch") > 0 && <Badge tone="warn">{f.n(count("watch"))} متابعة</Badge>}
+          {count("watch") > 0 && <Badge tone="warn">{f.n(count("watch"))} يلزم التغيير</Badge>}
           {count("good") > 0 && <Badge tone="ok">{f.n(count("good"))} سليم</Badge>}
           {estimate > 0 && <span className="dx-estimate">تقدير الإصلاح <Money pt={estimate} /></span>}
         </div>
@@ -200,12 +204,12 @@ export function ConditionReport({ id }: { id: string }) {
                 <label key={r._k} className="row dx-rec-pick">
                   <span className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
                     <input type="checkbox" disabled={!r.id} checked={!!r.id && picked.includes(r.id)} onChange={() => r.id && setPicked(picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])} />
-                    <span><b style={{ fontSize: 14 }}>{r.recommendedText || r.item}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{CHECK_LABEL[r.status]}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
+                    <span><b style={{ fontSize: 14 }}>{r.recommendedText || r.item}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{statusLabel(r.status, r.system)}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
                   </span>
                   <Money pt={r.recommendedPricePt ?? 0} cur={false} />
                 </label>
               ))}
-              {!recs.length && <p className="hint-line">اكتب تقدير الإصلاح جنب أي ملاحظة «متابعة» أو «عاجل»، ويظهر هنا.</p>}
+              {!recs.length && <p className="hint-line">اكتب تقدير الإصلاح جنب أي ملاحظة «يلزم التغيير» أو «عاجل»، ويظهر هنا.</p>}
             </div>
             <div className="pay__sum"><span>إجمالي المختار (تقديري)</span><Money pt={sum} /></div>
             <Button variant="primary" block icon={<Wrench />} disabled={!picked.length || dirty || !canPrice} onClick={async () => {
@@ -279,7 +283,7 @@ function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first }:
           <span className="dx-sys__count num">{f.n(items.length - left)}/{f.n(items.length)}</span>
           <span className="dx-sys__sum">
             {n("urgent") > 0 && <Badge tone="bad">{f.n(n("urgent"))} عاجل</Badge>}
-            {n("watch") > 0 && <Badge tone="warn">{f.n(n("watch"))} متابعة</Badge>}
+            {n("watch") > 0 && <Badge tone="warn">{f.n(n("watch"))} يلزم التغيير</Badge>}
           </span>
           {phone && <ChevronDown aria-hidden className="dx-sys__chev" />}
         </button>
@@ -310,12 +314,12 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
     const Icon = x.status === "good" ? CircleCheck : x.status === "watch" ? CircleAlert : CircleX;
     return (
       // a div, not a button: the amount inside carries its own show/hide button
-      <div role="button" tabIndex={0} className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true); } }} aria-label={`${x.item}: ${CHECK_LABEL[x.status]}. اضغط للتعديل`}>
+      <div role="button" tabIndex={0} className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true); } }} aria-label={`${x.item}: ${statusLabel(x.status, x.system)}. اضغط للتعديل`}>
         <Icon aria-hidden className="dx-line__icon" />
         <span className="dx-line__text"><b>{x.item}</b>{note && <span>{note}</span>}{!note && x.recommendedText && <span>{x.recommendedText}</span>}</span>
         {x.photoId && <Camera aria-hidden className="dx-line__cam" />}
         {ISSUE(x.status) && x.recommendedPricePt != null && <span onClick={(e) => e.stopPropagation()}><Money pt={x.recommendedPricePt} cur={false} className="dx-line__price" /></span>}
-        <span className={`dx-line__st ${x.status}`}>{CHECK_LABEL[x.status]}</span>
+        <span className={`dx-line__st ${x.status}`}>{statusLabel(x.status, x.system)}</span>
       </div>
     );
   }
@@ -336,7 +340,7 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
             return (
               <button key={s} type="button" role="radio" className={`dx-status__btn ${s}`} aria-checked={x.status === s}
                 onClick={() => pickStatus(s)}>
-                <Icon aria-hidden /><span className="dx-status__long">{CHECK_LABEL[s]}</span><span className="dx-status__short" aria-hidden>{s === "watch" ? "متابعة" : CHECK_LABEL[s]}</span>
+                <Icon aria-hidden /><span className="dx-status__long">{statusLabel(s, x.system)}</span><span className="dx-status__short" aria-hidden>{s === "watch" ? (isNoted(x.system) ? "ملاحظة" : "تغيير") : CHECK_LABEL[s]}</span>
               </button>
             );
           })}

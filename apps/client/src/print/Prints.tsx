@@ -11,7 +11,7 @@ import { amountInWords, seesBillPrice, seesShelfPrice } from "@jc/core";
 import { queryParam, useSession } from "../lib";
 import { NO_VAT, totalsOf, type Vat } from "../screens/lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
-import { CHECK_LABEL, EXTRA, type Condition } from "../screens/ConditionReport";
+import { EXTRA, isNoted, statusLabel, type Condition } from "../screens/ConditionReport";
 import { usePhoto } from "../screens/CarPhotos";
 import { ReportTable, useCell, type ReportData } from "../screens/Reports";
 import { countReport, scopeText, type Count } from "../screens/Counts";
@@ -456,6 +456,8 @@ export function PrintCondition({ id }: { id: string }) {
   const issues = report.map((x, i) => ({ x, i })).filter(({ x }) => x.status === "urgent" || x.status === "watch").sort((a, b) => rank[a.x.status] - rank[b.x.status] || a.i - b.i).map(({ x }) => x);
   const good = report.filter((x) => x.status === "good");
   const goodSystems = [...new Set(good.map((x) => x.system))];
+  const change = issues.filter((x) => x.status === "watch" && !isNoted(x.system)).length;
+  const noted = issues.filter((x) => x.status === "watch" && isNoted(x.system)).length;
   const priced = issues.some((x) => x.recommendedPricePt != null);
   const estimate = issues.reduce((a, x) => a + (x.recommendedPricePt ?? 0), 0);
   const n = (s: string) => report.filter((x) => x.status === s).length;
@@ -475,7 +477,8 @@ export function PrintCondition({ id }: { id: string }) {
         </section>
         <div className="p-summary">
           {n("urgent") > 0 && <span className="p-st p-st--urgent">{f.n(n("urgent"))} عاجل</span>}
-          {n("watch") > 0 && <span className="p-st p-st--watch">{f.n(n("watch"))} يحتاج متابعة</span>}
+          {change > 0 && <span className="p-st p-st--watch">{f.n(change)} يلزم التغيير</span>}
+          {noted > 0 && <span className="p-st p-st--watch">{f.n(noted)} ملاحظة</span>}
           {n("good") > 0 && <span className="p-st p-st--good">{f.n(n("good"))} سليم</span>}
           {unchecked > 0 && <span className="p-st p-st--unchecked">{f.n(unchecked)} لم يُفحص</span>}
         </div>
@@ -486,7 +489,7 @@ export function PrintCondition({ id }: { id: string }) {
             <thead><tr><th style={{ width: "6%" }} className="c">#</th><th style={{ width: "32%" }}>الملاحظة</th><th style={{ width: "14%" }}>الحالة</th><th>التفاصيل</th>{priced && <th style={{ width: "14%" }} className="c">تقدير الإصلاح</th>}</tr></thead>
             <tbody>{issues.map((x, i) => (
               <tr key={x.id ?? i}><td className="c lat">{f.n(i + 1)}</td><td><b>{x.item}</b>{x.system !== EXTRA && <span className="p-muted"> · {x.system}</span>}</td>
-                <td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.photoId ? <span className="p-find"><PrintPhoto id={x.photoId} /><span>{detail(x)}</span></span> : detail(x)}</td>
+                <td><span className={`p-st p-st--${x.status}`}>{statusLabel(x.status, x.system)}</span></td><td>{x.photoId ? <span className="p-find"><PrintPhoto id={x.photoId} /><span>{detail(x)}</span></span> : detail(x)}</td>
                 {priced && <td className="lat c">{x.recommendedPricePt != null ? f.pt(x.recommendedPricePt) : "—"}</td>}</tr>
             ))}</tbody>
             {priced && <tfoot><tr><td colSpan={4}>إجمالي تقدير الإصلاح</td><td className="lat c">{f.pt(estimate)}</td></tr></tfoot>}

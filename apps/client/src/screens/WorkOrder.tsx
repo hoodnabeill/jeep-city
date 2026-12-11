@@ -430,7 +430,7 @@ function ConditionCard({ woId, c, main }: { woId: string; c: Condition | null | 
         <span className="dx-card__meta">
           {!c ? "…" : !c.saved ? "لسه ما اتفحصتش. افتح التقرير وابدأ الفحص." : <>اتفحص <span className="num">{f.n(done)}</span> من <span className="num">{f.n(items.length)}</span>
             {n("urgent") > 0 && <> · <span className="dx-card__bad">{f.n(n("urgent"))} عاجل</span></>}
-            {n("watch") > 0 && <> · <span className="dx-card__warn">{f.n(n("watch"))} متابعة</span></>}</>}
+            {n("watch") > 0 && <> · <span className="dx-card__warn">{f.n(n("watch"))} يلزم التغيير</span></>}</>}
         </span>
         {top.length > 0 && <span className="dx-card__top">{top.map((x) => x.item).join("، ")}</span>}
       </span>
