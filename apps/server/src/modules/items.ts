@@ -177,7 +177,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
       }).where(eq(items.id, id));
       // A rename reaches the lines of cars still in the shop whose statement is not fully paid; released or paid ones keep the old name.
       const code = input.code ?? it.code;
-      if (nameAr !== it.nameAr || code !== it.code) {
+      {
         const inShop = tx.select({ id: workOrders.id }).from(workOrders).where(inArray(workOrders.status, ["open", "ready"]));
         const unpaid = tx.select({ id: statements.id }).from(statements).where(and(eq(statements.status, "final"),
           sql`coalesce((select sum(${payments.amountPt}) from ${payments} where ${payments.statementId} = ${statements.id}), 0) < ${statements.amountDuePt}`));
