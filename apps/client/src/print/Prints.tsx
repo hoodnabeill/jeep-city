@@ -15,7 +15,8 @@ import { CHECK_LABEL, type Condition } from "../screens/ConditionReport";
 import { ReportTable, useCell, type ReportData } from "../screens/Reports";
 import { countReport, scopeText, type Count } from "../screens/Counts";
 import { QrLabel, savedLabels, useLabelSize } from "../screens/Labels";
-import { shareOrSave, sheetsToPdf } from "./pdf";
+import { Capacitor } from "@capacitor/core";
+import { canSharePdf, nativeShare, shareOrSave, sheetsToPdf } from "./pdf";
 
 /** Shop name, address, phones and printed texts come from Settings. */
 type Shop = { nameAr: string; address: string; phones: string; ack: string; terms: string };
@@ -44,6 +45,8 @@ function PdfButton({ name }: { name: string }) {
     }
   };
   const make = async () => {
+    // an app installed before sharing was added can't hand the file over: say so instead of a «save» that saves nothing
+    if (Capacitor.isNativePlatform() && !nativeShare()) return toast("نزّل آخر نسخة من التطبيق عشان مشاركة الـ PDF تشتغل.", "warn");
     if (ready) return send(ready);
     const sheets = [...document.querySelectorAll<HTMLElement>(".print-scroll .sheet")];
     if (!sheets.length) return;
@@ -57,7 +60,7 @@ function PdfButton({ name }: { name: string }) {
       setBusy(false);
     }
   };
-  const canShare = typeof navigator !== "undefined" && !!navigator.share;
+  const canShare = canSharePdf() || Capacitor.isNativePlatform();
   return (
     <Button icon={canShare ? <Share2 /> : <FileDown />} disabled={busy} onClick={() => void make()} className={`btn--pdf${ready ? " btn--pdf-ready" : ""}`}>
       {busy ? "جاري تجهيز الـ PDF…" : ready ? "اضغط للمشاركة" : canShare ? "مشاركة PDF" : "حفظ PDF"}

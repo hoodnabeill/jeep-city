@@ -39,16 +39,47 @@ export async function listen(): Promise<string> {
     return spokenToSearch(heard);
   }
   if (!WebSpeech) throw new DeviceError("البحث بالصوت محتاج متصفح Chrome أو Edge.");
+  return listenWeb(["ar-EG", "ar-SA", "ar"]);
+}
+
+const appleWeb = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
+const homeScreen = () => (navigator as { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
+
+/**
+ * Browser speech (Chrome, Edge, Safari on iPhone). Safari on iPhone often sends the words only as live results and may
+ * never end by itself, so: take the live words, stop 1.5 s after the last one (8 s if nothing is said). A language the
+ * engine lacks (Egyptian Arabic on many iPhones) falls back to the next Arabic. start() runs inside the tap: iPhones
+ * refuse a microphone that wasn't asked for by a tap.
+ */
+function listenWeb(langs: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const rec = new WebSpeech();
-    rec.lang = "ar-EG"; rec.interimResults = false; rec.maxAlternatives = 3; rec.continuous = false;
-    let done = false;
-    rec.onresult = (e) => { done = true; resolve(spokenToSearch(e.results[0]?.[0]?.transcript ?? "")); };
-    rec.onerror = (e) => {
-      done = true;
-      reject(new DeviceError(e.error === "not-allowed" ? "اسمح للبرنامج باستخدام الميكروفون." : e.error === "no-speech" ? "مسمعتش حاجة. جرّب تاني." : e.error === "network" ? "البحث بالصوت محتاج إنترنت." : "البحث بالصوت مش شغال على الجهاز ده."));
+    const rec = new WebSpeech!();
+    rec.lang = langs[0]!; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = false;
+    let heard = "";
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); fn(); try { rec.abort(); } catch { /* already stopped */ } };
+    const finish = () => end(() => (heard ? resolve(spokenToSearch(heard)) : reject(new DeviceError("مسمعتش حاجة. جرّب تاني."))));
+    const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(finish, ms); };
+    rec.onresult = (e) => {
+      const all = Array.from(e.results as ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>);
+      heard = all.map((r) => r[0]?.transcript ?? "").join(" ").trim() || heard;
+      if (all.length && all.every((r) => r.isFinal) && !appleWeb) finish();
+      else wait(1500);
     };
-    rec.onend = () => { if (!done) reject(new DeviceError("مسمعتش حاجة. جرّب تاني.")); };
+    rec.onerror = (e) => {
+      if (e.error === "language-not-supported" && langs.length > 1) return end(() => resolve(listenWeb(langs.slice(1))));
+      if (e.error === "aborted" && heard) return finish();
+      end(() => reject(new DeviceError(
+        e.error === "not-allowed" ? (appleWeb ? "اسمح لـ Safari بالميكروفون: الإعدادات ← Safari ← الميكروفون." : "اسمح للبرنامج باستخدام الميكروفون.")
+        : e.error === "service-not-allowed" ? (appleWeb ? (homeScreen() ? "الآيفون مش بيسمح بالصوت في التطبيق المثبّت على الشاشة. استخدم ميكروفون الكيبورد، أو افتح البرنامج من Safari." : "شغّل «الإملاء» من الإعدادات ← عام ← لوحة المفاتيح، وجرّب تاني.") : "البحث بالصوت مش مسموح على الجهاز ده.")
+        : e.error === "no-speech" ? "مسمعتش حاجة. جرّب تاني."
+        : e.error === "network" ? "البحث بالصوت محتاج إنترنت."
+        : e.error === "audio-capture" ? "مفيش ميكروفون شغال على الجهاز ده."
+        : "البحث بالصوت مش شغال على الجهاز ده.")));
+    };
+    rec.onend = () => { if (!settled) finish(); };
+    wait(8000);
     rec.start();
   });
 }

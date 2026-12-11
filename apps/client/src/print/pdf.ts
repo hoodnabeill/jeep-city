@@ -5,6 +5,8 @@
  * and each page goes into a hand-written PDF as a JPEG. The browser lays the Arabic text out itself, so it shapes right.
  */
 
+import { Capacitor } from "@capacitor/core";
+
 const A4 = { w: 595.28, h: 841.89 }; // points
 const enc = new TextEncoder();
 const dataUrls = new Map<string, Promise<string>>();
@@ -156,8 +158,35 @@ export async function sheetsToPdf(sheets: HTMLElement[], name: string): Promise<
   return new File([jpegPdf(pages)], name.endsWith(".pdf") ? name : `${name}.pdf`, { type: "application/pdf" });
 }
 
+/** The phone app (Android/iOS): the WebView can neither download a file nor share one, so the file goes to the app's
+ * cache and the phone's own share sheet sends it (WhatsApp, Drive, «Save to Files»…). */
+export const nativeShare = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("Share") && Capacitor.isPluginAvailable("Filesystem");
+/** Can this device hand the file to a share sheet? (the button says «مشاركة» instead of «حفظ») */
+export const canSharePdf = () => nativeShare() || (typeof navigator !== "undefined" && !!navigator.share);
+
+async function base64Of(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function shareNative(file: File): Promise<"shared" | "cancelled"> {
+  const { Filesystem, Directory } = await import("@capacitor/filesystem");
+  const { Share } = await import("@capacitor/share");
+  const { uri } = await Filesystem.writeFile({ path: `pdf/${file.name}`, data: await base64Of(file), directory: Directory.Cache, recursive: true });
+  try {
+    await Share.share({ title: file.name, files: [uri], dialogTitle: "مشاركة PDF" });
+    return "shared";
+  } catch (e) {
+    if (/cancel/i.test(String((e as Error)?.message ?? e))) return "cancelled";
+    throw new Error("native-share-failed");
+  }
+}
+
 /** Share sheet where the device has one (phones: WhatsApp, mail…), else save the file (computers). */
 export async function shareOrSave(file: File): Promise<"shared" | "saved" | "cancelled"> {
+  if (nativeShare()) return shareNative(file);
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: file.name });
