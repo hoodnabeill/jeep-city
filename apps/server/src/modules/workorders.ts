@@ -19,6 +19,7 @@ import { statementHidden } from "./prices";
 import { guardOverIssue, issueToWorkOrder, lockLevel, mainWarehouseId, move } from "./stock";
 import { Id, int, opt } from "../http";
 import { once } from "./repeat";
+import { requireReport } from "./condition";
 
 const LineParams = z.object({ id: z.uuid(), lineId: z.uuid() });
 
@@ -179,6 +180,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
       const { technicianIds, expectedAt, ...rest } = p;
       // Closing without a statement is for inquiries and condition reports only.
       if (p.status === "closed" && wo.type === "repair") throw new AppError(422, "close_repair", "أمر الإصلاح يُقفل بتحويله إلى بيان عميل.");
+      if ((p.status === "ready" || p.status === "closed") && p.status !== wo.status) await requireReport(tx as unknown as Db, wo);
       await tx.update(workOrders).set({ ...rest, ...(expectedAt !== undefined ? { expectedAt: expectedAt ? new Date(expectedAt) : null } : {}), updatedAt: new Date() }).where(eq(workOrders.id, id));
       if (technicianIds) await setTechnicians(tx, id, technicianIds);
       if (technicianIds || (p.receptionUserId && p.receptionUserId !== wo.receptionUserId))

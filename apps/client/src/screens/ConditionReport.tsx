@@ -64,6 +64,7 @@ export function ConditionReport({ id }: { id: string }) {
   const f = useFmt();
   const run = useAction();
   const canPrice = useCan("item.manage");
+  const canFee = useCan("labor.free") || canPrice;
   const woq = useApi<WorkOrder>(`/work-orders/${id}`);
   const cq = useApi<Condition>(`/work-orders/${id}/condition`);
   const [checks, setChecks] = useState<CheckItem[] | null>(null);
@@ -87,7 +88,8 @@ export function ConditionReport({ id }: { id: string }) {
   /** on a phone the first system with checks left starts open, so inspecting starts with one tap */
   const firstOpen = [...new Set(checks.filter((x) => x.system !== EXTRA && x.status === "unchecked").map((x) => x.system))][0];
   const count = (s: CheckStatus) => checks.filter((x) => x.status === s).length;
-  const recs = checks.filter((x) => ISSUE(x.status) && x.recommendedText);
+  const recs = checks.filter((x) => ISSUE(x.status) && (x.recommendedText || x.recommendedPricePt != null));
+  const estimate = checks.filter((x) => ISSUE(x.status)).reduce((a, x) => a + (x.recommendedPricePt ?? 0), 0);
   const sum = recs.filter((r) => r.id && picked.includes(r.id)).reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0);
   const addExtra = (item: string) => setMany([...checks, { system: EXTRA, item, status: "watch", note: null, recommendedText: null, recommendedPricePt: null, photoId: null, _k: `k${++seq}` }]);
   const save = async () => {
@@ -103,9 +105,9 @@ export function ConditionReport({ id }: { id: string }) {
 
   return (
     <div className="stack dx">
-      <PageHead back={{ to: `/work-orders/${wo.id}`, label: `أمر شغل ${f.s(wo.number)}` }} title="تقرير حالة السيارة"
+      <PageHead back={{ to: `/work-orders/${wo.id}?job=1`, label: `أمر شغل ${f.s(wo.number)}` }} title="تقرير حالة السيارة"
         sub={<><span className="lat">{carName(v)} {v?.year ?? ""}</span> · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{cq.data?.saved ? "" : " · لم يُحفظ بعد"}</>}
-        actions={<>
+        actions={(!phone || cq.data?.saved) && <>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`أهلًا ${firstName(c.name)}، تقرير حالة سيارتك من Jeep City جاهز.`} />
           <Button icon={<Printer />} disabled={dirty || !cq.data?.saved} onClick={() => go(`/print/condition/${wo.id}`)}>طباعة / PDF</Button>
           <Button variant="primary" className="hide-sm" icon={<Save />} disabled={!dirty || busy} onClick={save}>حفظ التقرير</Button>
@@ -118,6 +120,7 @@ export function ConditionReport({ id }: { id: string }) {
           {count("urgent") > 0 && <Badge tone="bad">{f.n(count("urgent"))} عاجل</Badge>}
           {count("watch") > 0 && <Badge tone="warn">{f.n(count("watch"))} متابعة</Badge>}
           {count("good") > 0 && <Badge tone="ok">{f.n(count("good"))} سليم</Badge>}
+          {estimate > 0 && <span className="dx-estimate">تقدير الإصلاح <Money pt={estimate} /></span>}
         </div>
       </div>
 
@@ -125,7 +128,7 @@ export function ConditionReport({ id }: { id: string }) {
         <div className="stack">
           <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
             <div className="stack" style={{ gap: 10 }}>
-              {wo.complaint && <p className="dx-complaint"><span>شكوى العميل</span>{wo.complaint}</p>}
+              {wo.complaint && <p className="dx-complaint"><span>شكوى العميل:</span> {wo.complaint}</p>}
               <LineComposer onAdd={addExtra} first={!extras.length} />
               {extras.length > 0 && (
                 <ol className="dx-lines">
@@ -134,11 +137,11 @@ export function ConditionReport({ id }: { id: string }) {
                   ))}
                 </ol>
               )}
-              <label className="dx-summary">
+              {(!phone || done > 0 || summary) && <label className="dx-summary">
                 <span>الخلاصة للعميل <em>(اختياري)</em></span>
                 <Textarea rows={2} value={summary} placeholder="مثلًا: العربية محتاجة فرامل كاملة وكاوتش أمامي، والدهان أصلي ما عدا السقف وطرف الكابوت."
                   onChange={(e) => { setDirty(true); setSummary(e.target.value); }} />
-              </label>
+              </label>}
             </div>
           </Panel>
 
@@ -156,6 +159,7 @@ export function ConditionReport({ id }: { id: string }) {
             <span className="model lat">{carName(v)}</span>
             <span className="vin">{v?.chassis}</span>
           </div>
+          {canFee && <CheckupFee wo={wo} onDone={() => woq.reload()} />}
           <div className="totals">
             <div className="totals__title"><span>الإصلاحات المقترحة</span><span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>علّم اللي العميل وافق عليه</span></div>
             <div className="pay" style={{ gap: 4 }}>
@@ -163,12 +167,12 @@ export function ConditionReport({ id }: { id: string }) {
                 <label key={r._k} className="row dx-rec-pick">
                   <span className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
                     <input type="checkbox" disabled={!r.id} checked={!!r.id && picked.includes(r.id)} onChange={() => r.id && setPicked(picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])} />
-                    <span><b style={{ fontSize: 14 }}>{r.recommendedText}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{CHECK_LABEL[r.status]}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
+                    <span><b style={{ fontSize: 14 }}>{r.recommendedText || r.item}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{CHECK_LABEL[r.status]}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
                   </span>
                   <Money pt={r.recommendedPricePt ?? 0} cur={false} />
                 </label>
               ))}
-              {!recs.length && <p className="hint-line">اكتب الإصلاح المقترح وتكلفته تحت أي بند «متابعة» أو «عاجل»، ويظهر هنا.</p>}
+              {!recs.length && <p className="hint-line">اكتب تقدير الإصلاح جنب أي ملاحظة «متابعة» أو «عاجل»، ويظهر هنا.</p>}
             </div>
             <div className="pay__sum"><span>إجمالي المختار (تقديري)</span><Money pt={sum} /></div>
             <Button variant="primary" block icon={<Wrench />} disabled={!picked.length || dirty || !canPrice} onClick={async () => {
@@ -263,7 +267,7 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
   // A check that is done folds to one line (status, name, what was found), like a line on the paper sheet. Tap to change it.
   const [open, setOpen] = useState(false);
   // repair, cost and photo stay one tap away, so marking a problem stays quick
-  const [more, setMore] = useState(!!(x.recommendedText || x.recommendedPricePt != null || x.photoId));
+  const [more, setMore] = useState(!!(x.recommendedText || x.photoId));
   const pickStatus = (s: CheckStatus) => {
     const next = x.status === s && !custom ? "unchecked" : s;
     onChange({ status: next });
@@ -272,12 +276,14 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
   if (x.status !== "unchecked" && !open && (custom ? !!x.item.trim() : true)) {
     const Icon = x.status === "good" ? CircleCheck : x.status === "watch" ? CircleAlert : CircleX;
     return (
-      <button type="button" className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} aria-label={`${x.item}: ${CHECK_LABEL[x.status]}. اضغط للتعديل`}>
+      // a div, not a button: the amount inside carries its own show/hide button
+      <div role="button" tabIndex={0} className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true); } }} aria-label={`${x.item}: ${CHECK_LABEL[x.status]}. اضغط للتعديل`}>
         <Icon aria-hidden className="dx-line__icon" />
         <span className="dx-line__text"><b>{x.item}</b>{note && <span>{note}</span>}{!note && x.recommendedText && <span>{x.recommendedText}</span>}</span>
         {x.photoId && <Camera aria-hidden className="dx-line__cam" />}
+        {ISSUE(x.status) && x.recommendedPricePt != null && <span onClick={(e) => e.stopPropagation()}><Money pt={x.recommendedPricePt} cur={false} className="dx-line__price" /></span>}
         <span className={`dx-line__st ${x.status}`}>{CHECK_LABEL[x.status]}</span>
-      </button>
+      </div>
     );
   }
   const toggleQuick = (q: string) => {
@@ -306,18 +312,20 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
       </div>
       {(issue || note) && (
         <div className="dx-find">
-          <Input size="sm" value={note} placeholder={issue ? "إيه المشكلة بالظبط؟" : "ملاحظة"} aria-label={`المشكلة في ${x.item}`} onChange={(e) => onChange({ note: e.target.value || null })} />
+          <div className="dx-fix">
+            <Input size="sm" value={note} placeholder={issue ? "إيه المشكلة بالظبط؟" : "ملاحظة"} aria-label={`المشكلة في ${x.item}`} onChange={(e) => onChange({ note: e.target.value || null })} />
+            {issue && <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="تقدير ج.م" aria-label={`تقدير إصلاح ${x.item}`}
+              onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); onChange({ recommendedPricePt: n ? toPt(n) : null }); }} />}
+          </div>
           {issue && quick.length > 0 && (
             <div className="dx-quick">
               {quick.map((q) => <button key={q} type="button" className="dx-chip" aria-pressed={note.split("، ").includes(q)} onClick={() => toggleQuick(q)}>{q}</button>)}
             </div>
           )}
-          {issue && !more && <button type="button" className="dx-more" onClick={() => setMore(true)}><Plus aria-hidden />الإصلاح المقترح والتكلفة والصورة</button>}
+          {issue && !more && <button type="button" className="dx-more" onClick={() => setMore(true)}><Plus aria-hidden />الإصلاح المقترح والصورة</button>}
           {issue && more && (
             <div className="dx-fix">
               <Input size="sm" value={x.recommendedText ?? ""} placeholder="الإصلاح المقترح" aria-label={`الإصلاح المقترح ${x.item}`} onChange={(e) => onChange({ recommendedText: e.target.value || null })} />
-              <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="التكلفة" aria-label={`تكلفة ${x.item}`}
-                onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); onChange({ recommendedPricePt: n ? toPt(n) : null }); }} />
             </div>
           )}
           {issue && more && <PhotoSlot woId={woId} label={x.item} photoId={x.photoId ?? null} onChange={(photoId) => onChange({ photoId })} />}
@@ -361,4 +369,27 @@ function PhotoThumb({ id, onOpen }: { id: string; onOpen: () => void }) {
 export function PhotoFull({ id }: { id: string }) {
   const { src } = usePhoto(id);
   return src ? <img src={src} alt="" style={{ width: "100%", height: "auto", display: "block" }} /> : <span className="photo-thumb__wait" aria-hidden />;
+}
+
+/** The check-up fee: the shop decides it per car; it goes on the job as a labor line, so it is billed like any job. */
+const FEE_NAME = "رسوم فحص وتقرير حالة";
+function CheckupFee({ wo, onDone }: { wo: WorkOrder; onDone: () => void }) {
+  const f = useFmt();
+  const run = useAction();
+  const [val, setVal] = useState("");
+  const fee = wo.lines.find((l) => l.name === FEE_NAME);
+  if (fee) return <div className="dx-fee"><span>رسوم الفحص</span><Money pt={fee.unitPricePt} /></div>;
+  if (!wo.editable) return null;
+  return (
+    <div className="dx-fee">
+      <label htmlFor="dx-fee-in">رسوم الفحص <em>(حسب العربية)</em></label>
+      <div className="dx-compose">
+        <Input id="dx-fee-in" num value={val} placeholder="مثلًا 750" onChange={(e) => setVal(e.target.value.replace(/[^\d.]/g, ""))} />
+        <Button disabled={!val} onClick={async () => {
+          const r = await run(() => api(`/work-orders/${wo.id}/lines`, { method: "POST", body: { category: "labor", name: FEE_NAME, unitPricePt: toPt(val), qtyMilli: 1000 } }), <>اتسجلت رسوم الفحص {f.pt(toPt(val))}.</>);
+          if (r !== null) { setVal(""); onDone(); }
+        }}>تسجيل</Button>
+      </div>
+    </div>
+  );
 }

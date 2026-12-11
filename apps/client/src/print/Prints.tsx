@@ -456,7 +456,8 @@ export function PrintCondition({ id }: { id: string }) {
   const issues = report.map((x, i) => ({ x, i })).filter(({ x }) => x.status === "urgent" || x.status === "watch").sort((a, b) => rank[a.x.status] - rank[b.x.status] || a.i - b.i).map(({ x }) => x);
   const good = report.filter((x) => x.status === "good");
   const goodSystems = [...new Set(good.map((x) => x.system))];
-  const recs = issues.filter((x) => x.recommendedText);
+  const priced = issues.some((x) => x.recommendedPricePt != null);
+  const estimate = issues.reduce((a, x) => a + (x.recommendedPricePt ?? 0), 0);
   const n = (s: string) => report.filter((x) => x.status === s).length;
   const unchecked = n("unchecked");
   const odoOk = report.some((x) => /الكيلومتر مطابق/.test(x.item) && x.status === "good");
@@ -482,11 +483,13 @@ export function PrintCondition({ id }: { id: string }) {
         <h2 className="p-h2">اللي لقيناه في العربية</h2>
         {issues.length ? (
           <table className="p-table">
-            <thead><tr><th style={{ width: "6%" }} className="c">#</th><th style={{ width: "34%" }}>الملاحظة</th><th style={{ width: "15%" }}>الحالة</th><th>التفاصيل</th></tr></thead>
+            <thead><tr><th style={{ width: "6%" }} className="c">#</th><th style={{ width: "32%" }}>الملاحظة</th><th style={{ width: "14%" }}>الحالة</th><th>التفاصيل</th>{priced && <th style={{ width: "14%" }} className="c">تقدير الإصلاح</th>}</tr></thead>
             <tbody>{issues.map((x, i) => (
               <tr key={x.id ?? i}><td className="c lat">{f.n(i + 1)}</td><td><b>{x.item}</b>{x.system !== EXTRA && <span className="p-muted"> · {x.system}</span>}</td>
-                <td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.photoId ? <span className="p-find"><PrintPhoto id={x.photoId} /><span>{x.note ?? ""}</span></span> : x.note ?? ""}</td></tr>
+                <td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.photoId ? <span className="p-find"><PrintPhoto id={x.photoId} /><span>{detail(x)}</span></span> : detail(x)}</td>
+                {priced && <td className="lat c">{x.recommendedPricePt != null ? f.pt(x.recommendedPricePt) : "—"}</td>}</tr>
             ))}</tbody>
+            {priced && <tfoot><tr><td colSpan={4}>إجمالي تقدير الإصلاح</td><td className="lat c">{f.pt(estimate)}</td></tr></tfoot>}
           </table>
         ) : <p className="p-diag">لم نجد أي مشكلة في البنود اللي اتفحصت.</p>}
         {goodSystems.length > 0 && (
@@ -495,22 +498,15 @@ export function PrintCondition({ id }: { id: string }) {
             <ul className="p-good">{goodSystems.map((s) => <li key={s}><b>{s}:</b> {good.filter((x) => x.system === s).map((x) => x.item).join("، ")}</li>)}</ul>
           </>
         )}
-        {recs.length > 0 && (
-          <>
-            <h2 className="p-h2">الإصلاحات المقترحة والتكلفة التقديرية</h2>
-            <table className="p-table">
-              <thead><tr><th>الإصلاح</th><th style={{ width: "18%" }}>الأولوية</th><th style={{ width: "16%" }}>التكلفة</th></tr></thead>
-              <tbody>{recs.map((r) => <tr key={r.id ?? r.item}><td>{r.recommendedText}</td><td><span className={`p-st p-st--${r.status}`}>{CHECK_LABEL[r.status]}</span></td><td className="lat c">{r.recommendedPricePt != null ? f.pt(r.recommendedPricePt) : "—"}</td></tr>)}</tbody>
-              <tfoot><tr><td colSpan={2}>الإجمالي التقديري</td><td className="lat c">{f.pt(recs.reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0))}</td></tr></tfoot>
-            </table>
-          </>
-        )}
         <div className="p-sign"><span>الفاحص: {cq.data.by ? <b>{cq.data.by}</b> : ".............................."}</span><span>التوقيع: ..............................</span></div>
-        <footer className="p-foot"><span>هذا التقرير يعبر عن حالة السيارة وقت الفحص. الأسعار تقديرية.</span><StatusQr workOrderId={wo.id} /><span className="p-foot__mode lat">EL REHAB · NEW CAIRO</span></footer>
+        <footer className="p-foot"><span>هذا التقرير يعبر عن حالة السيارة وقت الفحص.{priced ? " الأسعار تقديرية." : ""}</span><StatusQr workOrderId={wo.id} /><span className="p-foot__mode lat">EL REHAB · NEW CAIRO</span></footer>
       </article>
     </Stage>
   );
 }
+
+/** what was found, then the repair the engineer suggests */
+const detail = (x: { note: string | null; recommendedText: string | null }) => [x.note, x.recommendedText && `الإصلاح: ${x.recommendedText}`].filter(Boolean).join(" · ");
 
 function PrintPhoto({ id }: { id: string }) {
   const { src, failed } = usePhoto(id);

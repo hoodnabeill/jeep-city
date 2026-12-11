@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight, BellRing, ChevronLeft, CircleCheck, ClipboardCheck, Stethoscope, EyeOff, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
 } from "lucide-react";
 import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { PageState } from "../shell/Shell";
-import { go, Link, useCan, useHotkey, useRecordRecent, useSession } from "../lib";
+import { go, Link, queryParam, useCan, useHotkey, useRecordRecent, useSession } from "../lib";
 import { api } from "../data/api";
 import { useAction, useApi, useSetting } from "../data/hooks";
 import type { CatalogHit, Line, Package, Technician, User, WorkOrder, WOStatus } from "../data/types";
@@ -14,7 +14,7 @@ import { CarPhotos } from "./CarPhotos";
 import type { Condition } from "./ConditionReport";
 import "../diagnosis.css";
 import { CostDialog, paidWay, type CostRow } from "./ShopCosts";
-import { carName, CarPlate, CopyButton, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
+import { carName, CarPlate, CopyButton, useIsPhone, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
 import { fillTemplate, firstName, seesBillPrice, toPt, whatsappLink } from "@jc/core";
 
 
@@ -54,6 +54,10 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const vat = useSetting<Vat>("vat", NO_VAT);
   const wo = q.data;
   useHotkey("p", () => wo && go(`/print/job-card/${wo.id}`), [wo?.id]);
+  // A check-up visit on a phone: the inspection is the job, so it opens straight on the report (its back arrow returns here).
+  const phone = useIsPhone();
+  const straight = phone && wo?.type === "condition" && !wo.lines.length && wo.editable && !queryParam("job");
+  useEffect(() => { if (straight) location.replace(`#/condition/${id}`); }, [straight, id]);
   useRecordRecent(wo ? { to: `/work-orders/${wo.id}`, title: `أمر شغل ${wo.number}`, sub: [wo.customer.name, carName(wo.vehicle)].filter(Boolean).join(" · ") } : null);
   if (!wo) return <PageState loading={q.loading} error={q.error} onRetry={q.reload} />;
 
@@ -117,11 +121,11 @@ export function WorkOrderScreen({ id }: { id: string }) {
           <div className="wo-bar__actions">
             {wo.statement
               ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/${wo.statement!.id}`)}>فتح البيان {f.s(wo.statement.number)}</Button>
-              : wo.type === "condition" ? <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>تقرير الحالة</Button>
-              : wo.type === "repair" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
+              : checkup ? <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>تقرير الحالة</Button>
+              : wo.type !== "inquiry" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
             <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
               { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
-              ...(wo.type !== "condition" ? [{ label: "تقرير الحالة (فحص العربية)", icon: <Stethoscope />, onSelect: () => go(`/condition/${wo.id}`) }] : []),
+              ...(!checkup ? [{ label: wo.type === "condition" ? "تقرير الحالة" : "تقرير الحالة (فحص العربية)", icon: <Stethoscope />, onSelect: () => go(`/condition/${wo.id}`) }] : []),
               ...(checkup && !addWork && editable ? [{ label: "العميل وافق على إصلاح: أضف شغل", icon: <Plus />, onSelect: () => setAddWork(true) }] : []),
               ...(billPrice && !hidden ? [{ label: "اطبع بيان مبدئي", icon: <ReceiptText />, onSelect: () => go(`/print/draft-statement/${wo.id}`) }] : []),
               { label: "رسالة واتساب", icon: <MessageCircle />, onSelect: () => setWaOpen(true) },
@@ -268,7 +272,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
           <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>{cond.data?.saved ? "افتح تقرير الحالة" : "ابدأ الفحص"}</Button>
         </div>
       )}
-      {(wo.statement || (wo.type === "repair" && editable && wo.lines.length > 0)) && (
+      {(wo.statement || (wo.type !== "inquiry" && editable && wo.lines.length > 0)) && (
         <div className="wo-paybar phone-only">
           {!hidden && !wo.statement && <span className="wo-paybar__sum"><span>الإجمالي</span><Money pt={t.amountDuePt} /></span>}
           {wo.statement

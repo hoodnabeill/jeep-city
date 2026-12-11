@@ -168,3 +168,10 @@
 .dx-more svg { width: 16px; height: 16px; }
 @media screen and (max-width: 760px) { .dx-more { height: 44px; } }
 @media screen and (max-width: 760px) { .dx-addwork.hide-sm { display: none; } }
+.dx-estimate { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: 800; }
+.dx-line__price { flex: none; font-size: var(--fs-sm); font-weight: 700; }
+.dx-fee { display: grid; gap: 8px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); }
+.dx-fee > span, .dx-fee > label { font-weight: 800; }
+.dx-fee em { font-style: normal; font-weight: 600; color: var(--text-muted); }
+div.dx-fee:has(> span) { grid-template-columns: 1fr auto; align-items: center; }
+.dx-complaint span { display: inline; }

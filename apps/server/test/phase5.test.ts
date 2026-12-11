@@ -139,6 +139,31 @@ describe("condition report", () => {
     expect((await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, { summary: saved.summary, items: back })).statusCode).toBe(200);
     expect((await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json().items).toHaveLength(3);
   });
+
+  it("a «تقرير حالة» job is billed (its check-up fee) only after the report is written", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    await t.db.execute(sql`update work_orders set type = 'condition' where id = ${wo.id}`);
+    expect((await call("POST", `/work-orders/${wo.id}/lines`, t.adminToken, { category: "labor", name: "رسوم فحص وتقرير حالة", unitPricePt: egp(750), qtyMilli: 1000 })).statusCode).toBe(201);
+    const bill = { id: uuidv7(), workOrderId: wo.id, payments: [{ methodId: "cash", amountPt: egp(750) }] };
+    const early = await call("POST", "/statements", t.adminToken, bill);
+    expect(early.statusCode).toBe(422);
+    expect(early.json().error.code).toBe("report_required");
+    expect((await call("PATCH", `/work-orders/${wo.id}`, t.adminToken, { status: "ready" })).json().error.code).toBe("report_required");
+    const fresh = (await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json();
+    const items = fresh.items.map((x: object, i: number) => ({ ...x, status: i === 0 ? "watch" : "unchecked", ...(i === 0 ? { recommendedPricePt: egp(400) } : {}) }));
+    expect((await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, { items })).statusCode).toBe(200);
+    expect((await call("POST", "/statements", t.adminToken, bill)).statusCode).toBe(201);
+  });
+
+  it("a finding with only an estimated price becomes a labor line named after it", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const items = [{ system: "ملاحظات إضافية", item: "ميزان خرز", status: "watch", recommendedPricePt: egp(600) }];
+    await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, { items });
+    const saved = (await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json();
+    expect((await call("POST", `/work-orders/${wo.id}/condition/convert`, t.adminToken, { itemIds: [saved.items[0].id] })).json()).toEqual({ added: 1 });
+    const w = (await call("GET", `/work-orders/${wo.id}`, t.adminToken)).json();
+    expect(w.lines.map((l: { name: string; unitPricePt: number }) => [l.name, l.unitPricePt])).toContainEqual(["إصلاح ميزان خرز", egp(600)]);
+  });
 });
 
 describe("customer signature", () => {

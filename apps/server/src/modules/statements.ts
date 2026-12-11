@@ -18,6 +18,7 @@ import { nextNumber } from "./numbering";
 import { lineCategory, move } from "./stock";
 import { repeatOf } from "./repeat";
 import { int } from "../http";
+import { requireReport } from "./condition";
 
 const DiscountIn = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("amount"), valuePt: int.nonnegative() }),
@@ -130,6 +131,7 @@ export async function finalizeStatement(db: Db, actor: Actor, raw: unknown) {
       throw new AppError(409, "already_invoiced", existing ? `تم تحويل أمر الشغل إلى البيان رقم ${existing.number} من قبل.` : "أمر الشغل مقفول.");
     const lines = await tx.select().from(docLines).where(and(eq(docLines.workOrderId, wo.id), isNull(docLines.archivedAt)));
     if (!lines.length) throw new AppError(422, "no_lines", "لا يمكن حفظ بيان بدون بنود.");
+    await requireReport(tx as unknown as Db, wo);
 
     const totals = await totalsFor(tx, lines, input.discounts, input.taxExempt);
     const methods = await validatePayments(tx, input.payments, totals.amountDuePt);

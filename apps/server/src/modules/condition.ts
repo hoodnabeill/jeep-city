@@ -5,7 +5,7 @@
  * finding. Recommendations become work-order lines only through Admin (free prices, D-61).
  */
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { and, asc, eq, notInArray } from "drizzle-orm";
+import { and, asc, eq, ne, notInArray } from "drizzle-orm";
 import { can, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
@@ -31,6 +31,14 @@ async function load(db: Db, workOrderId: string) {
   if (!wo) throw new AppError(404, "not_found", "أمر الشغل غير موجود.");
   const [report] = await db.select().from(conditionReports).where(eq(conditionReports.workOrderId, workOrderId));
   return { wo, report };
+}
+
+/** A «تقرير حالة» job needs its report written (a diagnosis or one check done) before it is billed, ready or closed. */
+export async function requireReport(db: Db, wo: { id: string; type: string | null }) {
+  if (wo.type !== "condition") return;
+  const [report] = await db.select().from(conditionReports).where(eq(conditionReports.workOrderId, wo.id));
+  const done = report && (report.summary || (await db.select({ id: conditionItems.id }).from(conditionItems).where(and(eq(conditionItems.reportId, report.id), ne(conditionItems.status, "unchecked"))).limit(1)).length);
+  if (!done) throw new AppError(422, "report_required", "أمر «تقرير حالة»: اكتب تقرير الحالة واحفظه الأول.");
 }
 
 export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
@@ -77,8 +85,8 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     const { wo, report } = await load(db, id);
     if (!report) throw new AppError(409, "no_report", "احفظ تقرير الحالة أولًا.");
     if (wo.status !== "open" && wo.status !== "ready") throw new AppError(409, "work_order_closed", "أمر الشغل مقفول.");
-    const picked = (await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id))).filter((x) => itemIds.includes(x.id) && x.recommendedText);
-    for (const x of picked) await db.insert(docLines).values({ id: uuidv7(), workOrderId: id, category: "labor", name: x.recommendedText!, qtyMilli: 1000, unitPricePt: x.recommendedPricePt ?? 0, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+    const picked = (await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id))).filter((x) => itemIds.includes(x.id) && (x.recommendedText || x.recommendedPricePt != null));
+    for (const x of picked) await db.insert(docLines).values({ id: uuidv7(), workOrderId: id, category: "labor", name: x.recommendedText || `إصلاح ${x.item}`, qtyMilli: 1000, unitPricePt: x.recommendedPricePt ?? 0, createdBy: actor.id, deviceId: actor.deviceId ?? null });
     await audit(db, actor, "condition.convert", "work_order", id, null, { items: picked.map((x) => x.id) });
     reply.status(201);
     return { added: picked.length };
