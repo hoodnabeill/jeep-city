@@ -112,7 +112,7 @@ export function ConditionReport({ id }: { id: string }) {
   return (
     <div className="stack dx">
       <PageHead back={{ to: `/work-orders/${wo.id}?job=1`, label: `أمر شغل ${f.s(wo.number)}` }} title="تقرير حالة السيارة"
-        sub={<><span className="lat">{carName(v)} {v?.year ?? ""}</span> · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{cq.data?.saved ? "" : " · لم يُحفظ بعد"}</>}
+        sub={<><span className="lat">{carName(v)} {v?.year ?? ""}</span> · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{cq.data?.saved || phone ? "" : " · لم يُحفظ بعد"}{fresh && wo.complaint ? <span className="dx-headcomplaint">شكوى العميل: {wo.complaint}</span> : null}</>}
         actions={(!phone || cq.data?.saved) && <>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`أهلًا ${firstName(c.name)}، تقرير حالة سيارتك من Jeep City جاهز.`} />
           <Button icon={<Printer />} disabled={dirty || !cq.data?.saved} onClick={() => go(`/print/condition/${wo.id}`)}>طباعة / PDF</Button>
@@ -132,7 +132,7 @@ export function ConditionReport({ id }: { id: string }) {
 
       <div className="grid-main-side">
         <div className="stack">
-{fresh ? <>          <Panel title="الفحص" flush className="dx-checks" sub={phone ? (fresh && done === 0 && wo.complaint ? `شكوى العميل: ${wo.complaint}` : undefined) : "اضغط الحالة مرة تانية عشان تلغيها."}>
+{fresh ? <>          <Panel title="الفحص" flush className={`dx-checks${fresh ? " dx-checks--bare" : ""}`} sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
             {systems.map((s) => (
               <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
                 onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
@@ -283,7 +283,7 @@ function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first }:
           </span>
           {phone && <ChevronDown aria-hidden className="dx-sys__chev" />}
         </button>
-        {left > 0 && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (phone) setOpen(false); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
+        {left > 0 && shown && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (phone) setOpen(false); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
       </div>
       {shown && <div className="dx-sys__list">{items.map((x) => <CheckCard key={x._k} x={x} woId={woId} onChange={(p) => onChange(x._k!, p)} />)}</div>}
     </section>
@@ -336,7 +336,7 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
             return (
               <button key={s} type="button" role="radio" className={`dx-status__btn ${s}`} aria-checked={x.status === s}
                 onClick={() => pickStatus(s)}>
-                <Icon aria-hidden /><span>{CHECK_LABEL[s]}</span>
+                <Icon aria-hidden /><span className="dx-status__long">{CHECK_LABEL[s]}</span><span className="dx-status__short" aria-hidden>{s === "watch" ? "متابعة" : CHECK_LABEL[s]}</span>
               </button>
             );
           })}
