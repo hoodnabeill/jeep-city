@@ -132,6 +132,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
       </header>
 
+      {checkup && <ConditionCard woId={wo.id} c={cond.data} main />}
       <div className="grid-main-side">
         <div className="stack">
           <Tabs label="أقسام أمر الشغل" value={tab} onChange={setTab} items={[
@@ -143,7 +144,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
 
           {tab === "work" && (
             <>
-              {(wo.type === "condition" || cond.data?.saved) && <ConditionCard woId={wo.id} c={cond.data} main={wo.type === "condition"} />}
+              {!checkup && (wo.type === "condition" || cond.data?.saved) && <ConditionCard woId={wo.id} c={cond.data} main={wo.type === "condition"} />}
               {wo.type === "condition" && !wo.lines.length && !addWork && editable && (
                 <button type="button" className="dx-addwork" onClick={() => setAddWork(true)}><Plus aria-hidden /><span><b>العميل وافق على إصلاح؟</b><br />أضف مصنعيات وقطع غيار على نفس الأمر.</span></button>
               )}

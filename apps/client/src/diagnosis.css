@@ -90,9 +90,9 @@
   .dx-status__btn.dx-remove { flex: 0 0 var(--touch); }
   .dx-lines .dx-check { padding-inline-start: 40px; padding-inline-end: 12px; }
   .dx-chip { height: 40px; padding: 0 12px; }
-  .dx-fix { flex-wrap: wrap; }
-  .dx-fix > .input:first-child { flex: 1 1 100%; }
-  .dx-fix__price { flex: 1 1 0; width: auto; }
+  .dx-fix { flex-wrap: nowrap; }
+  .dx-fix > .input:first-child { flex: 1 1 auto; }
+  .dx-fix__price { flex: 0 0 96px; width: 96px; }
   .dx-photo__thumb { width: var(--touch); height: var(--touch); }
   .dx-compose .btn { flex: none; }
   .dx-rec-pick { min-height: var(--touch); }

@@ -84,6 +84,8 @@ export function ConditionReport({ id }: { id: string }) {
   const extras = checks.filter((x) => x.system === EXTRA);
   const systems = [...new Set(listed.map((x) => x.system))];
   const done = checks.filter((x) => x.status !== "unchecked").length;
+  /** on a phone the first system with checks left starts open, so inspecting starts with one tap */
+  const firstOpen = [...new Set(checks.filter((x) => x.system !== EXTRA && x.status === "unchecked").map((x) => x.system))][0];
   const count = (s: CheckStatus) => checks.filter((x) => x.status === s).length;
   const recs = checks.filter((x) => ISSUE(x.status) && x.recommendedText);
   const sum = recs.filter((r) => r.id && picked.includes(r.id)).reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0);
@@ -142,7 +144,7 @@ export function ConditionReport({ id }: { id: string }) {
 
           <Panel title="الفحص" flush className="dx-checks" sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
             {systems.map((s) => (
-              <SystemGroup key={s} system={s} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
+              <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
                 onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
             ))}
           </Panel>
@@ -224,11 +226,11 @@ function LineComposer({ onAdd, first }: { onAdd: (text: string) => void; first: 
 }
 
 /** A system's checks. On a phone each system folds to one row with its progress; «كله سليم» marks the rest good. */
-function SystemGroup({ system, items, phone, woId, onChange, onAllGood }: {
-  system: string; items: CheckItem[]; phone: boolean; woId: string; onChange: (k: string, p: Partial<CheckItem>) => void; onAllGood: () => void;
+function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first }: {
+  system: string; items: CheckItem[]; phone: boolean; woId: string; onChange: (k: string, p: Partial<CheckItem>) => void; onAllGood: () => void; first?: boolean;
 }) {
   const f = useFmt();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!first);
   const n = (st: CheckStatus) => items.filter((x) => x.status === st).length;
   const left = n("unchecked");
   const shown = !phone || open;
