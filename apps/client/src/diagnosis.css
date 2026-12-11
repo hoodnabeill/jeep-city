@@ -164,3 +164,7 @@
   .dx-check.is-unchecked .dx-status__btn svg { width: 26px; height: 26px; }
   .dx-photo-btn { height: var(--touch); width: 100%; justify-content: center; }
 }
+.dx-more { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--accent-ink); cursor: pointer; }
+.dx-more svg { width: 16px; height: 16px; }
+@media screen and (max-width: 760px) { .dx-more { height: 44px; } }
+@media screen and (max-width: 760px) { .dx-addwork.hide-sm { display: none; } }

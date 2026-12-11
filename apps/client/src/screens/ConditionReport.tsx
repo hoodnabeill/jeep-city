@@ -262,6 +262,8 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
   const note = x.note ?? "";
   // A check that is done folds to one line (status, name, what was found), like a line on the paper sheet. Tap to change it.
   const [open, setOpen] = useState(false);
+  // repair, cost and photo stay one tap away, so marking a problem stays quick
+  const [more, setMore] = useState(!!(x.recommendedText || x.recommendedPricePt != null || x.photoId));
   const pickStatus = (s: CheckStatus) => {
     const next = x.status === s && !custom ? "unchecked" : s;
     onChange({ status: next });
@@ -310,14 +312,15 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
               {quick.map((q) => <button key={q} type="button" className="dx-chip" aria-pressed={note.split("، ").includes(q)} onClick={() => toggleQuick(q)}>{q}</button>)}
             </div>
           )}
-          {issue && (
+          {issue && !more && <button type="button" className="dx-more" onClick={() => setMore(true)}><Plus aria-hidden />الإصلاح المقترح والتكلفة والصورة</button>}
+          {issue && more && (
             <div className="dx-fix">
               <Input size="sm" value={x.recommendedText ?? ""} placeholder="الإصلاح المقترح" aria-label={`الإصلاح المقترح ${x.item}`} onChange={(e) => onChange({ recommendedText: e.target.value || null })} />
               <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="التكلفة" aria-label={`تكلفة ${x.item}`}
                 onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); onChange({ recommendedPricePt: n ? toPt(n) : null }); }} />
             </div>
           )}
-          {issue && <PhotoSlot woId={woId} label={x.item} photoId={x.photoId ?? null} onChange={(photoId) => onChange({ photoId })} />}
+          {issue && more && <PhotoSlot woId={woId} label={x.item} photoId={x.photoId ?? null} onChange={(photoId) => onChange({ photoId })} />}
         </div>
       )}
       {open && x.status !== "unchecked" && <button type="button" className="dx-done" onClick={() => setOpen(false)}><CircleCheck aria-hidden />تم</button>}

@@ -122,6 +122,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
             <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
               { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
               ...(wo.type !== "condition" ? [{ label: "تقرير الحالة (فحص العربية)", icon: <Stethoscope />, onSelect: () => go(`/condition/${wo.id}`) }] : []),
+              ...(checkup && !addWork && editable ? [{ label: "العميل وافق على إصلاح: أضف شغل", icon: <Plus />, onSelect: () => setAddWork(true) }] : []),
               ...(billPrice && !hidden ? [{ label: "اطبع بيان مبدئي", icon: <ReceiptText />, onSelect: () => go(`/print/draft-statement/${wo.id}`) }] : []),
               { label: "رسالة واتساب", icon: <MessageCircle />, onSelect: () => setWaOpen(true) },
               ...(wo.vehicle ? [{ label: "تذكير صيانة", icon: <BellRing />, onSelect: () => setRemOpen(true) }] : []),
@@ -132,7 +133,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
       </header>
 
-      {checkup && <ConditionCard woId={wo.id} c={cond.data} main />}
+      {checkup && <div className="hide-sm"><ConditionCard woId={wo.id} c={cond.data} main /></div>}
       <div className="grid-main-side">
         <div className="stack">
           <Tabs label="أقسام أمر الشغل" value={tab} onChange={setTab} items={[
@@ -146,7 +147,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
             <>
               {!checkup && (wo.type === "condition" || cond.data?.saved) && <ConditionCard woId={wo.id} c={cond.data} main={wo.type === "condition"} />}
               {wo.type === "condition" && !wo.lines.length && !addWork && editable && (
-                <button type="button" className="dx-addwork" onClick={() => setAddWork(true)}><Plus aria-hidden /><span><b>العميل وافق على إصلاح؟</b><br />أضف مصنعيات وقطع غيار على نفس الأمر.</span></button>
+                <button type="button" className="dx-addwork hide-sm" onClick={() => setAddWork(true)}><Plus aria-hidden /><span><b>العميل وافق على إصلاح؟</b><br />أضف مصنعيات وقطع غيار على نفس الأمر.</span></button>
               )}
               {hidden && <div className="lock-note"><EyeOff /><div>الأسعار القديمة مخفية لحسابك.</div></div>}
               {(wo.type !== "condition" || wo.lines.length > 0 || addWork || !editable) && <Panel title="العمليات" icon={<Wrench />} flush className={`wo-jobs${jobs.length ? "" : " wo-jobs--empty"}`}
