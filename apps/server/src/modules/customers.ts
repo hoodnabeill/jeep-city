@@ -1,5 +1,5 @@
 /** Customers, their vehicles, the car file (history, odometer), customer ledger and debt collection. */
-import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
 import { can, egyptMobile, normalizePlate, parsePlate, plateKey, searchKey, uuidv7, westernDigits, lookupRank } from "@jc/core";
@@ -188,12 +188,29 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     return { id };
   });
 
+  /** Edit a car. A new customerId moves the car to another owner (sold); past invoices stay on the old owner's account. */
   app.patch("/vehicles/:id", { preHandler: manage }, async (req) => {
     const { id } = Id.parse(req.params);
     const v = VehicleIn.partial().parse(req.body);
-    const { plateType, plateLetters, plateDigits, ...rest } = v;
-    await db.update(vehicles).set({ ...rest, ...(await plateFields(db, { plateType, plateLetters, plateDigits })), updatedAt: new Date() }).where(eq(vehicles.id, id));
-    await audit(db, actorOf(req), "vehicle.update", "vehicle", id, null, v);
+    const actor = actorOf(req);
+    await db.transaction(async (tx) => {
+      const [old] = await tx.select().from(vehicles).where(eq(vehicles.id, id)).for("update");
+      if (!old) throw notFound("السيارة");
+      if (v.chassis && v.chassis !== old.chassis) {
+        const [dup] = await tx.select({ id: vehicles.id }).from(vehicles).where(and(eq(vehicles.chassis, v.chassis), isNull(vehicles.archivedAt), ne(vehicles.id, id)));
+        if (dup) throw new AppError(409, "chassis_exists", "رقم الشاسيه مسجل لسيارة أخرى. ابحث عنها وافتح ملفها.", { vehicleId: dup.id });
+      }
+      const transfer = v.customerId !== undefined && v.customerId !== old.customerId;
+      if (transfer) {
+        const [to] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, v.customerId!));
+        if (!to) throw notFound("العميل");
+        const [open] = await tx.select({ number: workOrders.number }).from(workOrders).where(and(eq(workOrders.vehicleId, id), inArray(workOrders.status, ["open", "ready"]), isNull(workOrders.archivedAt)));
+        if (open) throw new AppError(409, "car_in_shop", `السيارة عليها أمر شغل مفتوح رقم ${open.number}. سلّمه الأول وبعدين انقلها.`);
+      }
+      const { plateType, plateLetters, plateDigits, ...rest } = v;
+      await tx.update(vehicles).set({ ...rest, ...(await plateFields(tx, { plateType, plateLetters, plateDigits })), updatedAt: new Date() }).where(eq(vehicles.id, id));
+      await audit(tx, actor, transfer ? "vehicle.transfer" : "vehicle.update", "vehicle", id, old, v);
+    });
     return { id };
   });
 

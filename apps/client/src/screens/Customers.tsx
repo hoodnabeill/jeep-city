@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { firstName, toPt, uuidv7 } from "@jc/core";
-import { Banknote, CarFront, Gauge, History as HistoryIcon, Pencil, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
+import { egyptMobile, firstName, toPt, uuidv7 } from "@jc/core";
+import { ArrowLeftRight, Banknote, CarFront, Gauge, History as HistoryIcon, Pencil, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
 import { Button, Chip, DL, Dialog, EmptyState, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
@@ -109,9 +109,17 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const [edit, setEdit] = useState<{ name: string; mobile: string; whatsapp: string; officePhone: string; address: string; notes: string } | null>(null);
   const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "" });
   const plateTypes = usePlateTypes();
+  type CarForm = typeof EMPTY_PLATE & { chassis: string; make: string; model: string; year: string; color: string; licenseNo: string };
+  const [carEdit, setCarEdit] = useState<CarForm | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveQ, setMoveQ] = useState("");
+  const [moveTo, setMoveTo] = useState<Customer | null>(null);
+  const moveHits = useApi<{ rows: Customer[] }>(moveOpen && moveQ.trim().length >= 2 ? `/customers?${qs({ q: moveQ.trim(), limit: 8 })}` : null);
   if (!c) return <PageState loading={cq.loading || hist0.loading} error={cq.error ?? hist0.error} onRetry={cq.reload} />;
   const h = hist.data;
   const car = h?.vehicle;
+  // The same number in another form (0127 334 9081 vs 201273349081) counts as the same.
+  const waFollowsMobile = !c.whatsapp || (!!c.mobile && egyptMobile(c.mobile) === egyptMobile(c.whatsapp));
   const lastKm = h?.odometer[0]?.km;
   return (
     <div className="stack">
@@ -165,7 +173,10 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
             </ol>
           </Panel>
           <aside className="stack sticky-side">
-            <Panel title="ملف السيارة" raised>
+            <Panel title="ملف السيارة" raised actions={<>
+              <Button size="sm" icon={<Pencil />} onClick={() => setCarEdit({ plateType: car.plateType, plateLetters: car.plateLetters ?? "", plateDigits: car.plateDigits ?? "", chassis: car.chassis ?? "", make: car.make ?? "", model: car.model ?? "", year: car.year ? String(car.year) : "", color: car.color ?? "", licenseNo: car.licenseNo ?? "" })}>تعديل</Button>
+              <Button size="sm" icon={<ArrowLeftRight />} onClick={() => { setMoveQ(""); setMoveTo(null); setMoveOpen(true); }}>نقل لمالك جديد</Button>
+            </>}>
               <div className="stack" style={{ gap: 14 }}>
                 <CarPlate v={car} size="lg" />
                 <DL cols={2} items={[
@@ -234,19 +245,52 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         footer={<><Button onClick={() => setEdit(null)}>رجوع</Button><Button variant="primary" disabled={(edit?.name.trim().length ?? 0) < 2} onClick={async () => {
           const e = edit!;
           // WhatsApp follows the mobile when it was the same number (or empty) before the edit.
-          const wa = !c.whatsapp || c.whatsapp === c.mobile ? e.mobile : e.whatsapp;
+          const wa = waFollowsMobile ? (egyptMobile(e.mobile) ? e.mobile : "") : e.whatsapp;
           const r = await run(() => api(`/customers/${c.id}`, { method: "PATCH", body: { name: e.name.trim(), mobile: e.mobile.trim() || null, whatsapp: wa.trim() || null, officePhone: e.officePhone.trim() || null, address: e.address.trim() || null, notes: e.notes.trim() || null } }), "تم حفظ بيانات العميل.");
           if (r) setEdit(null);
         }}>حفظ</Button></>}>
         {edit && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           <Field label="الاسم" required><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
           <Field label="الموبايل"><Input num value={edit.mobile} onChange={(e) => setEdit({ ...edit, mobile: e.target.value })} placeholder="010xxxxxxxx" /></Field>
-          {c.whatsapp && c.whatsapp !== c.mobile && <Field label="واتساب"><Input num value={edit.whatsapp} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} placeholder="010xxxxxxxx" /></Field>}
+          {!waFollowsMobile && <Field label="واتساب"><Input num value={edit.whatsapp} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} placeholder="010xxxxxxxx" /></Field>}
           <Field label="تليفون المكتب"><Input num value={edit.officePhone} onChange={(e) => setEdit({ ...edit, officePhone: e.target.value })} /></Field>
           <Field label="العنوان" className="span-all"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
           <Field label="ملاحظات" className="span-all"><Input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
         </div>}
       </Dialog>
+
+      {car && <Dialog open={!!carEdit} onClose={() => setCarEdit(null)} title={`تعديل السيارة ${carName(car)}`}
+        footer={<><Button onClick={() => setCarEdit(null)}>رجوع</Button><Button variant="primary" disabled={!carEdit || !!plateError(carEdit, plateTypes)} onClick={async () => {
+          const e = carEdit!;
+          const r = await run(() => api(`/vehicles/${car.id}`, { method: "PATCH", body: { plateType: e.plateType, plateLetters: e.plateLetters, plateDigits: e.plateDigits, chassis: e.chassis.trim() || null, make: e.make.trim() || null, model: e.model || null, year: e.year ? Number(e.year) : null, color: e.color.trim() || null, licenseNo: e.licenseNo.trim() || null } }), "تم حفظ بيانات السيارة.");
+          if (r) setCarEdit(null);
+        }}>حفظ</Button></>}>
+        {carEdit && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+          <PlateInput value={carEdit} onChange={(p) => setCarEdit({ ...carEdit, ...p })} />
+          <Field label="الشاسيه"><Input className="lat" dir="ltr" maxLength={17} value={carEdit.chassis} onChange={(e) => setCarEdit({ ...carEdit, chassis: e.target.value })} /></Field>
+          <Field label="الماركة"><MakeSelect value={carEdit.make} onChange={(make) => setCarEdit({ ...carEdit, make })} /></Field>
+          <Field label="الموديل"><ModelSelect make={carEdit.make} value={carEdit.model} onChange={(model) => setCarEdit({ ...carEdit, model })} /></Field>
+          <Field label="السنة"><Input num value={carEdit.year} onChange={(e) => setCarEdit({ ...carEdit, year: e.target.value })} /></Field>
+          <Field label="اللون"><ColorInput value={carEdit.color} onChange={(e) => setCarEdit({ ...carEdit, color: e.target.value })} /></Field>
+          <Field label="رقم الرخصة"><Input num value={carEdit.licenseNo} onChange={(e) => setCarEdit({ ...carEdit, licenseNo: e.target.value })} /></Field>
+        </div>}
+      </Dialog>}
+
+      {car && <Dialog open={moveOpen} onClose={() => setMoveOpen(false)} title={`نقل ${carName(car)} لمالك جديد`}
+        footer={<><Button onClick={() => setMoveOpen(false)}>رجوع</Button><Button variant="primary" disabled={!moveTo} onClick={async () => {
+          const r = await run(() => api(`/vehicles/${car.id}`, { method: "PATCH", body: { customerId: moveTo!.id } }), `اتنقلت السيارة لـ ${moveTo!.name}.`);
+          if (r) { setMoveOpen(false); go(`/customers/${moveTo!.id}`); }
+        }}>نقل السيارة</Button></>}>
+        <div className="stack" style={{ gap: 12 }}>
+          <p className="muted">لما العربية تتباع. البيانات القديمة ومديونيتها تفضل على حساب {c.name}، والزيارات الجاية تبقى باسم المالك الجديد. لو المالك الجديد مش موجود، اعمله «عميل جديد» الأول.</p>
+          <Field label="المالك الجديد"><Input autoFocus value={moveQ} onChange={(e) => { setMoveQ(e.target.value); setMoveTo(null); }} placeholder="الاسم أو الموبايل" /></Field>
+          <div className="stack" style={{ gap: 6 }}>
+            {(moveHits.data?.rows ?? []).filter((x) => x.id !== c.id).map((x) => (
+              <Button key={x.id} variant={moveTo?.id === x.id ? "primary" : undefined} onClick={() => setMoveTo(x)}>{x.name}{x.mobile ? ` · ${x.mobile}` : ""}</Button>
+            ))}
+          </div>
+        </div>
+      </Dialog>}
 
       <Dialog open={carOpen} onClose={() => setCarOpen(false)} title={`سيارة جديدة لـ ${c.name}`}
         footer={<><Button onClick={() => setCarOpen(false)}>رجوع</Button><Button variant="primary" disabled={!!plateError(nv, plateTypes)} onClick={async () => {
