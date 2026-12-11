@@ -508,7 +508,8 @@ a.strip__cell:hover { background: var(--surface-hover); }
    floating button within thumb reach, tables as cards, dialogs as bottom sheets.
    ========================================================================== */
 .tabbar, .subtabs, .appbar__back, .appbar__title, .phone-only { display: none; }
-.rcp-desk-filters { display: contents; } /* the reception filters sit straight in the toolbar row */
+.rcp-desk-filters { display: contents; }
+.pf { display: contents; } /* PhoneFilters: inline on a computer, folded on a phone */ /* the reception filters sit straight in the toolbar row */
 :root { --tabbar-h: 64px; --appbar-h: 56px; }
 
 @media (max-width: 760px) {

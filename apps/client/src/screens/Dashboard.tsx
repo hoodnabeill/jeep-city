@@ -1,6 +1,6 @@
 import { Bell, Plus, ShoppingCart } from "lucide-react";
 import { Badge, Button, GRADE_LABEL, Money, Panel, useFmt, When } from "@jc/ui";
-import { CarPlate, CarTile, StatusBadge } from "./common";
+import { CarPlate, CarRow, CarTile, StatusBadge, useIsPhone, usePhoneSlice } from "./common";
 import { PageHead, PageState } from "../shell/Shell";
 import { daysIn, go, Link, useCan } from "../lib";
 import { useApi, useLongStayDays } from "../data/hooks";
@@ -21,6 +21,8 @@ export function Dashboard() {
   const ready = inShop.filter((w) => w.status === "ready");
   const longDays = useLongStayDays();
   const longStay = inShop.filter((w) => daysIn(w.enteredAt) >= longDays);
+  const phone = useIsPhone();
+  const lowRows = usePhoneSlice(low.data ?? [], "", 5); // a phone shows the first 5 short items, then «عرض المزيد»
 
   return (
     <div className="stack">
@@ -59,7 +61,10 @@ export function Dashboard() {
             <div className="board__col" key={title}>
               <div className="board__head"><span>{title}</span><span className="num">{src.data ? f.n(list.length) : "…"}</span></div>
               <div className="board__list">
-                {list.map((w) => <CarTile key={w.id} wo={w} longDays={longDays} />)}
+                {phone
+                  ? <>{list.length > 0 && <div className="car-rows">{list.slice(0, 5).map((w) => <CarRow key={w.id} wo={w} longDays={longDays} />)}</div>}
+                    {list.length > 5 && <Link to="/reception" className="link board__all">الكل ({f.n(list.length)})</Link>}</>
+                  : list.map((w) => <CarTile key={w.id} wo={w} longDays={longDays} />)}
                 {list.length === 0 && <p className="board__empty">{!src.data && !src.error ? "جاري التحميل…" : src.error && !src.data ? "تعذر التحميل." : "لا توجد سيارات هنا الآن."}</p>}
               </div>
             </div>
@@ -69,7 +74,7 @@ export function Dashboard() {
 
       <div className="grid-2">
         <Panel title="أحدث البيانات" flush actions={<Link to="/statements" className="link dash-more" style={{ fontSize: "var(--fs-sm)" }}>كل البيانات</Link>}>
-          <table className="table table--compact">
+          <table className="table table--compact dash-stm">
             <thead><tr><th>البيان</th><th>العميل</th><th className="hide-sm">السيارة</th><th className="num">المطلوب</th><th>الحالة</th></tr></thead>
             <tbody>
               {(recent.data ?? []).map((s) => (
@@ -94,7 +99,7 @@ export function Dashboard() {
                 <span><b className="lat">{w.vehicle?.make} {w.vehicle?.model}</b> في الورشة منذ {f.n(daysIn(w.enteredAt))} أيام. {w.engineerNotes}<br /><span className="muted">أمر شغل {f.s(w.number)} · <StatusBadge status={w.status} /></span></span>
               </Link></li>
             ))}
-            {(low.data ?? []).map(({ item, variant }) => (
+            {lowRows.rows.map(({ item, variant }) => (
               <li key={variant.id}><Link to={`/items/${item.id}`}>
                 <span className={`alerts__tag ${variant.qtyMilli <= 0 ? "bad" : "warn"}`}>{variant.qtyMilli <= 0 ? "نفد" : "مخزون"}</span>
                 <span><b>{item.nameAr}</b>{variant.grade ? ` · ${GRADE_LABEL[variant.grade]}` : ""}<br /><span className="muted">متبقي {f.n(variant.qtyMilli / 1000)} {item.unit} · الحد الأدنى {f.n(variant.minQtyMilli / 1000)}</span></span>
@@ -108,6 +113,7 @@ export function Dashboard() {
             )}
             {!longStay.length && !low.data?.length && !d?.customerDebtPt && <li className="hint-line" style={{ padding: "14px 16px" }}>لا توجد تنبيهات الآن.</li>}
           </ul>
+          {lowRows.more}
         </Panel>
       </div>
     </div>

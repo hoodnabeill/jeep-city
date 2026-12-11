@@ -142,7 +142,9 @@
   /* ---------- Toasts, empty and loading states ---------- */
   .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px); }
   /* With a floating action on the page the toast sits above it, never over it */
-  body:has(.page-head__actions .btn--primary) .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + var(--fab-h) + 28px); }
+  /* Calm phone: the page's yellow sits in the page under the title, full width; nothing floats over the rows */
+  .page-head__actions:has(.btn--primary) { width: 100%; }
+  .page-head__actions .btn--primary { position: static; flex: 1 0 auto; height: var(--touch); box-shadow: none; }
   .empty { padding: 32px 16px; }
 
   /* ---------- Press feedback: on touch-down, 120ms ---------- */

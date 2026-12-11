@@ -1,0 +1,85 @@
+/* Calm phone, lists (step 5): a row is two short lines, 30 rows at a time, filters folded under «تصفية».
+   Every rule inside @media screen and (max-width: 760px); a computer keeps the full tables. */
+@media screen and (max-width: 760px) {
+  /* ---------- Filters under one button ---------- */
+  .pf { display: none; }
+  .pf--open { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; width: 100%; }
+  .pf--open > * { flex: 1 1 100%; max-width: 100%; width: 100% !important; }
+  .pf--open > .chip { flex: 0 1 auto; width: auto !important; min-height: var(--touch); }
+  .pf__btn { flex: none; height: var(--touch); gap: 6px; padding-inline: 14px; }
+  .pf__btn svg { width: 18px; height: 18px; }
+  .pf__btn.is-on { border-color: var(--ink); font-weight: 700; }
+  .pf__n { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; background: var(--jc-yellow); color: var(--on-yellow); font-size: 12px; font-weight: 800; }
+  .toolbar:has(> .pf__btn) > .input-group.grow { flex: 1 1 0; min-width: 0; max-width: none; }
+
+  /* ---------- «عرض المزيد» ---------- */
+  .show-more { display: flex; padding: 12px 0 4px; }
+  .show-more .btn { width: 100%; height: var(--touch); }
+  .panel > .show-more { padding: 12px; }
+
+  /* ---------- Shared: a list row is two lines, no field labels ---------- */
+  .table:is(.cust-list, .item-list, .stm-list, .act-list, .dash-stm) tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 14px; min-height: 64px; align-items: center;
+  }
+  .table:is(.cust-list, .item-list, .stm-list, .act-list, .dash-stm) tbody td { order: 0; }
+  .table:is(.cust-list, .item-list, .stm-list, .act-list, .dash-stm) tbody td[data-label]::before { content: none; }
+  .table:is(.cust-list, .item-list, .stm-list, .act-list, .dash-stm) tbody td:first-child { font-size: 1rem; }
+
+  /* Customers: name and mobile | the first car's plate; debt when there is one */
+  .table.cust-list tbody tr { grid-template-areas: "name cars" "mob cars" "debt cars"; }
+  .table.cust-list tbody td:nth-child(1) { grid-area: name; font-weight: 700; }
+  .table.cust-list tbody td:nth-child(1) .cell-sub { display: none; }
+  .table.cust-list tbody td:nth-child(2) { grid-area: mob; font-size: var(--fs-sm); color: var(--text-muted); }
+  .table.cust-list tbody td:nth-child(3) { grid-area: cars; grid-column: auto; }
+  .table.cust-list tbody td:nth-child(3) .row > :nth-child(n + 2) { display: none; }
+  .table.cust-list tbody td:nth-child(3) .plate { --pw: 96px; --ph: 40px; }
+  .table.cust-list tbody td.c-since, .table.cust-list tbody td.c-wa, .table.cust-list tbody td.c-debt.is-zero { display: none; }
+  .table.cust-list tbody td.c-debt { grid-area: debt; font-size: var(--fs-sm); }
+  .table.cust-list tbody td.c-debt[data-label]::before { content: "عليه"; display: inline; margin-inline-end: 6px; color: var(--text-muted); font-weight: 600; }
+
+  /* Items: name and code | stock, then the price under it; the shelf when known */
+  .table.item-list tbody tr { grid-template-areas: "name stock" "name price" "loc loc"; }
+  .bo .table.item-list tbody td.item-name { grid-area: name; }
+  .table.item-list tbody td.item-name .cell-main { font-weight: 700; }
+  .bo .table.item-list tbody td.item-stock { grid-area: stock; grid-column: auto; padding: 0; justify-self: end; }
+  .bo .table.item-list tbody td.item-stock .row { gap: 4px 10px; justify-content: flex-end; }
+  .bo .table.item-list tbody td.item-stock .num { font-size: 1rem; }
+  .table.item-list tbody td.item-price { grid-area: price; justify-self: end; text-align: end; }
+  .bo .table.item-list tbody td.item-price .money { font-size: var(--fs-sm); font-weight: 600; }
+  .table.item-list tbody td.item-type, .table.item-list tbody td.item-cost, .table.item-list tbody td.item-loc.is-empty { display: none; }
+  .table.item-list tbody td.item-loc { grid-area: loc; font-size: var(--fs-sm); }
+  .table.item-list tbody td.item-loc[data-label]::before { content: "المكان"; display: inline; margin-inline-end: 6px; font-family: var(--font-ar); }
+
+  /* Invoices: customer | amount, then number and date | paid or what is left */
+  .table.stm-list tbody tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "cust cust due" "num date status"; }
+  .table.stm-list tbody td:nth-child(1) { grid-area: num; font-size: var(--fs-sm) !important; }
+  .table.stm-list tbody td:nth-child(2) { grid-area: date; font-size: var(--fs-sm); color: var(--text-muted); }
+  .table.stm-list tbody td:nth-child(4) { grid-area: cust; font-weight: 700; }
+  .table.stm-list tbody td:nth-child(5), .table.stm-list tbody td:nth-child(9) { display: none; }
+  .table.stm-list tbody td:nth-child(8) { grid-area: due; justify-self: end; font-weight: 800; }
+  .table.stm-list tbody td:nth-child(10) { grid-area: status; justify-self: end; }
+
+  /* Activity: who | what, the detail on one line, then when | on what */
+  .table.act-list tbody tr { grid-template-areas: "user act" "det det" "time on"; }
+  .table.act-list tbody td:nth-child(1) { grid-area: time; font-size: var(--fs-sm); color: var(--text-muted); }
+  .table.act-list tbody td:nth-child(2) { grid-area: user; font-weight: 700; }
+  .table.act-list tbody td:nth-child(3) { grid-area: act; justify-self: end; }
+  .bo .table.act-list tbody td:nth-child(4) { grid-area: on; grid-column: auto; justify-self: end; }
+  .table.act-list tbody td:nth-child(5) { grid-area: det; font-size: var(--fs-sm); white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis; }
+  .table.act-list tbody td:empty { display: none; }
+  .table.act-list .act-link { display: inline-flex; min-height: 40px; padding: 0 4px; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+
+  /* Board: latest invoices as two-line rows; the car columns use the reception car rows */
+  .table.dash-stm tbody tr { grid-template-areas: "cust due" "num status"; }
+  .table.dash-stm tbody td:nth-child(1) { grid-area: num; font-size: var(--fs-sm) !important; color: var(--text-muted); }
+  .table.dash-stm tbody td:nth-child(2) { grid-area: cust; font-weight: 700; }
+  .table.dash-stm tbody td:nth-child(4) { grid-area: due; justify-self: end; font-weight: 800; }
+  .table.dash-stm tbody td:nth-child(5) { grid-area: status; justify-self: end; }
+  .board__col { padding: 0; background: none; min-height: 0; }
+  .board__col .board__list { gap: 0; padding-top: 0; }
+  .board__all { display: flex; align-items: center; justify-content: center; min-height: var(--touch); font-weight: 700; }
+}
+@media screen and (max-width: 760px) {
+  /* Two-line rows read as rows: no chevron squeezed between the name and the stock */
+  .bo .table.item-list tr.is-clickable[tabindex] > td:first-child::after { content: none; }
+}

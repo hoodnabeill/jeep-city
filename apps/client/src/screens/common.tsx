@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Copy, Eraser, MessageCircle, Phone, TriangleAlert } from "lucide-react";
+import { Copy, Eraser, MessageCircle, Phone, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt, useToast } from "@jc/ui";
 import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS, normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
 import { copyText, daysIn, Link, since } from "../lib";
@@ -298,5 +298,46 @@ export function ConflictNote({ conflict, openLabel, onOpen, anywayLabel, onAnywa
         </div>
       </div>
     </div>
+  );
+}
+
+/* ---------- Phone lists: 30 rows at a time, filters folded under one button. Desktop renders exactly as before. ---------- */
+const PHONE_Q = "(max-width: 760px)";
+/** True on a phone-width screen; follows a resize or a turn. */
+export function useIsPhone() {
+  const [phone, setPhone] = useState(() => typeof matchMedia !== "undefined" && matchMedia(PHONE_Q).matches);
+  useEffect(() => {
+    const m = matchMedia(PHONE_Q);
+    const on = () => setPhone(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
+/** On a phone only the first `step` rows render, then «عرض المزيد». `reset` (the filters) starts again from the top. */
+export function usePhoneSlice<T>(rows: T[], reset: string, step = 30) {
+  const f = useFmt();
+  const phone = useIsPhone();
+  const [n, setN] = useState(step);
+  useEffect(() => setN(step), [reset, step]);
+  const left = phone ? rows.length - n : 0;
+  return {
+    rows: left > 0 ? rows.slice(0, n) : rows,
+    more: left > 0 ? <div className="show-more"><Button onClick={() => setN(n + step)}>عرض المزيد ({f.n(left)})</Button></div> : null,
+  };
+}
+
+/** A phone folds a toolbar's filters under one «تصفية» button that shows how many are on; a computer shows them inline. */
+export function PhoneFilters({ active, children }: { active: number; children: ReactNode }) {
+  const f = useFmt();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={`btn pf__btn phone-only${active ? " is-on" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <SlidersHorizontal aria-hidden />تصفية{active > 0 && <span className="pf__n num">{f.n(active)}</span>}
+      </button>
+      <div className={`pf${open ? " pf--open" : ""}`}>{children}</div>
+    </>
   );
 }

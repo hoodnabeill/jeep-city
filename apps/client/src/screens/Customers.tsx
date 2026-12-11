@@ -7,7 +7,7 @@ import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Customer, History, LedgerRow, PaymentMethod } from "../data/types";
-import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, useTrySave, type Conflict, MakeSelect, ModelSelect, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
+import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, PhoneFilters, usePhoneSlice, useTrySave, type Conflict, MakeSelect, ModelSelect, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -35,13 +35,15 @@ export function Customers() {
   const list = useApi<{ rows: Customer[]; total: number }>(`/customers?${qs({ q: q.trim() || undefined, debt: debt ? "1" : undefined, limit: all ? 20000 : undefined })}`);
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
+  const page = usePhoneSlice(rows, `${q}|${debt}|${all}`);
   return (
     <div className="cust">
-      <PageHead title="العملاء والسيارات" sub={total > rows.length ? <>آخر {f.n(rows.length)} عميل زاروا الورشة من {f.n(total)} · ابحث بالاسم أو الموبايل أو اللوحة أو الشاسيه</> : <>{f.n(total)} عميل</>}
+      <PageHead title="العملاء والسيارات" sub={total > rows.length ? <>آخر {f.n(rows.length)} عميل زاروا الورشة من {f.n(total)}</> : <>{f.n(total)} عميل</>}
+        hint={total > rows.length ? "ابحث بالاسم أو الموبايل أو اللوحة أو الشاسيه" : undefined}
         actions={<Button variant="primary" icon={<UserPlus />} onClick={() => setNewOpen(true)}>عميل جديد</Button>} />
       <div className="toolbar">
         <div className="input-group grow"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && rows.length === 1) go(`/customers/${rows[0].id}`); }} placeholder="الاسم، الموبايل، اللوحة أو الشاسيه" aria-label="بحث في العملاء" /><span className="input-group__end"><SearchTools onText={setQ} /></span></div>
-        {seeBalance && <Chip pressed={debt} onToggle={() => setDebt(!debt)}>عليهم مديونية</Chip>}
+        {seeBalance && <PhoneFilters active={debt ? 1 : 0}><Chip pressed={debt} onToggle={() => setDebt(!debt)}>عليهم مديونية</Chip></PhoneFilters>}
       </div>
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
       {list.data && rows.length === 0 && (
@@ -53,23 +55,24 @@ export function Customers() {
       )}
       {rows.length > 0 && <div className="panel">
         <div className="table-wrap">
-          <table className="table">
+          <table className="table cust-list">
             <thead><tr><th>العميل</th><th>الموبايل</th><th>السيارات</th><th>عميل منذ</th>{seeBalance && <th className="num">المديونية</th>}<th><span className="sr-only">واتساب</span></th></tr></thead>
             <tbody>
-              {rows.map((c) => (
+              {page.rows.map((c) => (
                 <tr key={c.id} className="is-clickable" tabIndex={0} onClick={() => go(`/customers/${c.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/customers/${c.id}`)}>
                   <td><span className="cell-main">{c.name}</span>{c.address && <span className="cell-sub">{c.address}</span>}</td>
                   <td className="num" style={{ textAlign: "right" }}>{f.s(c.mobile ?? "—")}</td>
                   <td><span className="row" style={{ gap: 6 }}>{c.vehicles.slice(0, 3).map((v) => <CarPlate key={v.id} v={v} />)}{c.vehicles.length > 3 && <span className="subtle">+{f.n(c.vehicles.length - 3)} سيارة</span>}</span></td>
-                  <td><When iso={c.createdAt} time={false} /></td>
-                  {seeBalance && <td className="num">{(c.balancePt ?? 0) > 0 ? <span style={{ color: "var(--warn)", fontWeight: 700 }}><Money pt={c.balancePt!} cur={false} /></span> : <span className="subtle">—</span>}</td>}
-                  <td onClick={(e) => e.stopPropagation()}><WhatsAppButton phone={c.whatsapp ?? c.mobile} /></td>
+                  <td className="c-since"><When iso={c.createdAt} time={false} /></td>
+                  {seeBalance && <td className={(c.balancePt ?? 0) > 0 ? "num c-debt" : "num c-debt is-zero"}>{(c.balancePt ?? 0) > 0 ? <span style={{ color: "var(--warn)", fontWeight: 700 }}><Money pt={c.balancePt!} cur={false} /></span> : <span className="subtle">—</span>}</td>}
+                  <td className="c-wa" onClick={(e) => e.stopPropagation()}><WhatsAppButton phone={c.whatsapp ?? c.mobile} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>}
+      {page.more}
       {total > rows.length && !list.loading && (
         <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
           <Button onClick={() => setAll(true)}>عرض كل العملاء ({f.n(total)})</Button>

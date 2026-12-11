@@ -5,6 +5,7 @@ import { PageHead, PageState } from "../shell/Shell";
 import { Link } from "../lib";
 import { qs, useApi } from "../data/hooks";
 import type { User } from "../data/types";
+import { PhoneFilters, usePhoneSlice } from "./common";
 
 type Row = { id: string; at: string; action: string; entity: string | null; entityId: string | null; before: unknown; after: unknown; user: string | null };
 type Kind = "all" | "change" | "view" | "search" | "login";
@@ -70,10 +71,12 @@ export function ActivityLog() {
   const [limit, setLimit] = useState(100);
   const q = useApi<Row[]>(`/audit?${qs({ userId: userId || undefined, kind: kind === "all" ? undefined : kind, from: day || undefined, to: day || undefined, limit })}`);
   const rows = q.data ?? [];
+  const page = usePhoneSlice(rows, `${userId}|${kind}|${day}`);
   return (
     <div className="bo">
-      <PageHead title="سجل العمليات" sub="مين عمل إيه وإمتى: كل تعديل في السيستم، وفتح أوامر الشغل والعملاء، والبحث، والدخول." />
+      <PageHead title="سجل العمليات" hint="مين عمل إيه وإمتى: كل تعديل في السيستم، وفتح أوامر الشغل والعملاء، والبحث، والدخول." />
       <div className="toolbar">
+        <PhoneFilters active={(userId ? 1 : 0) + (kind !== "all" ? 1 : 0) + (day ? 1 : 0)}>
         <Select value={userId} onChange={(e) => { setUserId(e.target.value); setLimit(100); }} aria-label="المستخدم" style={{ width: 200 }}>
           <option value="">كل المستخدمين</option>
           {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}
@@ -83,13 +86,14 @@ export function ActivityLog() {
         ]} />
         <Input type="date" value={day} onChange={(e) => { setDay(e.target.value); setLimit(100); }} aria-label="اليوم" style={{ width: 170 }} />
         {day && <Button variant="ghost" onClick={() => setDay("")}>كل الأيام</Button>}
+        </PhoneFilters>
       </div>
       <PageState loading={q.loading && !q.data} error={q.error} onRetry={q.reload} />
       {q.data && !rows.length && <EmptyState icon={<History />} title="مفيش عمليات بالفلتر ده" body="غيّر المستخدم أو النوع أو اليوم." />}
       {!!rows.length && (
-        <div className="panel"><div className="table-wrap"><table className="table table--compact">
+        <div className="panel"><div className="table-wrap"><table className="table table--compact act-list">
           <thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>على</th><th>التفاصيل</th></tr></thead>
-          <tbody>{rows.map((r) => {
+          <tbody>{page.rows.map((r) => {
             const e = r.entity ? ENTITY[r.entity] : undefined;
             return (
               <tr key={r.id}>
@@ -102,7 +106,7 @@ export function ActivityLog() {
               </tr>
             );
           })}</tbody>
-        </table></div></div>
+        </table></div>{page.more}</div>
       )}
       {rows.length >= limit && limit < 500 && <div className="row" style={{ justifyContent: "center", marginTop: 12 }}><Button onClick={() => setLimit(Math.min(500, limit + 100))}>عرض أقدم ({f.n(limit)} ظاهرة)</Button></div>}
     </div>

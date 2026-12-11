@@ -11,6 +11,7 @@ import type { Grade, Item, Movement, Variant } from "../data/types";
 import { QrLabel, useLabelSize } from "./Labels";
 import { seesShelfPrice, toPt, toMilli, uuidv7 } from "@jc/core";
 import { SearchTools } from "./SearchTools";
+import { PhoneFilters, usePhoneSlice } from "./common";
 
 type ItemType = Item["type"];
 const TYPE_LABEL: Record<ItemType, string> = { part: "قطع غيار", oil: "زيوت", material: "خامات", labor: "مصنعيات", paint: "بويات", service: "خدمات" };
@@ -51,18 +52,21 @@ export function Items() {
   const shelves = useApi<string[]>("/items/locations").data ?? [];
   const list = useApi<Item[]>(`/items?${qs({ q: q.trim() || undefined, type: type === "all" ? undefined : type, low: low ? "1" : undefined, location: shelf || undefined })}`);
   const rows = list.data ?? [];
+  const page = usePhoneSlice(rows, `${q}|${type}|${low}|${shelf}`);
   return (
     <div className="bo">
       <PageHead title="الأصناف والأرصدة" sub={list.data ? <>{f.n(rows.length)} صنف في هذه القائمة · مخزن رئيسي واحد</> : "مخزن رئيسي واحد"}
         actions={<><Button icon={<QrCode />} onClick={() => go("/labels")}>ملصقات الأصناف</Button>{canManage && <Button variant="primary" icon={<Plus />} onClick={() => setNewOpen(true)}>صنف جديد</Button>}</>} />
       <div className="toolbar">
         <div className="input-group grow"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && rows.length === 1) go(`/items/${rows[0].id}`); }} placeholder="اسم الصنف، الكود، الاسم الإنجليزي أو امسح الباركود" aria-label="بحث في الأصناف" /><span className="input-group__end"><SearchTools onText={setQ} voice={false} /></span></div>
+        <PhoneFilters active={(type !== "all" ? 1 : 0) + (shelf ? 1 : 0) + (low ? 1 : 0)}>
         <Segmented label="نوع الصنف" value={type} onChange={setType} options={[{ value: "all", label: "الكل" }, ...(["part", "oil", "material", "labor"] as const).map((t) => ({ value: t, label: TYPE_LABEL[t] }))]} />
         <Select value={shelf} onChange={(e) => setShelf(e.target.value)} aria-label="مكان التخزين" style={{ width: 170 }}>
           <option value="">كل الأماكن</option>
           {shelves.map((s) => <option key={s} value={s}>{s}</option>)}
         </Select>
         <Chip pressed={low} onToggle={() => setLow(!low)}>تحت الحد الأدنى فقط</Chip>
+        </PhoneFilters>
       </div>
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
       {list.data && (rows.length === 0 ? (
@@ -72,10 +76,10 @@ export function Items() {
       ) : (
       <div className="panel">
         <div className="table-wrap">
-          <table className="table">
+          <table className="table item-list">
             <thead><tr><th>الصنف</th><th>النوع</th><th>الجودات والرصيد</th>{seePrice && <th className="num">سعر البيع</th>}{seeCost && <th className="num">التكلفة (متوسط)</th>}<th>المكان</th></tr></thead>
             <tbody>
-              {rows.map((i) => (
+              {page.rows.map((i) => (
                 <tr key={i.id} className="is-clickable" tabIndex={0} onClick={() => go(`/items/${i.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/items/${i.id}`)}>
                   <td className="item-name"><span className="cell-main">{i.nameAr}</span><span className="cell-sub"><span className="lat">{i.code}</span>{i.nameEn && <> · <span className="lat">{i.nameEn}</span></>}</span></td>
                   <td className="item-type">{TYPE_LABEL[i.isService ? "service" : i.type]}</td>
@@ -94,7 +98,7 @@ export function Items() {
                   </td>
                   {seePrice && <td className="num item-price">{i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.sellPricePt ?? 0} cur={false} />{i.type === "oil" && <span className="money__cur">/لتر</span>}</span>)}</td>}
                   {seeCost && <td className="num muted item-cost">{i.trackStock ? i.variants.map((v) => <span key={v.id} style={{ display: "block" }}><Money pt={v.avgCostPt ?? 0} cur={false} /></span>) : "—"}</td>}
-                  <td className="lat muted item-loc">{i.location ?? "—"}</td>
+                  <td className={i.location ? "lat muted item-loc" : "lat muted item-loc is-empty"}>{i.location ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -102,6 +106,7 @@ export function Items() {
         </div>
       </div>
       ))}
+      {page.more}
       {newOpen && <ItemDialog onClose={() => setNewOpen(false)} />}
     </div>
   );

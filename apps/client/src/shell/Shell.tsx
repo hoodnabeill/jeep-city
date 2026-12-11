@@ -403,8 +403,8 @@ export function PageHead({ title, sub, hint, actions, back }: { title: ReactNode
       <div>
         {back && <Link to={back.to} className="page-head__back"><ArrowRight aria-hidden />{back.label}</Link>}
         <h1>{title}</h1>
-        {sub && <p className="page-head__sub">{sub}</p>}
-        {hint && <p className="page-head__sub page-head__hint">{hint}</p>}
+        {sub && <p className="page-head__sub">{sub}{hint && <span className="page-head__hint"> · {hint}</span>}</p>}
+        {hint && !sub && <p className="page-head__sub page-head__hint">{hint}</p>}
       </div>
       {actions && <div className="page-head__actions">{actions}</div>}
     </div>
