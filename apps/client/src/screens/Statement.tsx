@@ -298,12 +298,23 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
         </div>
       </Dialog>
       <Dialog open={cancelOpen} onClose={() => setCancelOpen(false)} title="إلغاء البيان"
-        footer={<><Button onClick={() => setCancelOpen(false)}>رجوع</Button><Button variant="danger" disabled={cancelReason.trim().length < 3} onClick={async () => {
-          const r = await run(() => api(`/statements/${saved!.id}/cancel`, { method: "POST", body: { reason: cancelReason, expectedVersion: saved!.version } }), "تم إلغاء البيان. رجعت القطع للمخزن وسُجّل رد المدفوع.");
-          if (r) setCancelOpen(false);
-        }}>تأكيد الإلغاء</Button></>}>
+        footer={<>
+          <Button onClick={() => setCancelOpen(false)}>رجوع</Button>
+          <Button variant="danger" disabled={cancelReason.trim().length < 3} onClick={async () => {
+            const r = await run(() => api(`/statements/${saved!.id}/cancel`, { method: "POST", body: { reason: cancelReason, expectedVersion: saved!.version } }), "تم إلغاء البيان. رجعت القطع للمخزن وسُجّل رد المدفوع.");
+            if (r) setCancelOpen(false);
+          }}>إلغاء نهائي</Button>
+          {saved?.workOrderId && <Button variant="primary" disabled={cancelReason.trim().length < 3} onClick={async () => {
+            const r = await run(() => api(`/statements/${saved!.id}/cancel`, { method: "POST", body: { reason: cancelReason, expectedVersion: saved!.version, reopen: true } }), "اتلغى البيان واتفتح أمر الشغل تاني. عدّل واعمل بيان جديد.");
+            if (r) { setCancelOpen(false); go(`/work-orders/${saved!.workOrderId}`); }
+          }}>إلغاء وفتح أمر الشغل للتعديل</Button>}
+        </>}>
         <div className="stack" style={{ gap: 16 }}>
-          <p>البيان لا يُحذف. يبقى برقمه ويظهر «ملغي». عند الإلغاء ترجع القطع المصروفة للمخزن، ويُسجل رد المدفوع (الكاش يخرج من الصندوق)، وتُلغى أي مديونية من هذا البيان.</p>
+          <p>البيان لا يُحذف. يبقى برقمه ويظهر «ملغي». يُسجل رد المدفوع (الكاش يخرج من الصندوق)، وتُلغى أي مديونية من هذا البيان.</p>
+          <ul className="muted" style={{ margin: 0, paddingInlineStart: 18 }}>
+            <li><b>إلغاء نهائي:</b> القطع المصروفة ترجع للمخزن وأمر الشغل يفضل مقفول.</li>
+            {saved?.workOrderId && <li><b>إلغاء وفتح أمر الشغل للتعديل:</b> أمر الشغل يرجع «جاهز للتسليم» بنفس البنود والقطع، تعدّل فيه وتعمل بيان جديد برقم جديد.</li>}
+          </ul>
           <Field label="سبب الإلغاء" required><Input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="مثال: بيان مكرر بالخطأ" /></Field>
         </div>
       </Dialog>

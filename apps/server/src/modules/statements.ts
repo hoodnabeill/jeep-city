@@ -49,7 +49,8 @@ export const EditIn = z.object({
   lines: z.array(LineEdit).max(200).optional(),
   payments: z.array(PaymentIn).max(10).optional(),
 });
-export const CancelIn = z.object({ reason: z.string().trim().min(3, "اكتب سبب الإلغاء.").max(500), expectedVersion: int.positive().optional() });
+/** reopen: the job goes back to «جاهز للتسليم» with copies of the lines, to fix and invoice again; the parts stay on it. */
+export const CancelIn = z.object({ reason: z.string().trim().min(3, "اكتب سبب الإلغاء.").max(500), expectedVersion: int.positive().optional(), reopen: z.boolean().optional() });
 
 export async function totalsFor(tx: Db, statementLines: { category: Category; qtyMilli: number; unitPricePt: number }[], discounts: Partial<Record<Category, Discount>>, taxExempt: boolean, saved: Partial<Record<Category, Discount>> = {}) {
   const enabled = await getSetting<Category[]>(tx, "discounts.categories");
@@ -221,8 +222,17 @@ export async function cancelStatement(db: Db, actor: Actor, statementId: string,
     if (input.expectedVersion && st.version !== input.expectedVersion) throw new AppError(409, "version_conflict", "عدّل شخص آخر هذا البيان. حدّث الصفحة وأعد المحاولة.");
     const before = await snapshot(tx, st.id);
     const ref = { refType: "statement", refId: st.id, reason: input.reason };
-    // Issued parts return to stock (D-25).
+    const reopen = !!input.reopen && !!st.workOrderId;
     for (const l of await activeLines(tx, st.id)) {
+      if (reopen) {
+        // The lines go back to the job as copies; issued parts move with them (no stock movement, they are still in the car).
+        const { id: _id, statementId: _st, createdAt: _c, updatedAt: _u, serverSeq: _s, ...rest } = l;
+        await tx.insert(docLines).values({ ...rest, id: uuidv7(), workOrderId: st.workOrderId, statementId: null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+        // The cancelled invoice keeps its own line (through statementId) but lets go of the job, so the job shows only the copies.
+        await tx.update(docLines).set({ workOrderId: null, stockQtyMilli: 0, updatedAt: new Date() }).where(eq(docLines.id, l.id));
+        continue;
+      }
+      // Issued parts return to stock (D-25).
       if (l.stockQtyMilli && l.variantId) {
         await move(tx, actor, { variantId: l.variantId, qtyMilli: l.stockQtyMilli, kind: "statement_cancel", ...ref });
         await tx.update(docLines).set({ stockQtyMilli: 0, updatedAt: new Date() }).where(eq(docLines.id, l.id));
@@ -233,8 +243,9 @@ export async function cancelStatement(db: Db, actor: Actor, statementId: string,
     await recordPayments(tx, actor, st, await netPayments(tx, st.id), methods, "refund");
     if (st.amountDuePt) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: -st.amountDuePt, kind: "statement_cancel", refType: "statement", refId: st.id, createdBy: actor.id });
     await tx.update(statements).set({ status: "cancelled", cancelReason: input.reason, cancelledAt: new Date(), version: st.version + 1, updatedAt: new Date() }).where(eq(statements.id, st.id));
-    await audit(tx, actor, "statement.cancel", "statement", st.id, before, { reason: input.reason });
-    return { id: st.id, number: st.number, status: "cancelled" as const };
+    if (reopen) await tx.update(workOrders).set({ status: "ready", updatedAt: new Date() }).where(eq(workOrders.id, st.workOrderId!));
+    await audit(tx, actor, "statement.cancel", "statement", st.id, before, { reason: input.reason, reopen });
+    return { id: st.id, number: st.number, status: "cancelled" as const, reopenedWorkOrderId: reopen ? st.workOrderId : null };
   });
 }
 
