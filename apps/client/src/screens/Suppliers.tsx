@@ -7,7 +7,7 @@ import { queryParam, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { CatalogHit, LedgerRow, PaymentMethod, Supplier, SupplierInvoices } from "../data/types";
-import { WhatsAppButton } from "./common";
+import { useIsPhone, WhatsAppButton } from "./common";
 import { noEnter, useSubmitOnce } from "./Items";
 
 const NO_SUPPLIER = { name: "", contact: "", phone: "", whatsapp: "", address: "", opening: "", methodId: "", details: "" };
@@ -52,6 +52,9 @@ export function Suppliers() {
   const why = !list.data || rows.length ? "" : q.trim() ? "امسح البحث واختار مورد الأول" : "ضيف مورد الأول";
   // The 460px side panel only beside the table on a wide screen; narrower, the grid stacks (app.css).
   const wide = typeof matchMedia !== "undefined" && matchMedia("(min-width: 1101px)").matches;
+  // A phone has no room beside the list: the chosen supplier takes the screen, and its ✕ brings the list back.
+  const phone = useIsPhone();
+  useEffect(() => { if (phone && sel) window.scrollTo({ top: 0 }); }, [phone, sel]);
   return (
     <div className="bo">
       <PageHead title="الموردين والمشتريات" sub={why ? <span role="status">{why}: فاتورة المشتريات والمرتجع بيتعملوا على مورد.</span> : <>علينا للموردين <Money pt={owed} /></>}
@@ -61,7 +64,7 @@ export function Suppliers() {
           <Button variant="primary" icon={<FilePlus2 />} disabled={!rows.length} title={why || undefined} onClick={() => setDoc("purchase")}>فاتورة مشتريات</Button>
         </>} />
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
-      <div className={s ? "grid-main-side" : ""} style={s && wide ? { gridTemplateColumns: "minmax(0, 1fr) 460px" } : undefined}>
+      <div className={s ? phone ? "grid-main-side sup-open" : "grid-main-side" : ""} style={s && wide ? { gridTemplateColumns: "minmax(0, 1fr) 460px" } : undefined}>
         <div>
           <div className="toolbar">
             <div className="input-group grow"><Search /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="اسم المورد أو التليفون" aria-label="بحث في الموردين" /></div>

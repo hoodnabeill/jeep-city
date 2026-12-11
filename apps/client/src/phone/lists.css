@@ -95,3 +95,7 @@
   /* A visit: the links and the state share one line */
   .visit__head { gap: 4px 12px; }
 }
+@media screen and (max-width: 760px) {
+  /* Suppliers: the chosen supplier replaces the list (it used to open under the whole list, out of sight) */
+  .sup-open > div:first-child { display: none; }
+}
