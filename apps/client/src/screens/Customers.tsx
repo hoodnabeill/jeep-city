@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { firstName, toPt, uuidv7 } from "@jc/core";
-import { Banknote, CarFront, Gauge, History as HistoryIcon, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
+import { Banknote, CarFront, Gauge, History as HistoryIcon, Pencil, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
 import { Button, Chip, DL, Dialog, EmptyState, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
@@ -106,6 +106,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const methods = useApi<PaymentMethod[]>("/payment-methods");
   const [collect, setCollect] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
   const [carOpen, setCarOpen] = useState(false);
+  const [edit, setEdit] = useState<{ name: string; mobile: string; whatsapp: string; officePhone: string; address: string; notes: string } | null>(null);
   const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "" });
   const plateTypes = usePlateTypes();
   if (!c) return <PageState loading={cq.loading || hist0.loading} error={cq.error ?? hist0.error} onRetry={cq.reload} />;
@@ -118,6 +119,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         sub={<><PhoneNumber phone={c.mobile} />{c.officePhone && <> · مكتب <span className="num">{f.s(c.officePhone)}</span></>}{c.address && <> · {c.address}</>} · عميل منذ <span className="num">{f.date(c.createdAt)}</span></>}
         actions={<>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="واتساب" />
+          <Button icon={<Pencil />} onClick={() => setEdit({ name: c.name, mobile: c.mobile ?? "", whatsapp: c.whatsapp ?? "", officePhone: c.officePhone ?? "", address: c.address ?? "", notes: c.notes ?? "" })}>تعديل البيانات</Button>
           {canCollect && (c.balancePt ?? 0) > 0 && <Button icon={<Banknote />} onClick={() => setCollect({ id: uuidv7(), methodId: "cash", amount: String((c.balancePt ?? 0) / 100), reference: "" })}>تحصيل مديونية</Button>}
           <Button variant="primary" icon={<Plus />} onClick={() => go("/intake")}>استقبال سيارة</Button>
         </>} />
@@ -225,6 +227,24 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
           <Field label="المبلغ المحصل" required><Input num type="number" min={0} value={collect.amount} onChange={(e) => setCollect({ ...collect, amount: e.target.value })} /></Field>
           <Field label="طريقة الدفع"><Select value={collect.methodId} onChange={(e) => setCollect({ ...collect, methodId: e.target.value })}>{(methods.data ?? []).filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
           <Field label="رقم المرجع" hint="للدفع الإلكتروني فقط"><Input value={collect.reference} onChange={(e) => setCollect({ ...collect, reference: e.target.value })} /></Field>
+        </div>}
+      </Dialog>
+
+      <Dialog open={!!edit} onClose={() => setEdit(null)} title={`تعديل بيانات ${c.name}`}
+        footer={<><Button onClick={() => setEdit(null)}>رجوع</Button><Button variant="primary" disabled={(edit?.name.trim().length ?? 0) < 2} onClick={async () => {
+          const e = edit!;
+          // WhatsApp follows the mobile when it was the same number (or empty) before the edit.
+          const wa = !c.whatsapp || c.whatsapp === c.mobile ? e.mobile : e.whatsapp;
+          const r = await run(() => api(`/customers/${c.id}`, { method: "PATCH", body: { name: e.name.trim(), mobile: e.mobile.trim() || null, whatsapp: wa.trim() || null, officePhone: e.officePhone.trim() || null, address: e.address.trim() || null, notes: e.notes.trim() || null } }), "تم حفظ بيانات العميل.");
+          if (r) setEdit(null);
+        }}>حفظ</Button></>}>
+        {edit && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+          <Field label="الاسم" required><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+          <Field label="الموبايل"><Input num value={edit.mobile} onChange={(e) => setEdit({ ...edit, mobile: e.target.value })} placeholder="010xxxxxxxx" /></Field>
+          {c.whatsapp && c.whatsapp !== c.mobile && <Field label="واتساب"><Input num value={edit.whatsapp} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} placeholder="010xxxxxxxx" /></Field>}
+          <Field label="تليفون المكتب"><Input num value={edit.officePhone} onChange={(e) => setEdit({ ...edit, officePhone: e.target.value })} /></Field>
+          <Field label="العنوان" className="span-all"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+          <Field label="ملاحظات" className="span-all"><Input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
         </div>}
       </Dialog>
 
