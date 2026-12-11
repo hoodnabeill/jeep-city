@@ -56,7 +56,7 @@ export function Link({ to, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & 
   return <a href={`#${to}`} {...rest} />;
 }
 
-export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean; priceHistoryLimit?: number | null };
+export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean; priceHistoryLimit?: number | null; title?: string | null };
 type Session = { user: SessionUser | null; ready: boolean; sync: Conn; signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void>; reload: () => Promise<void> };
 const SessionCtx = createContext<Session>(null!);
 

@@ -53,6 +53,8 @@ export const users = pgTable("users", {
   mustChangePassword: boolean("must_change_password").notNull().default(false),
   /** How many of a car's newest saved statements show their prices to this user; null = all (phase L). Owners see all. */
   priceHistoryLimit: integer("price_history_limit"),
+  /** What shows under the name (e.g. «مطوّر برمجيات»); null = the role's word (مالك / إدارة / مهندس). Changes nothing else. */
+  title: text("title"),
 }, (t) => [uniqueIndex("users_username_uq").on(t.username)]);
 
 export const sessions = pgTable("sessions", {

@@ -105,7 +105,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     }
     const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null);
     await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id);
-    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword, priceHistoryLimit: u.priceHistoryLimit } };
+    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword, priceHistoryLimit: u.priceHistoryLimit, title: u.title } };
   });
 
   app.post("/auth/refresh", async (req) => {
@@ -139,7 +139,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   app.get("/auth/me", { preHandler: auth }, async (req) => {
     const a = actorOf(req);
-    const [u] = await db.select({ id: users.id, name: users.displayName, username: users.username, role: users.role, permissions: users.permissions, owner: users.isOwner, mustChangePassword: users.mustChangePassword, priceHistoryLimit: users.priceHistoryLimit }).from(users).where(eq(users.id, a.id));
+    const [u] = await db.select({ id: users.id, name: users.displayName, username: users.username, role: users.role, permissions: users.permissions, owner: users.isOwner, mustChangePassword: users.mustChangePassword, priceHistoryLimit: users.priceHistoryLimit, title: users.title }).from(users).where(eq(users.id, a.id));
     return u;
   });
 

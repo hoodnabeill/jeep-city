@@ -246,7 +246,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
         <div className="pop-anchor">
           <button type="button" className="user-btn" aria-expanded={menu === "user"} onClick={() => setMenu(menu === "user" ? "" : "user")}>
             <Avatar name={user!.name} dark={user!.role === "admin"} />
-            <span className="user-btn__text"><b>{user!.name}</b><span>{user!.owner ? "مالك" : user!.role === "admin" ? "إدارة" : "مهندس"}</span></span>
+            <span className="user-btn__text"><b>{user!.name}</b><span>{user!.title || (user!.owner ? "مالك" : user!.role === "admin" ? "إدارة" : "مهندس")}</span></span>
             <ChevronDown aria-hidden />
           </button>
           {menu === "user" && (

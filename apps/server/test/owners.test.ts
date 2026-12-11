@@ -41,6 +41,14 @@ describe("owners", () => {
     expect((await call("PATCH", `/users/${a}`, aToken, { displayName: "المالك الأول" })).statusCode).toBe(200);
   });
 
+  it("an owner can show a title under the name and stays an owner with every permission", async () => {
+    expect((await call("PATCH", `/users/${a}`, aToken, { displayName: "المالك الأول", title: "مطوّر برمجيات" })).statusCode).toBe(200);
+    const me = (await call("GET", "/auth/me", aToken)).json();
+    expect([me.title, me.owner]).toEqual(["مطوّر برمجيات", true]);
+    expect((await call("PATCH", `/users/${a}`, bToken, { title: "حاجة تانية" })).statusCode).toBe(403);
+    expect((await call("GET", "/cash/current", aToken)).statusCode).toBe(200);
+  });
+
   it("the app cannot make an owner; once owners exist only an owner manages admin accounts", async () => {
     const r = await call("POST", "/users", aToken, { username: "sneaky", displayName: "حد", role: "engineer", password: "sneaky-pass-1", isOwner: true, owner: true });
     expect(r.statusCode).toBe(201);
