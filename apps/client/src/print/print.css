@@ -124,6 +124,8 @@
 .p-photos figure { margin: 0; border: 1px solid #D9D6CC; break-inside: avoid; }
 .p-photos img, .p-photo-miss { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #EFECE3; font-size: 7.5pt; }
 .p-photos figcaption { padding: 0.6mm 1.5mm; font-size: 7.5pt; font-weight: 700; }
+.p-find { display: flex; gap: 2mm; align-items: center; }
+.p-find img, .p-find .p-photo-miss { width: 26mm; flex: none; aspect-ratio: 4 / 3; object-fit: cover; border: 1px solid #D9D6CC; }
 .p-good { margin: 0; padding: 0; list-style: none; font-size: var(--t-fs); line-height: 1.55; }
 .p-sign { display: flex; justify-content: space-between; gap: 6mm; margin-top: 3mm; font-size: var(--t-fs); }
 

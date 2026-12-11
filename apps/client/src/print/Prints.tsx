@@ -457,7 +457,6 @@ export function PrintCondition({ id }: { id: string }) {
   const good = report.filter((x) => x.status === "good");
   const goodSystems = [...new Set(good.map((x) => x.system))];
   const recs = issues.filter((x) => x.recommendedText);
-  const photos = issues.filter((x) => x.photoId);
   const n = (s: string) => report.filter((x) => x.status === s).length;
   const unchecked = n("unchecked");
   const odoOk = report.some((x) => /الكيلومتر مطابق/.test(x.item) && x.status === "good");
@@ -486,13 +485,10 @@ export function PrintCondition({ id }: { id: string }) {
             <thead><tr><th style={{ width: "6%" }} className="c">#</th><th style={{ width: "34%" }}>الملاحظة</th><th style={{ width: "15%" }}>الحالة</th><th>التفاصيل</th></tr></thead>
             <tbody>{issues.map((x, i) => (
               <tr key={x.id ?? i}><td className="c lat">{f.n(i + 1)}</td><td><b>{x.item}</b>{x.system !== EXTRA && <span className="p-muted"> · {x.system}</span>}</td>
-                <td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.note ?? ""}</td></tr>
+                <td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.photoId ? <span className="p-find"><PrintPhoto id={x.photoId} /><span>{x.note ?? ""}</span></span> : x.note ?? ""}</td></tr>
             ))}</tbody>
           </table>
         ) : <p className="p-diag">لم نجد أي مشكلة في البنود اللي اتفحصت.</p>}
-        {photos.length > 0 && (
-          <div className="p-photos">{photos.map((x) => <figure key={x.id}><PrintPhoto id={x.photoId!} /><figcaption>{x.item}</figcaption></figure>)}</div>
-        )}
         {goodSystems.length > 0 && (
           <>
             <h2 className="p-h2">اتفحص وسليم</h2>
