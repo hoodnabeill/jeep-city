@@ -25,7 +25,7 @@ export function DirectSale() {
   const [tab, setTab] = useState<"new" | "log">("new");
   return (
     <div className="stack ds">
-      <PageHead back={{ to: "/", label: "الرئيسية" }} title="بيع مباشر" sub="قطع، زيت، خدمة أو مصنعية على الكاونتر بدون سيارة. له ترقيم مستقل."
+      <PageHead back={{ to: "/", label: "الرئيسية" }} title="بيع مباشر" hint="قطع، زيت، خدمة أو مصنعية على الكاونتر بدون سيارة. له ترقيم مستقل."
         actions={<Segmented label="بيع مباشر" value={tab} onChange={setTab} options={[{ value: "new", label: "بيع جديد" }, { value: "log", label: "السجل" }]} />} />
       {tab === "new" ? <NewSale /> : <SaleLog />}
     </div>
@@ -208,6 +208,10 @@ function NewSale() {
           {m?.needsReference && <Field label="رقم المرجع" required><Input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
           <Button variant="primary" size="lg" icon={<Save />} disabled={!valid || saving} onClick={() => void save()}>{saving ? "جاري الحفظ…" : "حفظ البيع"}</Button>
         </div>
+      </div>
+      <div className="wo-paybar phone-only">
+        <span className="wo-paybar__sum"><span>المطلوب</span><Money pt={t.amountDuePt} /></span>
+        <Button variant="primary" icon={<Save />} disabled={!valid || saving} onClick={() => void save()}>{saving ? "جاري الحفظ…" : "حفظ البيع"}</Button>
       </div>
     </>
   );

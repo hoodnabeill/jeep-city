@@ -1,0 +1,37 @@
+/* Calm phone, forms (step 6): what is needed shows, the rest opens on a tap, and the save sits in a bar at the bottom
+   with room kept for it, so it never covers a field. Every rule inside @media screen and (max-width: 760px). */
+@media screen and (max-width: 760px) {
+  /* A folded section keeps its title and an «إضافة» button; its body appears on the tap */
+  .panel--folded > .panel__body { display: none; }
+
+  /* Intake: complaint first, then one button for the order details */
+  .intake .form-grid > .intake-complaint { order: -2; }
+  .intake-more {
+    order: -1; grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-height: 56px; padding: 8px 14px; border: 1px solid var(--line-input); background: var(--surface); color: var(--text);
+    font: inherit; text-align: start; cursor: pointer;
+  }
+  .intake-more > span { display: grid; gap: 2px; min-width: 0; }
+  .intake-more .muted { font-size: var(--fs-sm); }
+  .intake-more svg { flex: none; transition: transform var(--t-fast); }
+  .intake-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* The side summary repeats what is on the page; the save moved to the bottom bar. A conflict note stays here. */
+  .intake .totals__title, .intake .totals__rows, .intake .pay > .btn { display: none; }
+  .intake .pay:not(:has(> .lock-note)) { display: none; }
+  .intake .sticky-side:not(:has(.field, .lock-note)) { display: none; }
+
+  /* Direct sale: the floating save gives way to the bottom bar with the total */
+  .ds-bar__pay > .btn--primary { display: none; }
+
+  /* A bottom bar with two actions shares the width */
+  .wo-paybar:not(:has(.wo-paybar__sum)) > .btn { flex: 1 1 0; margin: 0; justify-content: center; }
+}
+@media screen and (max-width: 760px) {
+  /* Odometer: the reading to type is first and full width; last reading and the difference share the row under it */
+  .intake .odo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .intake .odo > div:nth-child(2) { grid-column: 1 / -1; order: -1; border: 0; border-bottom: 1px solid var(--line); }
+  .intake .odo > div:nth-child(3) { border-inline-start: 1px solid var(--line); border-top: 0; }
+  .intake .odo > div { padding: 10px 14px; }
+  /* Direct sale: the bottom bar carries the total, so the big total box goes */
+  .ds-bar__due { display: none; }
+}

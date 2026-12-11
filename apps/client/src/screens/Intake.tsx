@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, CarFront, Gauge, Plus, Printer, Search, Trash2, TriangleAlert, UserPlus } from "lucide-react";
+import { Camera, CarFront, ChevronDown, Gauge, Plus, Printer, Search, Trash2, TriangleAlert, UserPlus } from "lucide-react";
 import {
   Badge, Button, Chip, Field, IconButton, Input, Panel, Segmented, Select, Switch, Textarea, useFmt, useToast, When,
 } from "@jc/ui";
@@ -10,7 +10,7 @@ import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
 import { CarDiagram, MARK_KIND, type Mark } from "./CarDiagram";
-import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, type Conflict, MakeSelect, ModelSelect, plateError, PlateInput, SignaturePad } from "./common";
+import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, type Conflict, MakeSelect, ModelSelect, plateError, PlateInput, SignaturePad, useIsPhone } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -58,6 +58,13 @@ export function Intake() {
   // What the person chose after a warning (mobile or plate already exists, car already in the shop).
   const over = useRef<{ useCustomer?: string; allowDupMobile?: boolean; allowDupPlate?: boolean; allowSecond?: boolean }>({});
   const [ask, setAsk] = useState<Conflict | null>(null);
+  // Calm phone: the car, the odometer and the complaint show; the rest opens on a tap (a computer shows everything).
+  const phone = useIsPhone();
+  const [more, setMore] = useState(false);
+  const [condOpen, setCondOpen] = useState(false);
+  const [signOpen, setSignOpen] = useState(false); // once open it stays: the signature pad measures itself when it appears
+  const showMore = !phone || more;
+  useEffect(() => { if (ask && phone) document.querySelector(".intake .pay")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [ask, phone]);
   const lastPrint = useRef(false);
   const odoRef = useRef<HTMLInputElement>(null);
 
@@ -153,7 +160,7 @@ export function Intake() {
   return (
     <div className="stack">
       <PageHead back={{ to: "/reception", label: "الاستقبال وأوامر الشغل" }} title="استقبال سيارة"
-        sub="ابحث عن السيارة أولًا. لو زارتنا قبل كده، بياناتها وعدادها السابق يظهروا تلقائيًا." />
+        hint="ابحث عن السيارة أولًا. لو زارتنا قبل كده، بياناتها وعدادها السابق يظهروا تلقائيًا." />
       {draft && (
         <div className="draft-note" role="status">
           <p><b>فيه استلام ماخلصش</b> من <When iso={new Date(draft.at).toISOString()} />{draft.car ? <> لعربية {carName(draft.car.vehicle)} · {draft.car.customer.name}</> : draft.nc.name ? <> للعميل {draft.nc.name}</> : null}. التوقيع مش بيتحفظ.</p>
@@ -222,7 +229,7 @@ export function Intake() {
             </div>
           </Panel>
 
-          <Panel title="العداد" icon={<Gauge />} sub="قراءة العداد مطلوبة في كل زيارة.">
+          <Panel title="العداد" icon={<Gauge />} hint="قراءة العداد مطلوبة في كل زيارة.">
             <div className={odoErr ? "is-invalid" : ""}>
               <div className="odo">
                 <div><span className="odo__label">آخر قراءة</span><span className="odo__val">{prev !== undefined ? f.n(prev) : "—"}</span>{prevAt && <span className="hint-line num">{f.date(prevAt)}</span>}</div>
@@ -241,13 +248,19 @@ export function Intake() {
 
           <Panel title="بيانات الأمر">
             <div className="form-grid">
-              <Field label="نوع الأمر" className="span-2">
+              {phone && (
+                <button type="button" className="intake-more" aria-expanded={more} onClick={() => setMore(!more)}>
+                  <span><b>تفاصيل الأمر</b><span className="muted">النوع، المهندس، الفنيين، التسليم، التكلفة</span></span><ChevronDown aria-hidden />
+                </button>
+              )}
+              {showMore && <Field label="نوع الأمر" className="span-2">
                 <Segmented label="نوع الأمر" value={type} onChange={setType} options={[{ value: "repair", label: "عميل (إصلاح)" }, { value: "inquiry", label: "استعلام / عرض سعر" }, { value: "condition", label: "تقرير حالة" }]} />
-              </Field>
-              <Field label="مهندس الاستقبال"><Select value={engineerId} onChange={(e) => setEngineerId(e.target.value)}>{(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}</Select></Field>
-              <Field label="الشكوى (من كلام العميل)" required className="span-all" error={complaintErr}>
+              </Field>}
+              {showMore && <Field label="مهندس الاستقبال"><Select value={engineerId} onChange={(e) => setEngineerId(e.target.value)}>{(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}</Select></Field>}
+              <Field label="الشكوى (من كلام العميل)" required className="span-all intake-complaint" error={complaintErr}>
                 <Textarea value={complaint} onChange={(e) => { setComplaint(e.target.value); setComplaintErr(""); }} placeholder="مثال: لمبة Check Engine منورة وصوت من العفشة الأمامية" />
               </Field>
+              {showMore && <>
               <Field label="نوع الصيانة"><Select value={repairType} onChange={(e) => setRepairType(e.target.value)}><option value="PM">صيانة دورية (PM)</option><option>إصلاح عطل</option><option>كهرباء</option><option>تكييف</option><option>سمكرة ودهان</option></Select></Field>
               <Field label="الحجز"><Select value={booking} onChange={(e) => setBooking(e.target.value as "booked" | "walk_in")}><option value="booked">بحجز مسبق</option><option value="walk_in">بدون حجز</option></Select></Field>
               <Field label="التسليم المتوقع" hint="سنة/شهر/يوم">
@@ -263,11 +276,13 @@ export function Intake() {
                 {canStaff && <p className="hint-line">فني مش ظاهر؟ فعّل «بيشتغل على العربيات» في ملفه من <Link to="/staff">الموظفين</Link>.</p>}
               </Field>
               <div className="span-all"><Switch checked={comeback} onChange={setComeback}>صيانة مرتجعة (رجعت لنفس الشكوى)</Switch></div>
+              </>}
             </div>
           </Panel>
 
-          <Panel title="حالة السيارة عند الاستلام" sub="اضغط على مكان الخدش أو الدقة على المخطط.">
-            <div className="stack" style={{ gap: 16 }}>
+          <Panel title="حالة السيارة عند الاستلام" hint="اضغط على مكان الخدش أو الدقة على المخطط." className={phone && !condOpen ? "panel--folded" : undefined}
+            actions={phone && !condOpen ? <Button size="sm" icon={<Plus />} onClick={() => setCondOpen(true)}>إضافة</Button> : undefined}>
+            {(!phone || condOpen) && <div className="stack" style={{ gap: 16 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <Segmented label="نوع العلامة" value={kind} onChange={setKind} options={(Object.keys(MARK_KIND) as Mark["kind"][]).map((k) => ({ value: k, label: <><i style={{ width: 10, height: 10, background: MARK_KIND[k].color, display: "inline-block" }} />{MARK_KIND[k].label}</> }))} />
                 {marks.length > 0 && <Button size="sm" variant="ghost" onClick={() => setMarks([])}>مسح كل العلامات</Button>}
@@ -311,11 +326,12 @@ export function Intake() {
                   <Chip add icon={<Plus />}>أخرى</Chip>
                 </div>
               </Field>
-            </div>
+            </div>}
           </Panel>
 
-          <Panel title="توقيع العميل" sub="يوقّع العميل على الشاشة أو التابلت. يُطبع على كارت الإصلاح.">
-            <SignaturePad onSigned={setSigned} />
+          <Panel title="توقيع العميل" hint="يوقّع العميل على الشاشة أو التابلت. يُطبع على كارت الإصلاح." className={phone && !signOpen ? "panel--folded" : undefined}
+            actions={phone && !signOpen ? <Button size="sm" icon={<Plus />} onClick={() => setSignOpen(true)}>إضافة</Button> : undefined}>
+            {(!phone || signOpen) && <SignaturePad onSigned={setSigned} />}
           </Panel>
         </div>
 
@@ -329,9 +345,9 @@ export function Intake() {
               <div className="totals__row"><span>البنزين</span><span>{["¼", "½", "¾", "ممتلئ"][fuel - 1]}</span></div>
               <div className="totals__row"><span>توقيع العميل</span>{signed ? <Badge tone="ok">تم</Badge> : <Badge>لم يوقّع</Badge>}</div>
             </div>
-            <div style={{ padding: "0 20px 16px" }}>
+            {showMore && <div style={{ padding: "0 20px 16px" }}>
               <Field label="التكلفة التقديرية (اختياري)" hint="لو زادت التكلفة، النظام يطلب تسجيل موافقة العميل."><Input num type="number" min={0} value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="0" /></Field>
-            </div>
+            </div>}
             <div className="pay" style={{ borderTop: "1px solid var(--line)" }}>
               {ask && (() => {
                 const again = (o: typeof over.current) => { over.current = { ...over.current, ...o }; void submit(lastPrint.current); };
@@ -344,6 +360,10 @@ export function Intake() {
             </div>
           </div>
         </aside>
+      </div>
+      <div className="wo-paybar phone-only">
+        <Button icon={<Printer />} disabled={busy} onClick={() => submit(true)}>فتح وطباعة</Button>
+        <Button variant="primary" disabled={busy} onClick={() => submit(false)}>{busy ? "جاري الحفظ…" : "فتح أمر الشغل"}</Button>
       </div>
     </div>
   );
