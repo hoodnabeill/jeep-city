@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { Copy, Eraser, MessageCircle, Phone } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Copy, Eraser, MessageCircle, Phone, TriangleAlert } from "lucide-react";
 import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt, useToast } from "@jc/ui";
 import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS, normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
 import { copyText, daysIn, Link, since } from "../lib";
 import { usePlateTypes } from "../data/plates";
-import { useAction, useApi, useSetting } from "../data/hooks";
-import { api } from "../data/api";
+import { invalidateAll, useAction, useApi, useSetting } from "../data/hooks";
+import { api, ApiError } from "../data/api";
 import type { PlateType, WOStatus, WOType, WorkOrderRow } from "../data/types";
 
 export const WO_STATUS: Record<WOStatus, { label: string; tone: "work" | "ok" | "neutral" | "bad" }> = {
@@ -243,4 +243,40 @@ export function PhoneNumber({ phone }: { phone?: string | null }) {
   return onPhone
     ? <a className="num link" href={`tel:${phone.replace(/[^d+]/g, "")}`}><Phone size={14} aria-hidden /> {f.s(phone)}</a>
     : <span className="num">{f.s(phone)}<CopyButton text={phone} label="الرقم" /></span>;
+}
+
+/** A save the server answered with "this already exists" (mobile, plate, car in the shop): the screen asks what to do. */
+export type Conflict = { code: string; message: string; details: Record<string, unknown> };
+
+/** Runs a save. A 409 with one of `codes` comes back as a Conflict; any other error goes to the toast and gives null. */
+export function useTrySave() {
+  const toast = useToast();
+  return async <T,>(fn: () => Promise<T>, codes: string[], okMessage?: ReactNode): Promise<{ ok: T } | { conflict: Conflict } | null> => {
+    try {
+      const ok = await fn();
+      invalidateAll();
+      if (okMessage) toast(okMessage, "ok");
+      return { ok };
+    } catch (e) {
+      if (e instanceof ApiError && codes.includes(e.code)) return { conflict: { code: e.code, message: e.message, details: (e.details ?? {}) as Record<string, unknown> } };
+      toast(e instanceof ApiError ? e.message : "حدث خطأ غير متوقع. حاول مرة أخرى.", "bad");
+      return null;
+    }
+  };
+}
+
+/** The warning box for a Conflict: open the existing record, or go ahead anyway. */
+export function ConflictNote({ conflict, openLabel, onOpen, anywayLabel, onAnyway }: { conflict: Conflict; openLabel?: string; onOpen?: () => void; anywayLabel: string; onAnyway: () => void }) {
+  return (
+    <div className="lock-note span-all" role="alert" style={{ background: "var(--warn-bg)", borderColor: "transparent", color: "var(--warn)" }}>
+      <TriangleAlert />
+      <div className="stack" style={{ gap: 8 }}>
+        <b>{conflict.message}</b>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {onOpen && openLabel && <Button size="sm" variant="primary" onClick={onOpen}>{openLabel}</Button>}
+          <Button size="sm" onClick={onAnyway}>{anywayLabel}</Button>
+        </div>
+      </div>
+    </div>
+  );
 }

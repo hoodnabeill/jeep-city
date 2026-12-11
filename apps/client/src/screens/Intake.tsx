@@ -10,7 +10,7 @@ import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
 import { CarDiagram, MARK_KIND, type Mark } from "./CarDiagram";
-import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeSelect, ModelSelect, plateError, PlateInput, SignaturePad } from "./common";
+import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, type Conflict, MakeSelect, ModelSelect, plateError, PlateInput, SignaturePad } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -53,6 +53,12 @@ export function Intake() {
   const [signed, setSigned] = useState<string | null>(null);
   const [estimate, setEstimate] = useState("");
   const [busy, setBusy] = useState(false);
+  // One id per intake for the customer, car and job: a retry after an error saves the same records again, never copies.
+  const ids = useRef({ c: uuidv7(), v: uuidv7(), w: uuidv7() });
+  // What the person chose after a warning (mobile or plate already exists, car already in the shop).
+  const over = useRef<{ useCustomer?: string; allowDupMobile?: boolean; allowDupPlate?: boolean; allowSecond?: boolean }>({});
+  const [ask, setAsk] = useState<Conflict | null>(null);
+  const lastPrint = useRef(false);
   const odoRef = useRef<HTMLInputElement>(null);
 
   // Draft: an unfinished intake is kept on this device for this user for a day, so a reload or a closed app loses nothing.
@@ -90,6 +96,8 @@ export function Intake() {
   const set = (k: keyof typeof nc) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setNc({ ...nc, [k]: e.target.value }); setNcErr({ ...ncErr, [k]: "" }); };
 
   const submit = async (print: boolean) => {
+    lastPrint.current = print;
+    setAsk(null);
     let ok = true;
     if (!car && !newCar) { toast("ابحث عن السيارة أو سجّل سيارة جديدة أولًا.", "bad"); return; }
     if (newCar) {
@@ -112,16 +120,18 @@ export function Intake() {
     try {
       let vehicleId = car?.vehicle.id;
       if (newCar) {
-        const c = await api<{ id: string }>("/customers", { method: "POST", body: { name: nc.name, mobile: nc.mobile, whatsapp: nc.mobile } });
+        const customerId = over.current.useCustomer
+          ?? (await api<{ id: string }>("/customers", { method: "POST", body: { id: ids.current.c, name: nc.name, mobile: nc.mobile, whatsapp: nc.mobile, allowDuplicate: over.current.allowDupMobile } })).id;
         const v = await api<{ id: string }>("/vehicles", { method: "POST", body: {
-          customerId: c.id, plateType: nc.plateType, plateLetters: nc.plateLetters, plateDigits: nc.plateDigits, chassis: nc.chassis || null, make: nc.make.trim() || null, model: nc.model || null, year: nc.year ? Number(nc.year) : null, color: nc.color?.trim() || null, licenseNo: nc.licenseNo || null,
+          id: ids.current.v, allowDuplicate: over.current.allowDupPlate,
+          customerId, plateType: nc.plateType, plateLetters: nc.plateLetters, plateDigits: nc.plateDigits, chassis: nc.chassis || null, make: nc.make.trim() || null, model: nc.model || null, year: nc.year ? Number(nc.year) : null, color: nc.color?.trim() || null, licenseNo: nc.licenseNo || null,
         } });
         vehicleId = v.id;
       }
       const [y, m, d] = expDate.replace(/[٠-٩]/g, (x) => String("٠١٢٣٤٥٦٧٨٩".indexOf(x))).split(/[/-]/).map(Number);
       const expected = y && m && d ? new Date(y, m - 1, d, Number(expHour)).toISOString() : null;
       const wo = await api<{ id: string; number: number }>("/work-orders", { method: "POST", body: {
-        id: uuidv7(), vehicleId, odometerIn: odoNum, odometerReason: lower ? odoReason : undefined, odometerConfirm: jump && jumpOk ? true : undefined, type, complaint, receptionUserId: engineerId,
+        id: ids.current.w, allowSecond: over.current.allowSecond, vehicleId, odometerIn: odoNum, odometerReason: lower ? odoReason : undefined, odometerConfirm: jump && jumpOk ? true : undefined, type, complaint, receptionUserId: engineerId,
         repairType, booking, expectedAt: expected, technicianIds: techs, comeback, fuelLevel: fuel, belongings: bel,
         estimatePt: estimate ? toPt(estimate) : null,
         marks: marks.map((mk) => ({ x: Math.round(mk.x * 10), y: Math.round(mk.y * 10), kind: mk.kind, note: mk.note })),
@@ -129,10 +139,12 @@ export function Intake() {
       // The signature needs the connection; without it the customer can sign later from the work order.
       if (signed) await api(`/work-orders/${wo.id}/signature`, { method: "POST", body: { dataUrl: signed } }).catch(() => toast("لم يُحفظ التوقيع (لا يوجد اتصال). وقّع من صفحة أمر الشغل لاحقًا.", "bad"));
       writeMem(user?.id, "intake", undefined);
+      ids.current = { c: uuidv7(), v: uuidv7(), w: uuidv7() }; over.current = {};
       toast(<>تم فتح أمر الشغل <b className="num">{f.s(wo.number)}</b>.</>);
       go(print ? `/print/job-card/${wo.id}` : `/work-orders/${wo.id}`);
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "تعذر فتح أمر الشغل.", "bad");
+      if (e instanceof ApiError && ["mobile_exists", "plate_exists", "car_in_shop"].includes(e.code)) setAsk({ code: e.code, message: e.message, details: (e.details ?? {}) as Record<string, unknown> });
+      else toast(e instanceof ApiError ? e.message : "تعذر فتح أمر الشغل.", "bad");
     } finally {
       setBusy(false);
     }
@@ -321,6 +333,12 @@ export function Intake() {
               <Field label="التكلفة التقديرية (اختياري)" hint="لو زادت التكلفة، النظام يطلب تسجيل موافقة العميل."><Input num type="number" min={0} value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="0" /></Field>
             </div>
             <div className="pay" style={{ borderTop: "1px solid var(--line)" }}>
+              {ask && (() => {
+                const again = (o: typeof over.current) => { over.current = { ...over.current, ...o }; void submit(lastPrint.current); };
+                if (ask.code === "mobile_exists") return <ConflictNote conflict={ask} openLabel={`سجّل العربية على ${String(ask.details.name)}`} onOpen={() => again({ useCustomer: String(ask.details.customerId) })} anywayLabel="عميل جديد بنفس الرقم" onAnyway={() => again({ allowDupMobile: true })} />;
+                if (ask.code === "plate_exists") return <ConflictNote conflict={ask} openLabel="افتح العربية دي" onOpen={() => go(`/cars/${String(ask.details.vehicleId)}`)} anywayLabel="سجلها عربية جديدة برضه" onAnyway={() => again({ allowDupPlate: true })} />;
+                return <ConflictNote conflict={ask} openLabel={`افتح أمر الشغل ${String(ask.details.number)}`} onOpen={() => go(`/work-orders/${String(ask.details.workOrderId)}`)} anywayLabel="افتح أمر تاني" onAnyway={() => again({ allowSecond: true })} />;
+              })()}
               <Button variant="primary" size="lg" block disabled={busy} onClick={() => submit(false)}>{busy ? "جاري الحفظ…" : "فتح أمر الشغل"}</Button>
               <Button block icon={<Printer />} disabled={busy} onClick={() => submit(true)}>فتح وطباعة كارت الإصلاح</Button>
             </div>

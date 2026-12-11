@@ -22,6 +22,8 @@ const CustomerIn = z.object({
   mobile: opt(30), officePhone: opt(30), homePhone: opt(30), whatsapp: opt(30),
   governorate: opt(40), address: opt(200), occupation: opt(60), notes: opt(1000), internalNotes: opt(1000),
   openingBalancePt: z.number().int().safe().optional(),
+  /** The person saw "this mobile belongs to X" and still wants a separate customer. */
+  allowDuplicate: z.boolean().optional(),
 });
 const VehicleIn = z.object({
   id: z.uuid().optional(),
@@ -32,7 +34,19 @@ const VehicleIn = z.object({
   chassis: z.string().trim().toUpperCase().max(17).nullable().optional(),
   licenseNo: opt(30), make: opt(40), model: opt(60), variant: opt(40), year: z.number().int().min(1950).max(2100).nullable().optional(),
   engineSize: opt(20), engineNo: opt(40), modelNo: opt(40), color: opt(30), warrantyEnd: opt(10), notes: opt(1000),
+  /** The person saw "this plate is on X's car" and still wants another car with it. */
+  allowDuplicate: z.boolean().optional(),
 });
+
+/** One stored form for every mobile: 01xxxxxxxxx, Arabic digits and spaces gone. Anything else is refused (landlines go in officePhone). */
+export function cleanMobile(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined || raw === null) return raw;
+  if (!raw.trim()) return null;
+  const intl = egyptMobile(raw);
+  if (!intl) throw new AppError(422, "bad_mobile", "رقم الموبايل غير صحيح. اكتب رقم موبايل مصري زي 01001234567، والأرضي يتكتب في «تليفون المكتب».");
+  return "0" + intl.slice(2);
+}
+const cleanPhone = (raw: string | null | undefined) => (raw ? westernDigits(raw).replace(/[^\d+]/g, "") || null : raw);
 
 function checkPhones(c: z.infer<typeof CustomerIn>) {
   const wa = c.whatsapp ?? c.mobile;
@@ -121,12 +135,17 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
   });
 
   app.post("/customers", { preHandler: manage }, async (req, reply) => {
-    const c = CustomerIn.parse(req.body);
+    const { allowDuplicate, ...parsed } = CustomerIn.parse(req.body);
+    const c = { ...parsed, mobile: cleanMobile(parsed.mobile), officePhone: cleanPhone(parsed.officePhone), homePhone: cleanPhone(parsed.homePhone) };
     const actor = actorOf(req);
     if (c.openingBalancePt && !can(actor, "customer.viewBalance")) throw new AppError(403, "forbidden", "الرصيد الافتتاحي من صلاحية الإدارة.");
     const wa = checkPhones(c);
     const id = c.id ?? uuidv7();
     await once(db, actor, customers, c.id, async (tx) => {
+      if (c.mobile && !allowDuplicate) {
+        const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.mobile, c.mobile), isNull(customers.archivedAt)));
+        if (dup) throw new AppError(409, "mobile_exists", `الموبايل ده مسجل للعميل «${dup.name}».`, { customerId: dup.id, name: dup.name });
+      }
       await tx.insert(customers).values({ ...c, id, whatsapp: wa ?? c.whatsapp ?? null, nameKey: searchKey(c.name), openingBalancePt: c.openingBalancePt ?? 0, createdBy: actor.id, deviceId: actor.deviceId ?? null });
       if (c.openingBalancePt) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: id, amountPt: c.openingBalancePt, kind: "opening", createdBy: actor.id });
     }, () => undefined);
@@ -136,7 +155,8 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
 
   app.patch("/customers/:id", { preHandler: manage }, async (req) => {
     const { id } = Id.parse(req.params);
-    const c = CustomerIn.partial().omit({ openingBalancePt: true }).parse(req.body);
+    const { allowDuplicate: _a, ...parsed } = CustomerIn.partial().omit({ openingBalancePt: true }).parse(req.body);
+    const c = { ...parsed, ...(parsed.mobile !== undefined ? { mobile: cleanMobile(parsed.mobile) } : {}), ...(parsed.officePhone !== undefined ? { officePhone: cleanPhone(parsed.officePhone) } : {}), ...(parsed.homePhone !== undefined ? { homePhone: cleanPhone(parsed.homePhone) } : {}) };
     const [old] = await db.select().from(customers).where(eq(customers.id, id));
     if (!old) throw notFound("العميل");
     const wa = c.whatsapp ? checkPhones({ ...c, name: old.name }) : undefined;
@@ -173,10 +193,16 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
   });
 
   app.post("/vehicles", { preHandler: manage }, async (req, reply) => {
-    const v = VehicleIn.parse(req.body);
+    const { allowDuplicate, ...v } = VehicleIn.parse(req.body);
     const id = v.id ?? uuidv7();
     const actor = actorOf(req);
     await once(db, actor, vehicles, v.id, async (tx) => {
+      const plate = await plateFields(tx, { plateType: v.plateType, plateLetters: v.plateLetters, plateDigits: v.plateDigits });
+      if (plate.plateKey && !allowDuplicate) {
+        const [dup] = await tx.select({ id: vehicles.id, customerId: vehicles.customerId, name: customers.name }).from(vehicles).innerJoin(customers, eq(customers.id, vehicles.customerId))
+          .where(and(eq(vehicles.plateKey, plate.plateKey), isNull(vehicles.archivedAt)));
+        if (dup) throw new AppError(409, "plate_exists", `اللوحة دي مسجلة على عربية العميل «${dup.name}».`, { vehicleId: dup.id, customerId: dup.customerId, name: dup.name });
+      }
       if (v.chassis) {
         const [dup] = await tx.select({ id: vehicles.id }).from(vehicles).where(and(eq(vehicles.chassis, v.chassis), isNull(vehicles.archivedAt)));
         if (dup) throw new AppError(409, "chassis_exists", "رقم الشاسيه مسجل لسيارة أخرى. ابحث عنها وافتح ملفها.", { vehicleId: dup.id });
@@ -191,7 +217,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
   /** Edit a car. A new customerId moves the car to another owner (sold); past invoices stay on the old owner's account. */
   app.patch("/vehicles/:id", { preHandler: manage }, async (req) => {
     const { id } = Id.parse(req.params);
-    const v = VehicleIn.partial().parse(req.body);
+    const { allowDuplicate: _a, ...v } = VehicleIn.partial().parse(req.body);
     const actor = actorOf(req);
     await db.transaction(async (tx) => {
       const [old] = await tx.select().from(vehicles).where(eq(vehicles.id, id)).for("update");

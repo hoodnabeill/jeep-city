@@ -9,8 +9,9 @@ let t: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => { t = await setup(); });
 afterAll(async () => { await t.close(); });
 
+// These scenarios keep several jobs open on one car on purpose; the "car already in the shop" check has its own test.
 const call = (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, token: string, payload?: unknown) =>
-  t.app.inject({ method, url, headers: t.as(token), payload: payload as object });
+  t.app.inject({ method, url, headers: t.as(token), payload: (method === "POST" && url === "/work-orders" ? { allowSecond: true, ...(payload as object) } : payload) as object });
 const ids: Record<string, string> = {};
 
 describe("items", () => {

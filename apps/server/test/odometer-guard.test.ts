@@ -7,7 +7,7 @@ let t: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => { t = await setup(); });
 afterAll(async () => { await t.close(); });
 const call = (method: "POST" | "PATCH", url: string, payload: unknown, token = t.engineerToken) => t.app.inject({ method, url, headers: t.as(token), payload: payload as object });
-const newJob = (vehicleId: string, km: number, extra: object = {}, token?: string) => call("POST", "/work-orders", { id: uuidv7(), vehicleId, odometerIn: km, complaint: "عداد", ...extra }, token);
+const newJob = (vehicleId: string, km: number, extra: object = {}, token?: string) => call("POST", "/work-orders", { id: uuidv7(), vehicleId, odometerIn: km, complaint: "عداد", allowSecond: true, ...extra }, token);
 
 describe("odometer guard", () => {
   it("refuses absurd readings and asks before a jump over 100,000 km", async () => {

@@ -60,9 +60,16 @@ export async function totalsFor(tx: Db, statementLines: { category: Category; qt
     if (!enabled.includes(c) && JSON.stringify(discounts[c]) !== JSON.stringify(saved[c])) throw new AppError(422, "discount_disabled", "هذا النوع من الخصم غير مفعّل في الإعدادات.");
   }
   const vat = await getSetting<{ enabled: boolean; rateBp: Partial<Record<Category, number>> }>(tx, "vat");
-  return computeTotals({ lines: statementLines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined, taxExempt });
+  const totals = computeTotals({ lines: statementLines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined, taxExempt });
+  // A discount bigger than its own section is a typo (an extra zero), never a real discount.
+  for (const c of Object.keys(discounts) as Category[]) {
+    const d = discounts[c];
+    if (d?.mode === "amount" && d.valuePt > totals.gross[c]) throw new AppError(422, "discount_too_big", `خصم ${CATEGORY_LABEL[c] ?? c} (${fmt(d.valuePt)}) أكبر من إجماليها (${fmt(totals.gross[c])}).`, { category: c, grossPt: totals.gross[c] });
+  }
+  return totals;
 }
 
+const CATEGORY_LABEL: Partial<Record<Category, string>> = { labor: "المصنعيات", part: "قطع الغيار", oil: "الزيوت", material: "الخامات", paint: "الدهان", service: "الخدمات" };
 const fmt = (pt: number) => (pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 export async function validatePayments(tx: Db, list: z.infer<typeof PaymentIn>[], duePt: number) {

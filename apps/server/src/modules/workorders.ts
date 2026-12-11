@@ -44,6 +44,8 @@ export const CreateWO = Header.extend({
   odometerReason: z.string().trim().max(300).optional(),
   /** The person saw the "big jump" warning and said the number is right. */
   odometerConfirm: z.boolean().optional(),
+  /** The person saw "this car already has open job N" and still wants a second one. */
+  allowSecond: z.boolean().optional(),
   marks: z.array(z.object({ x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000), kind: z.enum(["scratch", "dent", "damage"]), note: z.string().max(300).default("") })).max(40).optional(),
   signatureFileId: z.uuid().optional(),
 });
@@ -62,6 +64,11 @@ export async function createWorkOrder(db: Db, actor: Actor, raw: unknown) {
   const r = await once(db, actor, workOrders, w.id, async (tx) => {
     const [v] = await tx.select().from(vehicles).where(eq(vehicles.id, w.vehicleId));
     if (!v) throw notFound("السيارة");
+    if (!w.allowSecond) {
+      const [open] = await tx.select({ id: workOrders.id, number: workOrders.number }).from(workOrders)
+        .where(and(eq(workOrders.vehicleId, v.id), inArray(workOrders.status, ["open", "ready"]), isNull(workOrders.archivedAt)));
+      if (open) throw new AppError(409, "car_in_shop", `العربية دي عليها أمر شغل مفتوح رقم ${open.number}.`, { workOrderId: open.id, number: open.number });
+    }
     // Odometer rule (D-41): required; lower than the last reading needs Admin and a reason.
     const [last] = await tx.select({ km: max(odometerReadings.km) }).from(odometerReadings).where(eq(odometerReadings.vehicleId, v.id));
     const prev = last?.km ?? null;

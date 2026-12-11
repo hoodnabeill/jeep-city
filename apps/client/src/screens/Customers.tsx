@@ -7,7 +7,7 @@ import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Customer, History, LedgerRow, PaymentMethod } from "../data/types";
-import { carName, CarPlate, ColorInput, EMPTY_PLATE, MakeSelect, ModelSelect, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
+import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, useTrySave, type Conflict, MakeSelect, ModelSelect, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 
@@ -22,6 +22,15 @@ export function Customers() {
   const [all, setAll] = useState(false);
   const saving = useRef(false); // a second Enter while the first save runs writes nothing
   const nameRef = useRef<HTMLInputElement>(null);
+  const trySave = useTrySave();
+  const [ncDup, setNcDup] = useState<Conflict | null>(null);
+  const ncId = useRef(uuidv7()); // one id per new customer, so a repeat is the same save
+  const saveNew = async (allowDuplicate: boolean) => {
+    const r = await trySave(() => api<{ id: string }>("/customers", { method: "POST", body: { id: ncId.current, name: nc.name, mobile: nc.mobile || null, whatsapp: nc.mobile || null, address: nc.address || null, allowDuplicate } }), ["mobile_exists"], "تمت إضافة العميل.");
+    if (!r) return;
+    if ("conflict" in r) { setNcDup(r.conflict); return; }
+    ncId.current = uuidv7(); setNcDup(null); setNewOpen(false); go(`/customers/${r.ok.id}`);
+  };
   useEffect(() => { if (newOpen) nameRef.current?.focus(); }, [newOpen]); // the dialog is already open here, so the field can take focus
   const list = useApi<{ rows: Customer[]; total: number }>(`/customers?${qs({ q: q.trim() || undefined, debt: debt ? "1" : undefined, limit: all ? 20000 : undefined })}`);
   const rows = list.data?.rows ?? [];
@@ -73,15 +82,13 @@ export function Customers() {
           e.preventDefault();
           if (saving.current || nc.name.trim().length < 2) return;
           saving.current = true;
-          try {
-            const r = await run(() => api<{ id: string }>("/customers", { method: "POST", body: { name: nc.name, mobile: nc.mobile || null, whatsapp: nc.mobile || null, address: nc.address || null } }), "تمت إضافة العميل.");
-            if (r) { setNewOpen(false); go(`/customers/${r.id}`); }
-          } finally { saving.current = false; }
+          try { await saveNew(false); } finally { saving.current = false; }
         }}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           <Field label="الاسم" required><Input ref={nameRef} value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></Field>
-          <Field label="الموبايل" hint="يُستخدم للواتساب"><Input num value={nc.mobile} onChange={(e) => setNc({ ...nc, mobile: e.target.value })} placeholder="010xxxxxxxx" /></Field>
+          <Field label="الموبايل" hint="يُستخدم للواتساب"><Input num value={nc.mobile} onChange={(e) => { setNc({ ...nc, mobile: e.target.value }); setNcDup(null); }} placeholder="010xxxxxxxx" /></Field>
           <Field label="العنوان" className="span-all"><Input value={nc.address} onChange={(e) => setNc({ ...nc, address: e.target.value })} /></Field>
+          {ncDup && <ConflictNote conflict={ncDup} openLabel="افتح ملفه" onOpen={() => { setNewOpen(false); go(`/customers/${ncDup.details.customerId}`); }} anywayLabel="احفظه عميل منفصل" onAnyway={() => saveNew(true)} />}
         </div>
         </form>
       </Dialog>
@@ -112,6 +119,14 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   type CarForm = typeof EMPTY_PLATE & { chassis: string; make: string; model: string; year: string; color: string; licenseNo: string };
   const [carEdit, setCarEdit] = useState<CarForm | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
+  const trySave = useTrySave();
+  const [carDup, setCarDup] = useState<Conflict | null>(null);
+  const saveCar = async (allowDuplicate: boolean) => {
+    const r = await trySave(() => api<{ id: string }>("/vehicles", { method: "POST", body: { customerId: customerId, plateType: nv.plateType, plateLetters: nv.plateLetters, plateDigits: nv.plateDigits, chassis: nv.chassis || null, make: nv.make.trim() || null, model: nv.model || null, year: nv.year ? Number(nv.year) : null, color: nv.color.trim() || null, allowDuplicate } }), ["plate_exists"], "تمت إضافة السيارة.");
+    if (!r) return;
+    if ("conflict" in r) { setCarDup(r.conflict); return; }
+    setCarDup(null); setCarOpen(false); setCarId(r.ok.id);
+  };
   const [moveQ, setMoveQ] = useState("");
   const [moveTo, setMoveTo] = useState<Customer | null>(null);
   const moveHits = useApi<{ rows: Customer[] }>(moveOpen && moveQ.trim().length >= 2 ? `/customers?${qs({ q: moveQ.trim(), limit: 8 })}` : null);
@@ -294,11 +309,11 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
 
       <Dialog open={carOpen} onClose={() => setCarOpen(false)} title={`سيارة جديدة لـ ${c.name}`}
         footer={<><Button onClick={() => setCarOpen(false)}>رجوع</Button><Button variant="primary" disabled={!!plateError(nv, plateTypes)} onClick={async () => {
-          const r = await run(() => api<{ id: string }>("/vehicles", { method: "POST", body: { customerId: c.id, plateType: nv.plateType, plateLetters: nv.plateLetters, plateDigits: nv.plateDigits, chassis: nv.chassis || null, make: nv.make.trim() || null, model: nv.model || null, year: nv.year ? Number(nv.year) : null, color: nv.color.trim() || null } }), "تمت إضافة السيارة.");
-          if (r) { setCarOpen(false); setCarId(r.id); }
+          await saveCar(false);
         }}>حفظ</Button></>}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
-          <PlateInput value={nv} onChange={(p) => setNv({ ...nv, ...p })} />
+          {carDup && <ConflictNote conflict={carDup} openLabel="افتح العربية دي" onOpen={() => { setCarOpen(false); go(`/cars/${carDup.details.vehicleId}`); }} anywayLabel="ضيفها برضه" onAnyway={() => saveCar(true)} />}
+          <PlateInput value={nv} onChange={(p) => { setNv({ ...nv, ...p }); setCarDup(null); }} />
           <Field label="الشاسيه"><Input className="lat" dir="ltr" maxLength={17} value={nv.chassis} onChange={(e) => setNv({ ...nv, chassis: e.target.value })} /></Field>
           <Field label="الماركة"><MakeSelect value={nv.make} onChange={(make) => setNv({ ...nv, make })} /></Field>
           <Field label="الموديل"><ModelSelect make={nv.make} value={nv.model} onChange={(model) => setNv({ ...nv, model })} /></Field>

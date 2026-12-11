@@ -79,6 +79,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         lines.push({ category: lineCategory(row.i), qtyMilli: l.qtyMilli, unitPricePt: row.v.sellPricePt, name: row.i.nameAr, row });
       }
       const totals = await totalsFor(tx, lines, {}, false);
+      if (totals.amountDuePt <= 0) throw new AppError(422, "zero_sale", "إجمالي البيع صفر. اكتب سعر البند.");
       if (counter) {
         const all = await tx.select().from(paymentMethods);
         if (d.payments.some((p) => all.find((m) => m.id === p.methodId)?.isCredit))
