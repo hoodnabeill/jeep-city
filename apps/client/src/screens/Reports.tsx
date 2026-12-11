@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { cairoDay } from "@jc/core";
-import { ArrowDown, ArrowUp, FileSpreadsheet, Printer, Table2, BarChart3 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, FileSpreadsheet, Printer, Table2, BarChart3 } from "lucide-react";
 import { Button, Input, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { useApi } from "../data/hooks";
 import { go, queryParam } from "../lib";
+import { useIsPhone } from "./common";
 
 export type ReportCol = { key: string; label: string; type: "text" | "date" | "int" | "money" | "qty" };
 export type ReportData = { title: string; columns: ReportCol[]; rows: Record<string, unknown>[]; totals?: Record<string, number>; summary?: Record<string, number>; note?: string };
@@ -194,6 +195,8 @@ function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
   const v = (item: string) => Number(r.rows.find((x) => x.item === item)?.amount ?? 0);
   const pct = (a: number, b: number) => (b ? `⁦${f.n(Math.round((a / b) * 100))}%⁩` : "—"); // isolated so the % stays after the number in RTL
   const sections = [...new Set(r.rows.map((x) => String(x.section)))];
+  const phone = useIsPhone();
+  const [openSec, setOpenSec] = useState<string[]>([]); // a phone shows the figures on top; each section opens on a tap
   const profit = v(NET);
   const base = daily ? v("المبيعات من غير ضريبة") : v("صافي الإيرادات");
   const kpis: { label: string; pt: number; note: ReactNode; tone?: "ok" | "bad" }[] = daily
@@ -222,7 +225,8 @@ function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
       </div>
       <div className="fin-cols">
         {sections.map((sec) => (
-          <Panel key={sec} title={sec} flush className="fin-card">
+          <Panel key={sec} title={sec} flush className={phone && !openSec.includes(sec) ? "fin-card panel--folded" : "fin-card"}
+            actions={phone ? <button type="button" className="fold-link" aria-expanded={openSec.includes(sec)} onClick={() => setOpenSec(openSec.includes(sec) ? openSec.filter((x) => x !== sec) : [...openSec, sec])}>{openSec.includes(sec) ? "إخفاء" : "التفاصيل"}<ChevronDown aria-hidden /></button> : undefined}>
             <table className="fin-table">
               <thead><tr><th scope="col">البند</th><th scope="col" className="num">{r.rows.some((x) => x.section === sec && x.amount != null) ? "المبلغ" : "العدد"}</th></tr></thead>
               <tbody>

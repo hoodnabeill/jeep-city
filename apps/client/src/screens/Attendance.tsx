@@ -48,7 +48,7 @@ export function StaffAttendance() {
   const [view, setView] = useState<"day" | "month">("day");
   return (
     <div className="stack bo">
-      <PageHead title="الحضور والانصراف" sub="تسجيل يدوي لحد ما جهاز البصمة يتركب"
+      <PageHead title="الحضور والانصراف" hint="تسجيل يدوي لحد ما جهاز البصمة يتركب"
         actions={<Segmented label="العرض" value={view} onChange={setView} options={[{ value: "day", label: "اليوم" }, { value: "month", label: "الشهر" }]} />} />
       {view === "day" ? <DayView /> : <MonthView />}
     </div>

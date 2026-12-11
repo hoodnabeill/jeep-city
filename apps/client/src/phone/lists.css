@@ -83,3 +83,15 @@
   /* Two-line rows read as rows: no chevron squeezed between the name and the stock */
   .bo .table.item-list tr.is-clickable[tabindex] > td:first-child::after { content: none; }
 }
+@media screen and (max-width: 760px) {
+  /* Customer ledger: what happened | amount, then when | balance */
+  .table.cust-ledger tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "kind amt" "time bal"; gap: 2px 12px; padding: 10px 14px; }
+  .table.cust-ledger tbody td[data-label]::before { content: none; }
+  .table.cust-ledger tbody td:nth-child(1) { grid-area: time; grid-column: auto; font-size: var(--fs-sm); color: var(--text-muted); }
+  .table.cust-ledger tbody td:nth-child(2) { grid-area: kind; font-weight: 700; }
+  .table.cust-ledger tbody td:nth-child(3) { grid-area: amt; justify-self: end; }
+  .table.cust-ledger tbody td:nth-child(4) { grid-area: bal; justify-self: end; font-size: var(--fs-sm); }
+  .table.cust-ledger tbody td:nth-child(4)::before { content: "الرصيد" !important; display: inline; margin-inline-end: 6px; color: var(--text-muted); font-weight: 600; font-family: var(--font-ar); }
+  /* A visit: the links and the state share one line */
+  .visit__head { gap: 4px 12px; }
+}

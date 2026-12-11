@@ -103,7 +103,7 @@ export function LabelMaker() {
         }}>طباعة {f.n(total)} ملصق</Button>} />
       <div className="grid-main-side">
         <div className="stack">
-          <Panel title="اختيار الأصناف" sub="ابحث أو امسح ملصقًا موجودًا بالماسح لإضافته.">
+          <Panel title="اختيار الأصناف" hint="ابحث أو امسح ملصقًا موجودًا بالماسح لإضافته.">
             <div className="stack" style={{ gap: 10 }}>
               <ScanInput onScan={onScan} placeholder="وضع الماسح: امسح الباركود هنا" />
               {msg && <p className="hint-line">{msg}</p>}

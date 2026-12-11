@@ -32,7 +32,7 @@ export function SettingsScreen() {
   const s = useApi<Settings>("/settings");
   return (
     <div className="bo">
-      <PageHead title="الإعدادات" sub="كل ما يتغير في الورشة يتعدل من هنا، بدون تعديل في البرنامج. كل قسم يُحفظ بزره." />
+      <PageHead title="الإعدادات" hint="كل ما يتغير في الورشة يتعدل من هنا، بدون تعديل في البرنامج. كل قسم يُحفظ بزره." />
       <div className="settings">
         <nav className="settings__nav" aria-label="أقسام الإعدادات">
           {SECTIONS.map((x) => <button key={x.id} type="button" aria-current={sec === x.id} onClick={() => setSec(x.id)}><x.icon />{x.label}</button>)}
@@ -67,7 +67,7 @@ function ShopSec({ s }: { s: Settings }) {
   const phones = (s["shop.phones"] as string[] | undefined) ?? [];
   const [d, setD] = useState({ nameAr: String(s["shop.nameAr"] ?? ""), nameEn: String(s["shop.nameEn"] ?? ""), address: String(s["shop.address"] ?? ""), p1: phones[0] ?? "", p2: phones[1] ?? "" });
   return (
-    <Panel title="بيانات المحل" sub="تظهر في رأس البيان وكارت الإصلاح والإيصال." footer={<Button variant="primary" onClick={() => save({ "shop.nameAr": d.nameAr, "shop.nameEn": d.nameEn, "shop.address": d.address, "shop.phones": [d.p1, d.p2].filter(Boolean) })}>حفظ</Button>}>
+    <Panel title="بيانات المحل" hint="تظهر في رأس البيان وكارت الإصلاح والإيصال." footer={<Button variant="primary" onClick={() => save({ "shop.nameAr": d.nameAr, "shop.nameEn": d.nameEn, "shop.address": d.address, "shop.phones": [d.p1, d.p2].filter(Boolean) })}>حفظ</Button>}>
       <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
         <Field label="اسم المحل (عربي)"><Input value={d.nameAr} onChange={(e) => setD({ ...d, nameAr: e.target.value })} /></Field>
         <Field label="اسم المحل (إنجليزي)"><Input className="lat" dir="ltr" value={d.nameEn} onChange={(e) => setD({ ...d, nameEn: e.target.value })} /></Field>
@@ -85,7 +85,7 @@ function NumbersSec() {
   const [vals, setVals] = useState<Record<string, string>>({});
   const LABEL: Record<string, string> = { work_order: "أوامر الشغل", statement: "بيانات العملاء", direct_sale: "البيع المباشر", purchase: "فواتير المشتريات" };
   return (
-    <Panel title="الترقيم" sub="الرقم القادم لكل نوع. لا يمكن الرجوع لرقم مستخدم من قبل.">
+    <Panel title="الترقيم" hint="الرقم القادم لكل نوع. لا يمكن الرجوع لرقم مستخدم من قبل.">
       {!q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : (
         <div className="stack" style={{ gap: 12 }}>
           {q.data.filter((x) => LABEL[x.series]).map((x) => (
@@ -108,7 +108,7 @@ function PaySec() {
   const move = (i: number, d: -1 | 1) => { const r = [...rows]; [r[i], r[i + d]] = [r[i + d], r[i]]; setList(r); };
   const set = (i: number, p: Partial<PaymentMethod>) => setList(rows.map((m, k) => (k === i ? { ...m, ...p } : m)));
   return (
-    <Panel title="طرق الدفع" sub="الترتيب هنا هو ترتيبها في شاشة البيان. الترتيب النهائي يُراجع مع المحاسب."
+    <Panel title="طرق الدفع" hint="الترتيب هنا هو ترتيبها في شاشة البيان. الترتيب النهائي يُراجع مع المحاسب."
       footer={<Button variant="primary" disabled={!list} onClick={async () => { const r = await run(() => api("/payment-methods", { method: "PUT", body: rows.map(({ id, label, needsReference, isCredit, isCash, active }) => ({ id, label, needsReference, isCredit, isCash, active })) }), "تم حفظ طرق الدفع."); if (r) setList(null); }}>حفظ</Button>}>
       {!list && !q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : <ul className="order-list">
         {rows.map((m, i) => (
@@ -141,7 +141,7 @@ function PlatesSec() {
     if (r) { setList(null); void loadPlateTypes(); }
   };
   return (
-    <Panel title="أنواع اللوحات" sub="لون الشريط العلوي ولون الكتابة لكل نوع. الأنواع المكتوب عليها «للتأكيد» تحتاج تأكيد اللون من الورشة قبل تفعيلها."
+    <Panel title="أنواع اللوحات" hint="لون الشريط العلوي ولون الكتابة لكل نوع. الأنواع المكتوب عليها «للتأكيد» تحتاج تأكيد اللون من الورشة قبل تفعيلها."
       footer={<Button variant="primary" disabled={!list} onClick={save}>حفظ</Button>}>
       {!list && !q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : <ul className="order-list">
         {rows.map((t, i) => (
@@ -182,7 +182,7 @@ function TextsSec({ s }: { s: Settings }) {
           <Field label="شروط كارت الإصلاح" hint="بانتظار النص المعتمد من الورشة. يُطبع كما هو أسفل كارت الإصلاح."><Textarea value={terms} onChange={(e) => setTerms(e.target.value)} placeholder="اكتب شروط الورشة هنا: المسؤولية عن المتعلقات، مدة ترك السيارة بعد الإبلاغ، أي رسوم." /></Field>
         </div>
       </Panel>
-      <Panel title="رسائل واتساب الجاهزة" sub="تُفتح بضغطة من أمر الشغل والتذكيرات. الكلمات بين القوسين تتبدل تلقائيًا: {الاسم} {السيارة} {رقم_الأمر} {الموعد}"
+      <Panel title="رسائل واتساب الجاهزة" hint="تُفتح بضغطة من أمر الشغل والتذكيرات. الكلمات بين القوسين تتبدل تلقائيًا: {الاسم} {السيارة} {رقم_الأمر} {الموعد}"
         footer={<Button variant="primary" onClick={() => save({ "whatsapp.templates": tpls })}>حفظ</Button>}>
         <div className="form-grid" style={{ ["--cols" as string]: 1 }}>
           {tpls.map((t, i) => <Field key={t.id} label={t.label}><Textarea value={t.text} onChange={(e) => setTpls(tpls.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)))} /></Field>)}
@@ -200,7 +200,7 @@ function TaxSec({ s }: { s: Settings }) {
   const [vat, setVat] = useState(vat0);
   return (
     <>
-      <Panel title="الخصومات" sub="الخصم على إجمالي كل نوع، بمبلغ أو نسبة." footer={<Button variant="primary" onClick={() => save({ "discounts.categories": cats })}>حفظ</Button>}>
+      <Panel title="الخصومات" hint="الخصم على إجمالي كل نوع، بمبلغ أو نسبة." footer={<Button variant="primary" onClick={() => save({ "discounts.categories": cats })}>حفظ</Button>}>
         <div className="stack" style={{ gap: 14 }}>
           {ALL.map(([c, l]) => <Switch key={c} checked={cats.includes(c)} onChange={(v) => setCats(v ? [...cats, c] : cats.filter((x) => x !== c))}>خصم على {l}</Switch>)}
         </div>
@@ -317,7 +317,7 @@ function UsersSec() {
   }
   return (
     <>
-      <PageHead title="المستخدمين والصلاحيات" sub="كل مستخدم له صلاحياته: اختار نوع الحساب ثم شغّل أو اقفل أي صلاحية."
+      <PageHead title="المستخدمين والصلاحيات" hint="كل مستخدم له صلاحياته: اختار نوع الحساب ثم شغّل أو اقفل أي صلاحية."
         actions={<Button variant="primary" icon={<UserPlus />} onClick={add}>مستخدم جديد</Button>} />
       {!users.data ? <PageState loading={users.loading} error={users.error} onRetry={users.reload} /> : !users.data.length ? (
         // The server list always has the signed-in admin, so an empty list means none reached this PC (offline, nothing synced yet).
@@ -370,7 +370,7 @@ function UsersSec() {
 
 function BackupSec() {
   return (
-    <Panel title="النسخ الاحتياطي" sub="نسخة يومية تلقائية على الخادم تُنسخ خارجه وتُحفظ 14 يومًا. التشغيل والاسترجاع من هنا مع مرحلة التشغيل على الخادم.">
+    <Panel title="النسخ الاحتياطي" hint="نسخة يومية تلقائية على الخادم تُنسخ خارجه وتُحفظ 14 يومًا. التشغيل والاسترجاع من هنا مع مرحلة التشغيل على الخادم.">
       <p className="hint-line">الحالة تظهر هنا بعد تركيب الخادم.</p>
     </Panel>
   );

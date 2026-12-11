@@ -37,13 +37,13 @@ export function StaffMoney() {
 
   return (
     <div className="bo">
-      <PageHead title="السلف والمصروفات والمديونيات" sub="اللي على كل موظف للمحل، وحركات الشهر: سلف ومديونيات وسداد ومصروفات وخصومات وحوافز."
+      <PageHead title="السلف والمصروفات والمديونيات" hint="اللي على كل موظف للمحل، وحركات الشهر: سلف ومديونيات وسداد ومصروفات وخصومات وحوافز."
         actions={<>
           <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="الشهر" style={{ width: 170 }} />
           <Button variant="primary" icon={<HandCoins />} disabled={!people.length} onClick={() => setD({})}>تسجيل حركة</Button>
         </>} />
       {!s.data ? <PageState loading={s.loading} error={s.error} onRetry={s.reload} /> : <div className="stack">
-        <Panel title="الموظفين" sub="«عليه» = السلف والمديونيات من الأول ناقص اللي سدّده." flush>
+        <Panel title="الموظفين" hint="«عليه» = السلف والمديونيات من الأول ناقص اللي سدّده." flush>
           {!people.length ? <EmptyState icon={<UsersRound />} title="مفيش موظفين" body={<>ضيف ملف لكل موظف من <Link to="/staff">الموظفين</Link>، وبعدها سجّل حركاته من هنا.</>} /> : <div className="table-wrap"><table className="table">
             <thead><tr><th>الاسم</th><th>الصفة</th><th className="num">سلف الشهر</th><th className="num">مديونيات الشهر</th><th className="num">سداد الشهر</th><th className="num">مصروفات الشهر</th><th className="num">خصومات الشهر</th><th className="num">حوافز الشهر</th><th className="num">عليه</th><th /></tr></thead>
             <tbody>{people.map((p) => (

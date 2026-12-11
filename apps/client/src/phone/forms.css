@@ -35,3 +35,27 @@
   /* Direct sale: the bottom bar carries the total, so the big total box goes */
   .ds-bar__due { display: none; }
 }
+@media screen and (max-width: 760px) {
+  /* Condition report: each system is one tappable row with its counts */
+  .checks .sys td { padding: 0; }
+  .sys__btn {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 16px; border: 0;
+    background: var(--surface-sunken); color: var(--text); font: inherit; text-align: start; cursor: pointer;
+  }
+  .sys__name { font-weight: 800; }
+  .sys__sum { display: flex; gap: 6px; flex-wrap: wrap; margin-inline-start: auto; font-size: var(--fs-sm); }
+  .sys__btn svg { flex: none; transition: transform var(--t-fast); }
+  .sys__btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .cond-side .doc-head__car { display: none; } /* the car is in the page head already */
+  /* Activity links reach the 44px touch size */
+  .table.act-list .act-link { min-height: 44px; }
+}
+@media screen and (max-width: 760px) {
+  /* A folded section's own toggle in its header (reports) */
+  .fold-link { display: inline-flex; align-items: center; gap: 4px; min-height: var(--touch); padding: 0 4px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+  .fold-link svg { width: 16px; height: 16px; transition: transform var(--t-fast); }
+  .fold-link[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .fin-card.panel--folded > .panel__head { border-bottom: 0; }
+  /* Customer file: a visit shows its numbers, state, complaint and amount; the line list is on the job page */
+  .visit__lines { display: none; }
+}

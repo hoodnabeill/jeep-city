@@ -107,7 +107,7 @@ export function StaffSalaries() {
 
   return (
     <div className="sal bo">
-      <PageHead title="المرتبات" sub="كشف مرتبات الشهر: الأساسي والحوافز والخصومات وخصم السلف، والصافي اللي بيخرج من الخزنة."
+      <PageHead title="المرتبات" hint="كشف مرتبات الشهر: الأساسي والحوافز والخصومات وخصم السلف، والصافي اللي بيخرج من الخزنة."
         actions={<>
           <Input type="month" className="sal__month" max={thisMonth} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="الشهر" />
           <Button icon={<FileSpreadsheet />} disabled={!r} onClick={() => r && downloadCsv(r, from, to)}>Excel</Button>

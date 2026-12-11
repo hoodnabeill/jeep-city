@@ -34,7 +34,7 @@ export function PartnersScreen() {
 
   return (
     <div className="bo">
-      <PageHead title="الشركاء" sub="صافي الربح الشهري ونصيب كل شريك، والمسحوبات والرصيد المستحق لكل شريك."
+      <PageHead title="الشركاء" hint="صافي الربح الشهري ونصيب كل شريك، والمسحوبات والرصيد المستحق لكل شريك."
         actions={<>
           <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="الشهر" style={{ width: 170 }} />
           <Button icon={<UsersRound />} onClick={() => setShares(rows.length ? rows.map((r) => ({ id: r.id, name: r.name, pct: String(r.shareBp / 100) })) : [{ name: "", pct: "50" }, { name: "", pct: "50" }])}>الشركاء والنسب</Button>
@@ -42,7 +42,7 @@ export function PartnersScreen() {
         </>} />
 
       {!s.data ? <PageState loading={s.loading} error={s.error} onRetry={s.reload} /> : <div className="stack">
-        <Panel title={`صافي ربح ${month}`} sub="من بيانات النظام الجديد فقط. بيانات بايت القديمة بلا تكلفة فلا تدخل في الربح.">
+        <Panel title={`صافي ربح ${month}`} hint="من بيانات النظام الجديد فقط. بيانات بايت القديمة بلا تكلفة فلا تدخل في الربح.">
           <div className="strip">
             <Cell label="المبيعات بدون ضريبة" pt={p!.newSalesPt - p!.taxPt} />
             <Cell label="تكلفة القطع المباعة" pt={-p!.cogsPt} />

@@ -38,9 +38,9 @@ export function PingsScreen() {
 
   return (
     <>
-      <PageHead title="تنبيه الشغالين" sub="ابعت لحد من الشغالين تنبيه يتكرر على موبايله أو جهازه لحد ما يعمل المطلوب، من غير ما تروح تقوله قدام الناس." />
+      <PageHead title="تنبيه الشغالين" hint="ابعت لحد من الشغالين تنبيه يتكرر على موبايله أو جهازه لحد ما يعمل المطلوب، من غير ما تروح تقوله قدام الناس." />
       {!q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : <div className="stack">
-        <Panel title="ابعت تنبيه" sub="اختار الشخص. التنبيه بيوصل جوه البرنامج على أي جهاز فاتح عليه، وعلى الموبايل كإشعار لو فعّل الإشعارات.">
+        <Panel title="ابعت تنبيه" hint="اختار الشخص. التنبيه بيوصل جوه البرنامج على أي جهاز فاتح عليه، وعلى الموبايل كإشعار لو فعّل الإشعارات.">
           <div className="ping-people">
             {(q.data?.people ?? []).filter((p) => p.id !== me).map((p) => {
               const devices = q.data?.pushDevices[p.id] ?? 0;

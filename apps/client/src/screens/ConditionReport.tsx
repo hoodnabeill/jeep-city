@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { firstName, toPt } from "@jc/core";
-import { Printer, Save, Wrench } from "lucide-react";
+import { ChevronDown, Printer, Save, Wrench } from "lucide-react";
 import { Badge, Button, Input, Money, Panel, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, useCan } from "../lib";
 import type { WorkOrder } from "../data/types";
-import { carName, CarPlate, WhatsAppButton } from "./common";
+import { carName, CarPlate, useIsPhone, WhatsAppButton } from "./common";
 
 export const CHECK_LABEL = { good: "ممتاز", watch: "يحتاج متابعة", urgent: "عاجل" } as const;
 export type CheckStatus = keyof typeof CHECK_LABEL;
@@ -23,6 +23,7 @@ export function ConditionReport({ id }: { id: string }) {
   const [checks, setChecks] = useState<CheckItem[] | null>(null);
   const [dirty, setDirty] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const phone = useIsPhone();
   useEffect(() => { if (cq.data && !dirty) setChecks(cq.data.items); }, [cq.data, dirty]);
   const wo = woq.data;
   if (!wo || !checks) return <PageState loading={woq.loading || cq.loading} error={woq.error ?? cq.error} onRetry={() => { woq.reload(); cq.reload(); }} />;
@@ -51,7 +52,7 @@ export function ConditionReport({ id }: { id: string }) {
           <table className="checks">
             <tbody>
               {systems.map((s) => (
-                <SystemRows key={s} system={s} checks={checks} set={set} />
+                <SystemRows key={s} system={s} checks={checks} set={set} phone={phone} />
               ))}
             </tbody>
           </table>
@@ -90,11 +91,26 @@ export function ConditionReport({ id }: { id: string }) {
   );
 }
 
-function SystemRows({ system, checks, set }: { system: string; checks: CheckItem[]; set: (i: number, p: Partial<CheckItem>) => void }) {
+/** On a phone each system folds to one row with its counts; a note box shows once a check needs follow-up or has a note. */
+function SystemRows({ system, checks, set, phone }: { system: string; checks: CheckItem[]; set: (i: number, p: Partial<CheckItem>) => void; phone: boolean }) {
+  const f = useFmt();
+  const [open, setOpen] = useState(false);
+  const mine = checks.filter((x) => x.system === system);
+  const n = (st: CheckStatus) => mine.filter((x) => x.status === st).length;
   return (
     <>
-      <tr className="sys"><td colSpan={3}>{system}</td></tr>
-      {checks.map((x, i) => x.system !== system ? null : (
+      <tr className="sys"><td colSpan={3}>{phone ? (
+        <button type="button" className="sys__btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="sys__name">{system}</span>
+          <span className="sys__sum">
+            {n("urgent") > 0 && <Badge tone="bad">{f.n(n("urgent"))} عاجل</Badge>}
+            {n("watch") > 0 && <Badge tone="warn">{f.n(n("watch"))} متابعة</Badge>}
+            {!n("urgent") && !n("watch") && <span className="muted">كله ممتاز ({f.n(mine.length)})</span>}
+          </span>
+          <ChevronDown aria-hidden />
+        </button>
+      ) : system}</td></tr>
+      {(!phone || open) && checks.map((x, i) => x.system !== system ? null : (
         <tr key={x.id ?? `${x.system}-${x.item}`}>
           <td style={{ width: 200, fontWeight: 600 }}>{x.item}</td>
           <td style={{ width: 320 }}>
@@ -106,7 +122,7 @@ function SystemRows({ system, checks, set }: { system: string; checks: CheckItem
           </td>
           <td>
             <div className="stack" style={{ gap: 6 }}>
-              <Input size="sm" value={x.note ?? ""} placeholder="ملاحظة" aria-label={`ملاحظة ${x.item}`} onChange={(e) => set(i, { note: e.target.value || null })} />
+              {(!phone || x.status !== "good" || x.note) && <Input size="sm" value={x.note ?? ""} placeholder="ملاحظة" aria-label={`ملاحظة ${x.item}`} onChange={(e) => set(i, { note: e.target.value || null })} />}
               {x.status !== "good" && (
                 <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
                   <Input size="sm" value={x.recommendedText ?? ""} placeholder="العمل المقترح" aria-label={`العمل المقترح ${x.item}`} onChange={(e) => set(i, { recommendedText: e.target.value || null })} />

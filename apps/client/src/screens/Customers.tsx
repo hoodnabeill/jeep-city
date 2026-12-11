@@ -138,6 +138,8 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const [moveQ, setMoveQ] = useState("");
   const [moveTo, setMoveTo] = useState<Customer | null>(null);
   const moveHits = useApi<{ rows: Customer[] }>(moveOpen && moveQ.trim().length >= 2 ? `/customers?${qs({ q: moveQ.trim(), limit: 8 })}` : null);
+  const visits = usePhoneSlice(hist.data?.visits ?? [], activeCar ?? "", 5); // a phone shows the last 5 visits, then «عرض المزيد»
+  const ledgerRows = usePhoneSlice(ledger.data ?? [], customerId ?? "", 10);
   if (!c) return <PageState loading={cq.loading || hist0.loading} error={cq.error ?? hist0.error} onRetry={cq.reload} />;
   const h = hist.data;
   const car = h?.vehicle;
@@ -177,7 +179,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         <div className="grid-main-side">
           <Panel title="سجل الزيارات والصيانة" icon={<HistoryIcon />}>
             <ol className="timeline">
-              {h!.visits.map(({ workOrder: w, lines, statement }) => (
+              {visits.rows.map(({ workOrder: w, lines, statement }) => (
                 <li key={w.id} className="visit">
                   <div className="visit__date"><b>{f.date(w.enteredAt)}</b>{w.odometerIn != null && <span className="num" style={{ textAlign: "right" }}>{f.n(w.odometerIn)} كم</span>}</div>
                   <div className="visit__body">
@@ -195,6 +197,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
               ))}
               {!h!.visits.length && <li className="hint-line">لا توجد زيارات لهذه السيارة بعد.</li>}
             </ol>
+            {visits.more}
           </Panel>
           <aside className="stack sticky-side">
             <Panel title="ملف السيارة" raised actions={<>
@@ -240,15 +243,16 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
 
       {seeBalance && !!ledger.data?.length && (
         <Panel title="كشف حساب العميل" flush>
-          <table className="table table--compact table--ledger">
+          <table className="table table--compact table--ledger cust-ledger">
             <thead><tr><th>التاريخ</th><th>الحركة</th><th className="num">المبلغ</th><th className="num">الرصيد</th></tr></thead>
             <tbody>
-              {ledger.data.map((r, i) => (
+              {ledgerRows.rows.map((r, i) => (
                 <tr key={i}><td><When iso={r.at} /></td><td>{{ statement: "بيان", payment: "دفعة", debt_payment: "تحصيل مديونية", refund: "رد مبلغ", statement_edit: "تعديل بيان", statement_cancel: "إلغاء بيان", sales_return: "مرتجع", opening: "رصيد افتتاحي", merge_in: "منقول من ملف مدموج", merge_out: "اتنقل لملف تاني (دمج)" }[r.kind] ?? r.kind}</td>
                   <td className="num"><Money pt={r.amountPt} cur={false} /></td><td className="num" style={{ fontWeight: 700 }}><Money pt={r.balancePt} cur={false} /></td></tr>
               ))}
             </tbody>
           </table>
+          {ledgerRows.more}
         </Panel>
       )}
 

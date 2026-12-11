@@ -77,7 +77,7 @@ export function StockCounts() {
   const { saving, submit } = useSubmitOnce();
   return (
     <div className="bo">
-      <PageHead title="الجرد" sub="اعمل جرد للمخزن كله أو لمجموعة أو لرف: امسح الملصقات أو اكتب العدد، والإدارة تعتمد الفروق."
+      <PageHead title="الجرد" hint="اعمل جرد للمخزن كله أو لمجموعة أو لرف: امسح الملصقات أو اكتب العدد، والإدارة تعتمد الفروق."
         actions={<Button variant="primary" icon={<Plus />} onClick={() => setStart({ scope: "free", value: "", note: `جرد ${f.date(cairoDay())}`, named: false })}>جرد جديد</Button>} />
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
       {list.data && !list.data.length && <EmptyState icon={<ClipboardCheck />} title="مفيش جرد لسه" body="ابدأ بجرد رف واحد: «جرد جديد» واختار الرف." />}

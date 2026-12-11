@@ -99,7 +99,7 @@ export function StaffEmployees() {
   const rows = q.data ?? [];
   return (
     <div className="bo">
-      <PageHead title="الموظفين" sub="ملف لكل واحد بيشتغل في المحل: المرتب الأساسي، اللي عليه، والمرتبات اللي اتقبضت."
+      <PageHead title="الموظفين" hint="ملف لكل واحد بيشتغل في المحل: المرتب الأساسي، اللي عليه، والمرتبات اللي اتقبضت."
         actions={<Button variant="primary" icon={<UserPlus />} onClick={() => setAdding(true)}>إضافة موظف</Button>} />
       {!q.data ? <PageState loading={q.loading} error={q.error} onRetry={q.reload} /> : (
         <Panel flush footer={<div className="row" style={{ justifyContent: "space-between" }}>
@@ -174,7 +174,7 @@ export function EmployeeFile({ id }: { id: string }) {
           </div>
         </div>
 
-        <Panel title="كشف حساب المديونية" sub="السلف والمديونيات بتزوّد اللي عليه، والسداد بيقلّله." flush>
+        <Panel title="كشف حساب المديونية" hint="السلف والمديونيات بتزوّد اللي عليه، والسداد بيقلّله." flush>
           {!e.ledger.length ? <EmptyState icon={<NotebookTabs />} title="مفيش سلف ولا مديونيات" /> : (
             <div className="table-wrap"><table className="table table--compact table--ledger">
               <thead><tr><th>التاريخ</th><th>النوع</th><th>ملاحظة</th><th className="num">المبلغ</th><th className="num">الرصيد</th><th>مين وافق</th><th>اتدفعت إزاي</th><th>منين</th></tr></thead>
