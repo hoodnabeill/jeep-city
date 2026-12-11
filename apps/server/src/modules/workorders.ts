@@ -31,14 +31,19 @@ const Header = z.object({
   estimatePt: int.nonnegative().nullable().optional(), technicianIds: z.array(z.uuid()).max(10).optional(),
   receptionUserId: z.uuid().optional(),
 });
+/** A car never reads more than this; more than ODO_JUMP since the last visit is almost always a typo, so it asks first. */
+export const ODO_MAX = 2_000_000, ODO_JUMP = 100_000;
+
 export const CreateWO = Header.extend({
   id: z.uuid(),
   number: int.positive().optional(), // from this device's reserved block (D-15)
   vehicleId: z.uuid(),
   receptionUserId: z.uuid().optional(),
   enteredAt: z.iso.datetime().optional(),
-  odometerIn: int.nonnegative({ message: "اكتب قراءة العداد الحالية." }),
+  odometerIn: int.nonnegative({ message: "اكتب قراءة العداد الحالية." }).max(ODO_MAX, { message: "رقم العداد كبير جدًا. راجع الرقم." }),
   odometerReason: z.string().trim().max(300).optional(),
+  /** The person saw the "big jump" warning and said the number is right. */
+  odometerConfirm: z.boolean().optional(),
   marks: z.array(z.object({ x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000), kind: z.enum(["scratch", "dent", "damage"]), note: z.string().max(300).default("") })).max(40).optional(),
   signatureFileId: z.uuid().optional(),
 });
@@ -64,6 +69,8 @@ export async function createWorkOrder(db: Db, actor: Actor, raw: unknown) {
       if (!can(actor, "odometer.lowerThanPrevious")) throw new AppError(409, "odometer_lower", deniedMessage("odometer.lowerThanPrevious"), { previousKm: prev });
       if (!w.odometerReason) throw new AppError(422, "reason_required", `القراءة أقل من آخر قراءة (${prev} كم). اكتب السبب، مثل تغيير العداد.`);
     }
+    if (prev !== null && w.odometerIn - prev > ODO_JUMP && !w.odometerConfirm)
+      throw new AppError(422, "odometer_jump", `العداد زاد ${(w.odometerIn - prev).toLocaleString("en")} كم من آخر زيارة. اتأكد من الرقم.`, { previousKm: prev, differenceKm: w.odometerIn - prev });
     let number = w.number;
     if (number) {
       const deviceId = actor.deviceId ?? "";
@@ -170,6 +177,23 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
       if (technicianIds || (p.receptionUserId && p.receptionUserId !== wo.receptionUserId))
         await audit(tx, actor, "workOrder.staff", "work_order", id, { receptionUserId: wo.receptionUserId }, { receptionUserId: p.receptionUserId ?? wo.receptionUserId, technicianIds });
       if (p.status && p.status !== wo.status) await audit(tx, actor, "workOrder.status", "work_order", id, { status: wo.status }, { status: p.status });
+    });
+    return loadWorkOrder(db, actor, id);
+  });
+
+  /** Correct a wrong odometer reading on a job (Admin, with a reason): the job and the car's reading both change. */
+  app.patch("/work-orders/:id/odometer", { preHandler: [auth, requirePerm("odometer.lowerThanPrevious")] }, async (req) => {
+    const { id } = Id.parse(req.params);
+    const b = z.object({ km: int.nonnegative().max(ODO_MAX, { message: "رقم العداد كبير جدًا. راجع الرقم." }), reason: z.string().trim().min(3, "اكتب سبب التصحيح.").max(300) }).parse(req.body);
+    const actor = actorOf(req);
+    await db.transaction(async (tx) => {
+      const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, id)).for("update");
+      if (!wo) throw notFound("أمر الشغل");
+      await tx.update(workOrders).set({ odometerIn: b.km, updatedAt: new Date() }).where(eq(workOrders.id, id));
+      const [r] = await tx.select().from(odometerReadings).where(eq(odometerReadings.workOrderId, id));
+      if (r) await tx.update(odometerReadings).set({ km: b.km, overrideReason: b.reason, updatedAt: new Date() }).where(eq(odometerReadings.id, r.id));
+      else if (wo.vehicleId) await tx.insert(odometerReadings).values({ id: uuidv7(), vehicleId: wo.vehicleId, km: b.km, readAt: wo.enteredAt, workOrderId: id, overrideReason: b.reason, createdBy: actor.id });
+      await audit(tx, actor, "odometer.fix", "work_order", id, { km: wo.odometerIn }, { km: b.km, reason: b.reason });
     });
     return loadWorkOrder(db, actor, id);
   });

@@ -41,6 +41,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const billPrice = seesBillPrice(useSession().user);
   const canFreeLabor = useCan("labor.free"), canPrice = useCan("item.manage");
   const [del, setDel] = useState<string | null>(null);
+  const canFixOdo = useCan("odometer.lowerThanPrevious");
+  const [odoFix, setOdoFix] = useState<{ km: string; reason: string } | null>(null);
   const [rem, setRem] = useState({ dueDate: "", dueKm: "", note: "" });
   const [approval, setApproval] = useState({ newPt: "", by: "", method: "phone" as "phone" | "whatsapp" | "in_person" });
   const vat = useSetting<Vat>("vat", NO_VAT);
@@ -234,7 +236,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
               <div><dt>الفنيين</dt><dd>{wo.technicians.map((x) => x.name).join("، ") || <span className="subtle">لم يُحدد</span>}</dd></div>
               <div><dt>الدخول</dt><dd><When iso={wo.enteredAt} /></dd></div>
               <div><dt>التسليم المتوقع</dt><dd>{wo.expectedAt ? <When iso={wo.expectedAt} /> : <span className="subtle">—</span>}</dd></div>
-              <div><dt>عداد الدخول</dt><dd className="num">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} كم` : "—"}</dd></div>
+              <div><dt>عداد الدخول</dt><dd><span className="num">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} كم` : "—"}</span>{canFixOdo && <button type="button" className="link" onClick={() => setOdoFix({ km: wo.odometerIn != null ? String(wo.odometerIn) : "", reason: "" })}>تصحيح</button>}</dd></div>
               <div><dt>منذ آخر زيارة</dt><dd>{wo.previousOdometer && wo.odometerIn != null ? <span className="num" style={{ color: "var(--ok)" }}>+{f.n(wo.odometerIn - wo.previousOdometer.km)} كم</span> : "أول زيارة"}</dd></div>
             </dl>
             <WhatsAppButton phone={c.whatsapp ?? c.mobile} label={`محادثة واتساب مع ${firstName(c.name)}`} size="md" />
@@ -243,6 +245,16 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </aside>
       </div>
 
+      <Dialog open={!!odoFix} onClose={() => setOdoFix(null)} title="تصحيح قراءة العداد"
+        footer={<><Button onClick={() => setOdoFix(null)}>رجوع</Button><Button variant="primary" disabled={!odoFix?.km || (odoFix?.reason.trim().length ?? 0) < 3} onClick={async () => {
+          const r = await run(() => api(`/work-orders/${id}/odometer`, { method: "PATCH", body: { km: Number(odoFix!.km.replace(/[^\d]/g, "")), reason: odoFix!.reason.trim() } }), "اتصحح العداد.");
+          if (r) setOdoFix(null);
+        }}>حفظ</Button></>}>
+        {odoFix && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
+          <Field label="القراءة الصحيحة (كم)" required><Input num inputMode="numeric" value={odoFix.km} onChange={(e) => setOdoFix({ ...odoFix, km: e.target.value })} /></Field>
+          <Field label="سبب التصحيح" required><Input value={odoFix.reason} onChange={(e) => setOdoFix({ ...odoFix, reason: e.target.value })} placeholder="مثال: غلطة في الكتابة" /></Field>
+        </div>}
+      </Dialog>
       <Dialog open={del !== null} onClose={() => setDel(null)} title={`مسح أمر الشغل ${f.s(wo.number)}`}
         footer={<><Button onClick={() => setDel(null)}>رجوع</Button><Button variant="danger" icon={<Trash2 />} disabled={(del ?? "").trim().length < 3} onClick={async () => {
           const r = await run(() => api(`/work-orders/${id}`, { method: "DELETE", body: { reason: del!.trim() } }), "اتمسح أمر الشغل ورجعت القطع للمخزن.");

@@ -84,6 +84,9 @@ export function Intake() {
   const visits = history.data?.visits.length ?? 0;
   const odoNum = Number(odo.replace(/[^\d]/g, ""));
   const lower = prev !== undefined && !!odo && odoNum < prev;
+  // Same limits as the server: a jump of more than 100,000 km asks "is this right?" first.
+  const jump = prev !== undefined && !!odo && odoNum - prev > 100_000;
+  const [jumpOk, setJumpOk] = useState(false);
   const set = (k: keyof typeof nc) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setNc({ ...nc, [k]: e.target.value }); setNcErr({ ...ncErr, [k]: "" }); };
 
   const submit = async (print: boolean) => {
@@ -101,6 +104,8 @@ export function Intake() {
     if (!odo) { setOdoErr("اكتب قراءة العداد الحالية. لا يمكن فتح أمر شغل بدونها."); ok = false; }
     else if (lower && !canLowerOdo) { setOdoErr(`القراءة أقل من آخر قراءة (${f.n(prev!)} كم). لو العداد اتغير، اطلب من الإدارة تكمل مع ذكر السبب.`); ok = false; }
     else if (lower && !odoReason.trim()) { setOdoErr("اكتب سبب القراءة الأقل (مثال: تغيير العداد)."); ok = false; }
+    else if (odoNum > 2_000_000) { setOdoErr("رقم العداد كبير جدًا. راجع الرقم."); ok = false; }
+    else if (jump && !jumpOk) { setOdoErr(`العداد زاد ${f.n(odoNum - prev!)} كم من آخر زيارة. اتأكد من الرقم، ولو صح علّم «الرقم صحيح».`); ok = false; }
     if (!complaint.trim()) { setComplaintErr("اكتب شكوى العميل أو المطلوب عمله."); ok = false; }
     if (!ok) { odoRef.current?.focus(); return; }
     setBusy(true);
@@ -116,7 +121,7 @@ export function Intake() {
       const [y, m, d] = expDate.replace(/[٠-٩]/g, (x) => String("٠١٢٣٤٥٦٧٨٩".indexOf(x))).split(/[/-]/).map(Number);
       const expected = y && m && d ? new Date(y, m - 1, d, Number(expHour)).toISOString() : null;
       const wo = await api<{ id: string; number: number }>("/work-orders", { method: "POST", body: {
-        id: uuidv7(), vehicleId, odometerIn: odoNum, odometerReason: lower ? odoReason : undefined, type, complaint, receptionUserId: engineerId,
+        id: uuidv7(), vehicleId, odometerIn: odoNum, odometerReason: lower ? odoReason : undefined, odometerConfirm: jump && jumpOk ? true : undefined, type, complaint, receptionUserId: engineerId,
         repairType, booking, expectedAt: expected, technicianIds: techs, comeback, fuelLevel: fuel, belongings: bel,
         estimatePt: estimate ? toPt(estimate) : null,
         marks: marks.map((mk) => ({ x: Math.round(mk.x * 10), y: Math.round(mk.y * 10), kind: mk.kind, note: mk.note })),
@@ -217,6 +222,7 @@ export function Intake() {
                 <div><span className="odo__label">الفرق منذ آخر زيارة</span><span className={`odo__val ${lower ? "" : "diff"}`} style={lower ? { color: "var(--bad)" } : undefined}>{odo && prev !== undefined ? `${lower ? "−" : "+"}${f.n(Math.abs(odoNum - prev))}` : "—"}</span></div>
               </div>
               {odoErr && <p className="field__error" role="alert" style={{ marginTop: 8 }}>{odoErr}</p>}
+              {jump && <label className="row" style={{ marginTop: 10, gap: 8, color: "var(--warn)" }}><input type="checkbox" checked={jumpOk} onChange={(e) => { setJumpOk(e.target.checked); setOdoErr(""); }} /><TriangleAlert size={16} />زيادة كبيرة عن آخر زيارة ({f.n(odoNum - prev!)} كم). الرقم صحيح</label>}
               {lower && canLowerOdo && <div style={{ marginTop: 10 }}><p className="field__error" style={{ color: "var(--warn)" }}><TriangleAlert />القراءة أقل من السابقة. كإدارة تقدر تكمل مع ذكر السبب.</p><Input value={odoReason} onChange={(e) => { setOdoReason(e.target.value); setOdoErr(""); }} placeholder="السبب، مثل: تغيير العداد" aria-label="سبب القراءة الأقل" /></div>}
             </div>
           </Panel>
