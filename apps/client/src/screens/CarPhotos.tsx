@@ -8,7 +8,7 @@ type Photo = { id: string; at: string; note: string | null; by: string | null };
 
 /** Photos never change once taken, so each one is downloaded once per session. */
 const cache = new Map<string, string>();
-function usePhoto(id: string) {
+export function usePhoto(id: string) {
   const [src, setSrc] = useState(cache.get(id) ?? null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -21,7 +21,7 @@ function usePhoto(id: string) {
 }
 
 /** Phone photos are 4000px; about 1600px is plenty to show damage and keeps uploads quick on the shop Wi-Fi. */
-async function shrink(file: File): Promise<string> {
+export async function shrink(file: File): Promise<string> {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");

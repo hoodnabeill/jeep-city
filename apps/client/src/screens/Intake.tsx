@@ -148,7 +148,7 @@ export function Intake() {
       writeMem(user?.id, "intake", undefined);
       ids.current = { c: uuidv7(), v: uuidv7(), w: uuidv7() }; over.current = {};
       toast(<>تم فتح أمر الشغل <b className="num">{f.s(wo.number)}</b>.</>);
-      go(print ? `/print/job-card/${wo.id}` : `/work-orders/${wo.id}`);
+      go(print ? `/print/job-card/${wo.id}` : type === "condition" ? `/condition/${wo.id}` : `/work-orders/${wo.id}`);
     } catch (e) {
       if (e instanceof ApiError && ["mobile_exists", "plate_exists", "car_in_shop"].includes(e.code)) setAsk({ code: e.code, message: e.message, details: (e.details ?? {}) as Record<string, unknown> });
       else toast(e instanceof ApiError ? e.message : "تعذر فتح أمر الشغل.", "bad");

@@ -1,0 +1,4 @@
+ALTER TYPE "public"."check_status" ADD VALUE 'unchecked';--> statement-breakpoint
+ALTER TABLE "condition_items" ADD COLUMN "photo_id" uuid;--> statement-breakpoint
+ALTER TABLE "condition_reports" ADD COLUMN "summary" text;--> statement-breakpoint
+UPDATE "settings" SET "value" = "value" || '[{"system":"الجسم والدهان","item":"السقف"},{"system":"الجسم والدهان","item":"الكابوت"},{"system":"الجسم والدهان","item":"الرفارف الأمامية"},{"system":"الجسم والدهان","item":"الأبواب"},{"system":"الجسم والدهان","item":"الرفارف الخلفية"},{"system":"الجسم والدهان","item":"الشنطة"},{"system":"الجسم والدهان","item":"الزجاج"},{"system":"العداد والأوراق","item":"الكيلومتر مطابق"},{"system":"العداد والأوراق","item":"رقم الشاسيه مطابق"}]'::jsonb, "updated_at" = now() WHERE "key" = 'condition.checklist' AND NOT ("value" @> '[{"system":"الجسم والدهان"}]'::jsonb);

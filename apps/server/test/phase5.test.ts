@@ -122,6 +122,23 @@ describe("condition report", () => {
     const w = (await call("GET", `/work-orders/${wo.id}`, t.adminToken)).json();
     expect(w.lines.map((l: { name: string }) => l.name)).toContain("تغيير جوان غطاء البلوف");
   });
+
+  it("starts unchecked, keeps the diagnosis, adds and removes findings off the checklist", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const fresh = (await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json();
+    expect(fresh.items.every((x: { status: string }) => x.status === "unchecked")).toBe(true);
+    const extra = { system: "ملاحظات إضافية", item: "صوت خبط من الأمام", status: "urgent", note: "عند المطبات" };
+    const body = { summary: "العربية فيها صوت خبط أمامي، والفرامل محتاجة تيل.", items: [...fresh.items.slice(0, 3).map((x: object) => ({ ...x, status: "good" })), extra] };
+    expect((await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, body)).statusCode).toBe(200);
+    const saved = (await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json();
+    expect(saved.summary).toBe(body.summary);
+    expect(saved.items).toHaveLength(4);
+    expect(saved.items[3]).toMatchObject({ item: "صوت خبط من الأمام", status: "urgent" });
+    // the engineer removes the extra finding: it goes
+    const back = saved.items.slice(0, 3);
+    expect((await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, { summary: saved.summary, items: back })).statusCode).toBe(200);
+    expect((await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json().items).toHaveLength(3);
+  });
 });
 
 describe("customer signature", () => {

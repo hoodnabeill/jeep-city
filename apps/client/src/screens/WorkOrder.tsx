@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  ArrowRight, BellRing, CircleCheck, ClipboardCheck, EyeOff, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
+  ArrowRight, BellRing, ChevronLeft, CircleCheck, ClipboardCheck, Stethoscope, EyeOff, FileSignature, Fuel, Hammer, MessageCircle, MoreHorizontal, Plus, Printer, ReceiptText, Trash2, Wrench, PackagePlus,
 } from "lucide-react";
 import { Badge, Button, Chip, DL, Dialog, Field, Input, Menu, Money, Panel, Segmented, Select, Tabs, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { PageState } from "../shell/Shell";
@@ -11,6 +11,8 @@ import type { CatalogHit, Line, Package, Technician, User, WorkOrder, WOStatus }
 import { ItemPicker, JobCard, jobsOf, NO_VAT, totalsOf, type Vat } from "./lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "./CarDiagram";
 import { CarPhotos } from "./CarPhotos";
+import type { Condition } from "./ConditionReport";
+import "../diagnosis.css";
 import { CostDialog, paidWay, type CostRow } from "./ShopCosts";
 import { carName, CarPlate, CopyButton, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
 import { fillTemplate, firstName, seesBillPrice, toPt, whatsappLink } from "@jc/core";
@@ -31,6 +33,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const [approveOpen, setApproveOpen] = useState(false);
   // Empty order only: the add field starts a job by name, or issues a part first (a loose job).
   const [firstAdd, setFirstAdd] = useState<"labor" | "parts">("labor");
+  const cond = useApi<Condition>(`/work-orders/${id}/condition`);
+  const [addWork, setAddWork] = useState(false); // a check-up visit: the parts and labor box opens on request
   const [waOpen, setWaOpen] = useState(false);
   const templates = useWaTemplates().filter((t) => t.id !== "reminder");
   const [remOpen, setRemOpen] = useState(false);
@@ -62,6 +66,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const car = carName(v);
   const technicians = (techs.data ?? []).filter((x) => x.active);
   const jobs = jobsOf(wo.lines);
+  /** a check-up visit with no work on it yet: the inspection is the job, no parts or money in the way */
+  const checkup = wo.type === "condition" && !wo.lines.length;
   const laborJobs = jobs.filter((j) => j.labor).length;
   const doneJobs = jobs.filter((j) => j.labor?.finishedAt).length;
 
@@ -111,9 +117,11 @@ export function WorkOrderScreen({ id }: { id: string }) {
           <div className="wo-bar__actions">
             {wo.statement
               ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/${wo.statement!.id}`)}>فتح البيان {f.s(wo.statement.number)}</Button>
+              : wo.type === "condition" ? <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>تقرير الحالة</Button>
               : wo.type === "repair" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
             <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
               { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
+              ...(wo.type !== "condition" ? [{ label: "تقرير الحالة (فحص العربية)", icon: <Stethoscope />, onSelect: () => go(`/condition/${wo.id}`) }] : []),
               ...(billPrice && !hidden ? [{ label: "اطبع بيان مبدئي", icon: <ReceiptText />, onSelect: () => go(`/print/draft-statement/${wo.id}`) }] : []),
               { label: "رسالة واتساب", icon: <MessageCircle />, onSelect: () => setWaOpen(true) },
               ...(wo.vehicle ? [{ label: "تذكير صيانة", icon: <BellRing />, onSelect: () => setRemOpen(true) }] : []),
@@ -127,7 +135,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
       <div className="grid-main-side">
         <div className="stack">
           <Tabs label="أقسام أمر الشغل" value={tab} onChange={setTab} items={[
-            { value: "work", label: "المصنعيات وقطع الغيار", icon: <Wrench size={17} />, count: wo.lines.length },
+            { value: "work", label: checkup ? "الفحص" : "المصنعيات وقطع الغيار", icon: checkup ? <Stethoscope size={17} /> : <Wrench size={17} />, count: checkup ? undefined : wo.lines.length },
             { value: "intake", label: "الاستلام", icon: <ClipboardCheck size={17} /> },
             { value: "approvals", label: "موافقات التكلفة", icon: <FileSignature size={17} />, count: wo.approvals.length },
             { value: "notes", label: "الملاحظات", icon: <Hammer size={17} /> },
@@ -135,8 +143,12 @@ export function WorkOrderScreen({ id }: { id: string }) {
 
           {tab === "work" && (
             <>
+              {(wo.type === "condition" || cond.data?.saved) && <ConditionCard woId={wo.id} c={cond.data} main={wo.type === "condition"} />}
+              {wo.type === "condition" && !wo.lines.length && !addWork && editable && (
+                <button type="button" className="dx-addwork" onClick={() => setAddWork(true)}><Plus aria-hidden /><span><b>العميل وافق على إصلاح؟</b><br />أضف مصنعيات وقطع غيار على نفس الأمر.</span></button>
+              )}
               {hidden && <div className="lock-note"><EyeOff /><div>الأسعار القديمة مخفية لحسابك.</div></div>}
-              <Panel title="العمليات" icon={<Wrench />} flush className={`wo-jobs${jobs.length ? "" : " wo-jobs--empty"}`}
+              {(wo.type !== "condition" || wo.lines.length > 0 || addWork || !editable) && <Panel title="العمليات" icon={<Wrench />} flush className={`wo-jobs${jobs.length ? "" : " wo-jobs--empty"}`}
                 hint={editable ? "صرف القطعة يخصم من المخزن فورًا، وحذف البند يرجع الكمية للمخزن." : undefined}
                 actions={laborJobs > 0 && <span className="wo-jobs__done">انتهى <b className="num">{f.n(doneJobs)}</b> من <b className="num">{f.n(laborJobs)}</b></span>}>
                 <div className="jobs">
@@ -162,7 +174,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
                         {pkgs.data?.map((pk) => <Button key={pk.id} size="sm" icon={<PackagePlus />} onClick={() => run(() => api(`/work-orders/${id}/packages/${pk.id}`, { method: "POST" }), <>أُضيف «{pk.name}».</>)}>{pk.name}</Button>)}
                       </div>)}
                   </div>)}
-              </Panel>
+              </Panel>}
               {!editable && (wo.status === "delivered" && !wo.statement
                 ? <div className="lock-note" style={{ background: "var(--warn-bg)", color: "var(--warn)", borderColor: "transparent" }}><b>البيان محفوظ على هذا الجهاز وبانتظار الرفع ليأخذ رقمه.</b></div>
                 : <p className="hint-line">أمر الشغل مقفول. أي تعديل بعد التسليم يكون على البيان من الإدارة.</p>)}
@@ -213,7 +225,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
 
         <aside className="sticky-side stack">
-          {!hidden && <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}${sumOpen ? " wo-sum--open" : ""}`}>
+          {!hidden && !checkup && <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}${sumOpen ? " wo-sum--open" : ""}`}>
             <div className="totals__due">
               <div className="totals__due-label"><span>الإجمالي حتى الآن</span><span>قبل الخصم</span>
                 <button type="button" className="link phone-only wo-sum__toggle" aria-expanded={sumOpen} onClick={() => setSumOpen(!sumOpen)}>{sumOpen ? "إخفاء التفاصيل" : "التفاصيل"}</button></div>
@@ -249,6 +261,11 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </aside>
       </div>
 
+      {checkup && !addWork && (
+        <div className="wo-paybar phone-only">
+          <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>{cond.data?.saved ? "افتح تقرير الحالة" : "ابدأ الفحص"}</Button>
+        </div>
+      )}
       {(wo.statement || (wo.type === "repair" && editable && wo.lines.length > 0)) && (
         <div className="wo-paybar phone-only">
           {!hidden && !wo.statement && <span className="wo-paybar__sum"><span>الإجمالي</span><Money pt={t.amountDuePt} /></span>}
@@ -389,5 +406,29 @@ function OutsideCosts({ wo }: { wo: WorkOrder }) {
       </table></div>}
       {adding && <CostDialog outside workOrder={{ id: wo.id, number: wo.number }} onClose={() => setAdding(false)} />}
     </Panel>
+  );
+}
+
+/** The condition report on the job: how far the check is and what it found, one tap to open it. */
+function ConditionCard({ woId, c, main }: { woId: string; c: Condition | null | undefined; main: boolean }) {
+  const f = useFmt();
+  const items = c?.items ?? [];
+  const done = items.filter((x) => x.status !== "unchecked").length;
+  const n = (s: string) => items.filter((x) => x.status === s).length;
+  const top = items.filter((x) => x.status === "urgent" || x.status === "watch").sort((a, b) => (a.status === "urgent" ? -1 : 0) - (b.status === "urgent" ? -1 : 0)).slice(0, 3);
+  return (
+    <button type="button" className={`dx-card${main ? " is-main" : ""}`} onClick={() => go(`/condition/${woId}`)}>
+      <span className="dx-card__icon"><Stethoscope aria-hidden /></span>
+      <span className="dx-card__body">
+        <b>تقرير الحالة</b>
+        <span className="dx-card__meta">
+          {!c ? "…" : !c.saved ? "لسه ما اتفحصتش. افتح التقرير وابدأ الفحص." : <>اتفحص <span className="num">{f.n(done)}</span> من <span className="num">{f.n(items.length)}</span>
+            {n("urgent") > 0 && <> · <span className="dx-card__bad">{f.n(n("urgent"))} عاجل</span></>}
+            {n("watch") > 0 && <> · <span className="dx-card__warn">{f.n(n("watch"))} متابعة</span></>}</>}
+        </span>
+        {top.length > 0 && <span className="dx-card__top">{top.map((x) => x.item).join("، ")}</span>}
+      </span>
+      <span className="dx-card__go">{c?.saved ? "افتح" : "ابدأ الفحص"}<ChevronLeft aria-hidden /></span>
+    </button>
   );
 }

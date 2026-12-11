@@ -11,7 +11,8 @@ import { amountInWords, seesBillPrice, seesShelfPrice } from "@jc/core";
 import { queryParam, useSession } from "../lib";
 import { NO_VAT, totalsOf, type Vat } from "../screens/lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
-import { CHECK_LABEL, type Condition } from "../screens/ConditionReport";
+import { CHECK_LABEL, EXTRA, type Condition } from "../screens/ConditionReport";
+import { usePhoto } from "../screens/CarPhotos";
 import { ReportTable, useCell, type ReportData } from "../screens/Reports";
 import { countReport, scopeText, type Count } from "../screens/Counts";
 import { QrLabel, savedLabels, useLabelSize } from "../screens/Labels";
@@ -24,7 +25,7 @@ function useShop(): Shop | null {
   const s = useApi<Record<string, unknown>>("/settings").data;
   if (!s) return null;
   const phones = Array.isArray(s["shop.phones"]) ? (s["shop.phones"] as string[]).join(" · ") : String(s["shop.phones"] ?? "");
-  return { nameAr: String(s["shop.nameAr"] ?? ""), address: String(s["shop.address"] ?? ""), phones: phones || "يُضاف من الإعدادات", ack: String(s["print.ack"] ?? ""), terms: String(s["print.jobCardTerms"] ?? "") };
+  return { nameAr: String(s["shop.nameAr"] ?? ""), address: String(s["shop.address"] ?? ""), phones, ack: String(s["print.ack"] ?? ""), terms: String(s["print.jobCardTerms"] ?? "") };
 }
 
 /**
@@ -139,7 +140,7 @@ function DocHeader({ shop, title, no, noLabel, en }: { shop: Shop; title: string
       <div className="p-head__shop">
         <b>{shop.nameAr}</b>
         <span>{shop.address}</span>
-        <span>تليفون: {shop.phones}</span>
+        {shop.phones && <span>تليفون: {shop.phones}</span>}
       </div>
       <div className="p-head__title">
         <h1>{title}{en && <span className="lat">{en}</span>}</h1>
@@ -450,11 +451,18 @@ export function PrintCondition({ id }: { id: string }) {
   if (!cq.data.saved) return <div className="print-stage"><PageState loading={false} error={{ message: "احفظ تقرير الحالة أولًا ثم اطبعه." }} /></div>;
   const v = wo.vehicle, c = wo.customer;
   const report = cq.data.items;
-  const systems = [...new Set(report.map((x) => x.system))];
-  const recs = report.filter((x) => x.status !== "good" && x.recommendedText);
+  const rank = { urgent: 0, watch: 1, good: 2, unchecked: 3 } as const;
+  // what needs work first, urgent before watch; the findings written by hand keep their order
+  const issues = report.map((x, i) => ({ x, i })).filter(({ x }) => x.status === "urgent" || x.status === "watch").sort((a, b) => rank[a.x.status] - rank[b.x.status] || a.i - b.i).map(({ x }) => x);
+  const good = report.filter((x) => x.status === "good");
+  const goodSystems = [...new Set(good.map((x) => x.system))];
+  const recs = issues.filter((x) => x.recommendedText);
+  const photos = issues.filter((x) => x.photoId);
   const n = (s: string) => report.filter((x) => x.status === s).length;
+  const unchecked = n("unchecked");
+  const odoOk = report.some((x) => /الكيلومتر مطابق/.test(x.item) && x.status === "good");
   return (
-    <Stage page="@page { size: A4; margin: 10mm; }" back="رجوع لتقرير الحالة">
+    <Stage page="@page { size: A4; margin: 10mm; }" back="رجوع لتقرير الحالة" pdf={`تقرير حالة ${f.s(wo.number)}`}>
       <article className="sheet" ref={sheet}>
         <DocHeader shop={shop} title="تقرير حالة السيارة" no={f.s(wo.number)} noLabel="أمر شغل" />
         <section className="p-grid p-grid--4">
@@ -462,41 +470,55 @@ export function PrintCondition({ id }: { id: string }) {
           <Cell l="السيارة" v={<span className="lat">{v?.make} {v?.model} {v?.year ?? ""}</span>} />
           <Cell l="رقم اللوحة" v={<PlateText v={v} />} />
           <Cell l="الشاسيه" v={<span className="lat">{v?.chassis ?? "—"}</span>} span={2} />
-          <Cell l="العداد" v={<span className="lat">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} km` : "—"}</span>} />
+          <Cell l="العداد" v={<><span className="lat">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} km` : "—"}</span>{odoOk && <span className="p-odo-ok"> · مطابق</span>}</>} />
           <Cell l="تاريخ الفحص" v={<span className="lat">{f.date(cq.data.updatedAt ?? wo.enteredAt)}</span>} />
         </section>
         <div className="p-summary">
-          <span className="p-st p-st--good">{f.n(n("good"))} ممتاز</span>
-          <span className="p-st p-st--watch">{f.n(n("watch"))} يحتاج متابعة</span>
-          <span className="p-st p-st--urgent">{f.n(n("urgent"))} عاجل</span>
+          {n("urgent") > 0 && <span className="p-st p-st--urgent">{f.n(n("urgent"))} عاجل</span>}
+          {n("watch") > 0 && <span className="p-st p-st--watch">{f.n(n("watch"))} يحتاج متابعة</span>}
+          {n("good") > 0 && <span className="p-st p-st--good">{f.n(n("good"))} سليم</span>}
+          {unchecked > 0 && <span className="p-st p-st--unchecked">{f.n(unchecked)} لم يُفحص</span>}
         </div>
-        <table className="p-table">
-          <thead><tr><th style={{ width: "14%" }}>النظام</th><th style={{ width: "22%" }}>البند</th><th style={{ width: "17%" }}>الحالة</th><th>ملاحظات الفني</th></tr></thead>
-          {/* one tbody per system: in flow mode a system (its rowSpan cell) moves to the next page whole */}
-          {systems.map((s) => {
-            const rows = report.filter((x) => x.system === s);
-            return (
-              <tbody key={s} className="p-sysgroup">
-                {rows.map((x, i) => (
-                  <tr key={s + x.item}>
-                    {i === 0 && <td rowSpan={rows.length} className="p-sys">{s}</td>}
-                    <td>{x.item}</td><td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.note ?? ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            );
-          })}
-        </table>
-        <h2 className="p-h2">الأعمال المقترحة والتكلفة التقديرية</h2>
-        <table className="p-table">
-          <thead><tr><th>العمل</th><th style={{ width: "18%" }}>الأولوية</th><th style={{ width: "16%" }}>التكلفة</th></tr></thead>
-          <tbody>{recs.map((r) => <tr key={r.id ?? r.item}><td>{r.recommendedText}</td><td><span className={`p-st p-st--${r.status}`}>{CHECK_LABEL[r.status]}</span></td><td className="lat c">{r.recommendedPricePt != null ? f.pt(r.recommendedPricePt) : "—"}</td></tr>)}</tbody>
-          <tfoot><tr><td colSpan={2}>الإجمالي التقديري</td><td className="lat c">{f.pt(recs.reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0))}</td></tr></tfoot>
-        </table>
+        {cq.data.summary && <><h2 className="p-h2">الخلاصة</h2><p className="p-diag">{cq.data.summary}</p></>}
+        <h2 className="p-h2">اللي لقيناه في العربية</h2>
+        {issues.length ? (
+          <table className="p-table">
+            <thead><tr><th style={{ width: "6%" }} className="c">#</th><th style={{ width: "34%" }}>الملاحظة</th><th style={{ width: "15%" }}>الحالة</th><th>التفاصيل</th></tr></thead>
+            <tbody>{issues.map((x, i) => (
+              <tr key={x.id ?? i}><td className="c lat">{f.n(i + 1)}</td><td><b>{x.item}</b>{x.system !== EXTRA && <span className="p-muted"> · {x.system}</span>}</td>
+                <td><span className={`p-st p-st--${x.status}`}>{CHECK_LABEL[x.status]}</span></td><td>{x.note ?? ""}</td></tr>
+            ))}</tbody>
+          </table>
+        ) : <p className="p-diag">لم نجد أي مشكلة في البنود اللي اتفحصت.</p>}
+        {photos.length > 0 && (
+          <div className="p-photos">{photos.map((x) => <figure key={x.id}><PrintPhoto id={x.photoId!} /><figcaption>{x.item}</figcaption></figure>)}</div>
+        )}
+        {goodSystems.length > 0 && (
+          <>
+            <h2 className="p-h2">اتفحص وسليم</h2>
+            <ul className="p-good">{goodSystems.map((s) => <li key={s}><b>{s}:</b> {good.filter((x) => x.system === s).map((x) => x.item).join("، ")}</li>)}</ul>
+          </>
+        )}
+        {recs.length > 0 && (
+          <>
+            <h2 className="p-h2">الإصلاحات المقترحة والتكلفة التقديرية</h2>
+            <table className="p-table">
+              <thead><tr><th>الإصلاح</th><th style={{ width: "18%" }}>الأولوية</th><th style={{ width: "16%" }}>التكلفة</th></tr></thead>
+              <tbody>{recs.map((r) => <tr key={r.id ?? r.item}><td>{r.recommendedText}</td><td><span className={`p-st p-st--${r.status}`}>{CHECK_LABEL[r.status]}</span></td><td className="lat c">{r.recommendedPricePt != null ? f.pt(r.recommendedPricePt) : "—"}</td></tr>)}</tbody>
+              <tfoot><tr><td colSpan={2}>الإجمالي التقديري</td><td className="lat c">{f.pt(recs.reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0))}</td></tr></tfoot>
+            </table>
+          </>
+        )}
+        <div className="p-sign"><span>الفاحص: {cq.data.by ? <b>{cq.data.by}</b> : ".............................."}</span><span>التوقيع: ..............................</span></div>
         <footer className="p-foot"><span>هذا التقرير يعبر عن حالة السيارة وقت الفحص. الأسعار تقديرية.</span><StatusQr workOrderId={wo.id} /><span className="p-foot__mode lat">EL REHAB · NEW CAIRO</span></footer>
       </article>
     </Stage>
   );
+}
+
+function PrintPhoto({ id }: { id: string }) {
+  const { src, failed } = usePhoto(id);
+  return src ? <img src={src} alt="" /> : failed ? <span className="p-photo-miss">الصورة مش متاحة</span> : <span data-pending className="p-photo-miss" />;
 }
 
 /* ---------- 80 mm thermal receipt ---------- */

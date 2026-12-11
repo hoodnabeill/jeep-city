@@ -1,15 +1,17 @@
 /**
  * Vehicle condition report (تقرير حالة السيارة, 4c): one per work order. A new report starts from the checklist in
- * Settings (`condition.checklist`). Recommendations become work-order lines only through Admin (free prices, D-61).
+ * Settings (`condition.checklist`), every check «unchecked» until the engineer looks at it. The engineer writes the
+ * diagnosis in his own words (summary), adds findings that are not on the checklist, and can attach a photo to any
+ * finding. Recommendations become work-order lines only through Admin (free prices, D-61).
  */
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, notInArray } from "drizzle-orm";
 import { can, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
 import { audit } from "../audit";
 import type { Db } from "../db/client";
-import { conditionItems, conditionReports, docLines, workOrders } from "../db/schema";
+import { conditionItems, conditionReports, docLines, users, workOrders } from "../db/schema";
 import { getSetting } from "./settings";
 import { AppError } from "../errors";
 
@@ -17,10 +19,11 @@ const Item = z.object({
   id: z.uuid().optional(),
   system: z.string().trim().min(1).max(60),
   item: z.string().trim().min(1).max(80),
-  status: z.enum(["good", "watch", "urgent"]),
+  status: z.enum(["unchecked", "good", "watch", "urgent"]),
   note: z.string().trim().max(300).nullable().optional(),
   recommendedText: z.string().trim().max(200).nullable().optional(),
   recommendedPricePt: z.number().int().nonnegative().safe().nullable().optional(),
+  photoId: z.uuid().nullable().optional(),
 });
 
 async function load(db: Db, workOrderId: string) {
@@ -34,23 +37,29 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
   app.get("/work-orders/:id/condition", { preHandler: auth }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { report } = await load(db, id);
-    if (report) return { saved: true, updatedAt: report.updatedAt, items: await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id)).orderBy(asc(conditionItems.createdAt)) };
+    const [by] = report?.createdBy ? await db.select({ name: users.displayName }).from(users).where(eq(users.id, report.createdBy)) : [];
+    if (report) return { saved: true, updatedAt: report.updatedAt, summary: report.summary, by: by?.name ?? null, items: await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id)).orderBy(asc(conditionItems.createdAt)) };
     const list = await getSetting<{ system: string; item: string }[]>(db, "condition.checklist");
-    return { saved: false, updatedAt: null, items: list.map((x) => ({ ...x, status: "good", note: null, recommendedText: null, recommendedPricePt: null })) };
+    return { saved: false, updatedAt: null, summary: null, by: null, items: list.map((x) => ({ ...x, status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null })) };
   });
 
   app.put("/work-orders/:id/condition", { preHandler: auth }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
-    const { items } = z.object({ items: z.array(Item).min(1).max(200) }).parse(req.body);
+    const { items, summary } = z.object({ items: z.array(Item).min(1).max(200), summary: z.string().trim().max(4000).nullable().optional() }).parse(req.body);
     const actor = actorOf(req);
     return db.transaction(async (tx) => {
       const { wo, report } = await load(tx as unknown as Db, id);
       const reportId = report?.id ?? uuidv7();
-      if (!report) await tx.insert(conditionReports).values({ id: reportId, workOrderId: id, vehicleId: wo.vehicleId, createdBy: actor.id, deviceId: actor.deviceId ?? null });
-      else await tx.update(conditionReports).set({ updatedAt: new Date() }).where(eq(conditionReports.id, reportId));
+      if (!report) await tx.insert(conditionReports).values({ id: reportId, workOrderId: id, vehicleId: wo.vehicleId, summary: summary || null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+      else {
+        await tx.update(conditionReports).set({ summary: summary || null, updatedAt: new Date() }).where(eq(conditionReports.id, reportId));
+        // the list sent is the whole report: a finding the engineer removed goes
+        const kept = items.map((x) => x.id).filter((x): x is string => !!x);
+        await tx.delete(conditionItems).where(kept.length ? and(eq(conditionItems.reportId, reportId), notInArray(conditionItems.id, kept)) : eq(conditionItems.reportId, reportId));
+      }
       const now = Date.now();
       for (const [i, it] of items.entries()) {
-        const values = { system: it.system, item: it.item, status: it.status, note: it.note ?? null, recommendedText: it.recommendedText ?? null, recommendedPricePt: it.recommendedPricePt ?? null };
+        const values = { system: it.system, item: it.item, status: it.status, note: it.note ?? null, recommendedText: it.recommendedText ?? null, recommendedPricePt: it.recommendedPricePt ?? null, photoId: it.photoId ?? null };
         if (it.id) await tx.update(conditionItems).set({ ...values, updatedAt: new Date() }).where(and(eq(conditionItems.id, it.id), eq(conditionItems.reportId, reportId)));
         else await tx.insert(conditionItems).values({ id: uuidv7(now + i), reportId, ...values, createdAt: new Date(now + i), createdBy: actor.id });
       }

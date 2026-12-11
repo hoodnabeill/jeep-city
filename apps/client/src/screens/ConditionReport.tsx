@@ -1,18 +1,64 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { firstName, toPt } from "@jc/core";
-import { ChevronDown, Printer, Save, Wrench } from "lucide-react";
-import { Badge, Button, Input, Money, Panel, useFmt } from "@jc/ui";
+import { Camera, ChevronDown, CircleAlert, CircleCheck, CircleX, ImageOff, Mic, Plus, Printer, Save, Stethoscope, Trash2, Wrench, X } from "lucide-react";
+import { Badge, Button, Dialog, Input, Money, Panel, Textarea, useFmt, useToast } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, useCan } from "../lib";
 import type { WorkOrder } from "../data/types";
 import { carName, CarPlate, useIsPhone, WhatsAppButton } from "./common";
+import { shrink, usePhoto } from "./CarPhotos";
+import { canListen, DeviceError, dictate } from "../device";
+import "../diagnosis.css";
 
-export const CHECK_LABEL = { good: "ممتاز", watch: "يحتاج متابعة", urgent: "عاجل" } as const;
+export const CHECK_LABEL = { unchecked: "لم يُفحص", good: "سليم", watch: "يحتاج متابعة", urgent: "عاجل" } as const;
 export type CheckStatus = keyof typeof CHECK_LABEL;
-export type CheckItem = { id?: string; system: string; item: string; status: CheckStatus; note: string | null; recommendedText: string | null; recommendedPricePt: number | null };
-export type Condition = { saved: boolean; updatedAt: string | null; items: CheckItem[] };
+export type CheckItem = {
+  id?: string; system: string; item: string; status: CheckStatus; note: string | null;
+  recommendedText: string | null; recommendedPricePt: number | null; photoId?: string | null;
+  /** client-only key, so a finding being typed keeps its box */
+  _k?: string;
+};
+export type Condition = { saved: boolean; updatedAt: string | null; summary: string | null; by: string | null; items: CheckItem[] };
+
+/** Findings the engineer wrote himself, outside the checklist. */
+export const EXTRA = "ملاحظات إضافية";
+const ISSUE = (s: CheckStatus) => s === "watch" || s === "urgent";
+
+/** One-tap findings for the common checks: the engineer taps instead of typing. */
+const QUICK: [RegExp, string[]][] = [
+  [/تيل/, ["التيل خلصان", "التيل قرب يخلص", "صوت صفير"]],
+  [/طنابير|ديسك/, ["محتاجة خراطة", "مشروخة", "رجّة في الفرامل"]],
+  [/زيت الفرامل/, ["الزيت ناقص", "الزيت محتاج تغيير"]],
+  [/تهريب زيت/, ["تهريب من غطاء البلوف", "تهريب من الكارتير", "تهريب من الصليبة"]],
+  [/مستوى الزيت/, ["الزيت ناقص", "الزيت أسود", "معاد تغييره"]],
+  [/سيور/, ["السير مشرّخ", "السير بيزيّق", "محتاج تغيير"]],
+  [/قواعد/, ["قاعدة مقطوعة", "رجّة في المحرك"]],
+  [/مساعدين/, ["مهرّب زيت", "ضعيف", "صوت خبط"]],
+  [/جلب/, ["جلب مقطّعة", "صوت طقطقة"]],
+  [/بلي/, ["صوت زنّة", "بلي مسيّب"]],
+  [/علبة الدريكسيون/, ["العلبة مهرّبة", "الدريكسيون تقيل", "بوش في الدريكسيون"]],
+  [/أطراف/, ["طرف مسيّب", "جلدة مقطوعة"]],
+  [/الإطارات/, ["الكاوتش قديم (سنة الإنتاج)", "تآكل غير منتظم", "محتاج ترصيص وزوايا", "الضغط ناقص"]],
+  [/الاستبن/, ["ناقص هوا", "مفيش استبن"]],
+  [/الرادياتير/, ["المياه ناقصة", "تهريب مياه", "المياه محتاجة تغيير"]],
+  [/الفتيس/, ["الزيت ناقص", "الزيت محروق", "نتعة في النقل"]],
+  [/الباور/, ["الزيت ناقص", "تهريب باور"]],
+  [/البطارية/, ["البطارية ضعيفة", "الأقطاب مأكسدة", "محتاجة تغيير"]],
+  [/الإضاءة/, ["لمبة محروقة", "فانوس مكسور"]],
+  [/المساحات/, ["المساحات مشرّخة", "الموتور ضعيف"]],
+  [/كفاءة التكييف/, ["مش بيساقع", "محتاج شحن فريون", "صوت في الكمبروسر"]],
+  [/فلتر/, ["الفلتر مسدود", "محتاج تغيير"]],
+  [/السقف|الكابوت|الرفارف|الأبواب|الشنطة/, ["آثار دهان", "آثار سمكرة", "معجون", "غير أصلي", "خدوش"]],
+  [/زجاج/, ["غير أصلي", "مشروخ", "مخدوش"]],
+  [/الكيلومتر/, ["العداد مش مطابق", "العداد متغيّر"]],
+  [/الشاسيه/, ["الرقم مش واضح", "مش مطابق للرخصة"]],
+];
+const quickFor = (item: string) => QUICK.find(([re]) => re.test(item))?.[1] ?? ["محتاج تغيير", "محتاج متابعة"];
+
+let seq = 0;
+const keyed = (items: CheckItem[]) => items.map((x) => ({ ...x, _k: x.id ?? `k${++seq}` }));
 
 export function ConditionReport({ id }: { id: string }) {
   const f = useFmt();
@@ -21,42 +67,87 @@ export function ConditionReport({ id }: { id: string }) {
   const woq = useApi<WorkOrder>(`/work-orders/${id}`);
   const cq = useApi<Condition>(`/work-orders/${id}/condition`);
   const [checks, setChecks] = useState<CheckItem[] | null>(null);
+  const [summary, setSummary] = useState("");
   const [dirty, setDirty] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
   const phone = useIsPhone();
-  useEffect(() => { if (cq.data && !dirty) setChecks(cq.data.items); }, [cq.data, dirty]);
+  useEffect(() => {
+    if (cq.data && !dirty) { setChecks(keyed(cq.data.items)); setSummary(cq.data.summary ?? ""); }
+  }, [cq.data, dirty]);
   const wo = woq.data;
   if (!wo || !checks) return <PageState loading={woq.loading || cq.loading} error={woq.error ?? cq.error} onRetry={() => { woq.reload(); cq.reload(); }} />;
   const c = wo.customer, v = wo.vehicle;
-  const set = (i: number, p: Partial<CheckItem>) => { setDirty(true); setChecks(checks.map((x, k) => (k === i ? { ...x, ...p } : x))); };
-  const systems = [...new Set(checks.map((x) => x.system))];
-  const recs = checks.filter((x) => x.status !== "good" && x.recommendedText);
-  const sum = recs.filter((r) => r.id && picked.includes(r.id)).reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0);
+  const set = (k: string, p: Partial<CheckItem>) => { setDirty(true); setChecks(checks.map((x) => (x._k === k ? { ...x, ...p } : x))); };
+  const setMany = (next: CheckItem[]) => { setDirty(true); setChecks(next); };
+  const listed = checks.filter((x) => x.system !== EXTRA);
+  const extras = checks.filter((x) => x.system === EXTRA);
+  const systems = [...new Set(listed.map((x) => x.system))];
+  const done = checks.filter((x) => x.status !== "unchecked").length;
   const count = (s: CheckStatus) => checks.filter((x) => x.status === s).length;
+  const recs = checks.filter((x) => ISSUE(x.status) && x.recommendedText);
+  const sum = recs.filter((r) => r.id && picked.includes(r.id)).reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0);
+  const addExtra = (item: string) => setMany([...checks, { system: EXTRA, item, status: "watch", note: null, recommendedText: null, recommendedPricePt: null, photoId: null, _k: `k${++seq}` }]);
   const save = async () => {
-    const r = await run(() => api(`/work-orders/${id}/condition`, { method: "PUT", body: { items: checks } }), "تم حفظ تقرير الحالة.");
+    if (!checks.some((x) => x.status !== "unchecked") && !summary.trim()) return run(async () => { throw new Error("اكتب التشخيص أو افحص بند واحد على الأقل قبل الحفظ."); });
+    setBusy(true);
+    const items = checks.filter((x) => x.system !== EXTRA || x.item.trim()).map(({ _k, ...x }) => ({ ...x, item: x.item.trim() }));
+    const r = await run(() => api(`/work-orders/${id}/condition`, { method: "PUT", body: { items, summary: summary.trim() || null } }), "اتحفظ تقرير الحالة.");
+    setBusy(false);
     if (r) { setDirty(false); cq.reload(); }
     return r;
   };
+  const pct = Math.round((done / Math.max(1, checks.length)) * 100);
+
   return (
-    <div className="stack">
+    <div className="stack dx">
       <PageHead back={{ to: `/work-orders/${wo.id}`, label: `أمر شغل ${f.s(wo.number)}` }} title="تقرير حالة السيارة"
         sub={<><span className="lat">{carName(v)} {v?.year ?? ""}</span> · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{cq.data?.saved ? "" : " · لم يُحفظ بعد"}</>}
         actions={<>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`أهلًا ${firstName(c.name)}، تقرير حالة سيارتك من Jeep City جاهز.`} />
           <Button icon={<Printer />} disabled={dirty || !cq.data?.saved} onClick={() => go(`/print/condition/${wo.id}`)}>طباعة / PDF</Button>
-          <Button variant="primary" icon={<Save />} disabled={!dirty} onClick={save}>حفظ التقرير</Button>
+          <Button variant="primary" className="hide-sm" icon={<Save />} disabled={!dirty || busy} onClick={save}>حفظ التقرير</Button>
         </>} />
+
+      <div className="dx-progress" aria-label="تقدّم الفحص">
+        <div className="dx-progress__text">اتفحص <b className="num">{f.n(done)}</b> من <b className="num">{f.n(checks.length)}</b></div>
+        <div className="dx-progress__bar" role="progressbar" aria-valuemin={0} aria-valuemax={checks.length} aria-valuenow={done}><i style={{ width: `${pct}%` }} /></div>
+        <div className="dx-progress__counts">
+          {count("urgent") > 0 && <Badge tone="bad">{f.n(count("urgent"))} عاجل</Badge>}
+          {count("watch") > 0 && <Badge tone="warn">{f.n(count("watch"))} متابعة</Badge>}
+          {count("good") > 0 && <Badge tone="ok">{f.n(count("good"))} سليم</Badge>}
+        </div>
+      </div>
+
       <div className="grid-main-side">
-        <Panel title="الفحص" flush actions={<span className="row" style={{ gap: 6 }}><Badge tone="ok">{f.n(count("good"))} ممتاز</Badge><Badge tone="warn">{f.n(count("watch"))} متابعة</Badge><Badge tone="bad">{f.n(count("urgent"))} عاجل</Badge></span>}>
-          <table className="checks">
-            <tbody>
-              {systems.map((s) => (
-                <SystemRows key={s} system={s} checks={checks} set={set} phone={phone} />
-              ))}
-            </tbody>
-          </table>
-        </Panel>
+        <div className="stack">
+          <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
+            <div className="stack" style={{ gap: 10 }}>
+              {wo.complaint && <p className="dx-complaint"><span>شكوى العميل</span>{wo.complaint}</p>}
+              <LineComposer onAdd={addExtra} first={!extras.length} />
+              {extras.length > 0 && (
+                <ol className="dx-lines">
+                  {extras.map((x) => (
+                    <li key={x._k}><CheckCard x={x} woId={wo.id} custom onChange={(p) => set(x._k!, p)} onRemove={() => setMany(checks.filter((y) => y._k !== x._k))} /></li>
+                  ))}
+                </ol>
+              )}
+              <label className="dx-summary">
+                <span>الخلاصة للعميل <em>(اختياري)</em></span>
+                <Textarea rows={2} value={summary} placeholder="مثلًا: العربية محتاجة فرامل كاملة وكاوتش أمامي، والدهان أصلي ما عدا السقف وطرف الكابوت."
+                  onChange={(e) => { setDirty(true); setSummary(e.target.value); }} />
+              </label>
+            </div>
+          </Panel>
+
+          <Panel title="الفحص" flush className="dx-checks" sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
+            {systems.map((s) => (
+              <SystemGroup key={s} system={s} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
+                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
+            ))}
+          </Panel>
+        </div>
+
         <aside className="sticky-side stack cond-side">
           <div className="doc-head__car" style={{ border: "1px solid var(--line)" }}>
             <CarPlate v={v} size="lg" />
@@ -64,18 +155,18 @@ export function ConditionReport({ id }: { id: string }) {
             <span className="vin">{v?.chassis}</span>
           </div>
           <div className="totals">
-            <div className="totals__title"><span>الأعمال المقترحة</span><span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>اختر ما وافق عليه العميل</span></div>
+            <div className="totals__title"><span>الإصلاحات المقترحة</span><span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>علّم اللي العميل وافق عليه</span></div>
             <div className="pay" style={{ gap: 4 }}>
               {recs.map((r) => (
-                <label key={r.id ?? r.item} className="row" style={{ justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--line)", cursor: "pointer", flexWrap: "nowrap" }}>
+                <label key={r._k} className="row dx-rec-pick">
                   <span className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
-                    <input type="checkbox" disabled={!r.id} checked={!!r.id && picked.includes(r.id)} onChange={() => r.id && setPicked(picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])} style={{ width: 18, height: 18, accentColor: "#0B0B0B" }} />
-                    <span><b style={{ fontSize: 14 }}>{r.recommendedText}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{CHECK_LABEL[r.status]}</Badge></span>
+                    <input type="checkbox" disabled={!r.id} checked={!!r.id && picked.includes(r.id)} onChange={() => r.id && setPicked(picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])} />
+                    <span><b style={{ fontSize: 14 }}>{r.recommendedText}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{CHECK_LABEL[r.status]}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
                   </span>
                   <Money pt={r.recommendedPricePt ?? 0} cur={false} />
                 </label>
               ))}
-              {!recs.length && <p className="hint-line">اكتب عملًا مقترحًا وسعره بجانب أي بند «متابعة» أو «عاجل».</p>}
+              {!recs.length && <p className="hint-line">اكتب الإصلاح المقترح وتكلفته تحت أي بند «متابعة» أو «عاجل»، ويظهر هنا.</p>}
             </div>
             <div className="pay__sum"><span>إجمالي المختار (تقديري)</span><Money pt={sum} /></div>
             <Button variant="primary" block icon={<Wrench />} disabled={!picked.length || dirty || !canPrice} onClick={async () => {
@@ -83,57 +174,186 @@ export function ConditionReport({ id }: { id: string }) {
               if (r) go(`/work-orders/${wo.id}`);
             }}>تحويل المختار لأمر شغل</Button>
             {!canPrice && <p className="hint-line">التحويل بأسعار مقترحة من صلاحية الإدارة.</p>}
-            {dirty && canPrice && <p className="hint-line">احفظ التقرير أولًا.</p>}
+            {dirty && canPrice && recs.length > 0 && <p className="hint-line">احفظ التقرير الأول.</p>}
           </div>
         </aside>
+      </div>
+
+      <div className="wo-paybar phone-only">
+        {picked.length > 0 && !dirty ? <>
+          <div className="wo-paybar__sum"><span>{f.n(picked.length)} إصلاحات مختارة</span><Money pt={sum} /></div>
+          <Button variant="primary" icon={<Wrench />} disabled={!canPrice} onClick={async () => {
+            const r = await run(() => api(`/work-orders/${wo.id}/condition/convert`, { method: "POST", body: { itemIds: picked } }), <>أُضيف {f.n(picked.length)} بنود لأمر الشغل {f.s(wo.number)}.</>);
+            if (r) go(`/work-orders/${wo.id}`);
+          }}>ضيفهم لأمر الشغل</Button>
+        </> : <>
+          <div className="wo-paybar__sum"><span>اتفحص</span><span className="num">{f.n(done)} / {f.n(checks.length)}</span></div>
+          <Button variant="primary" icon={<Save />} disabled={!dirty || busy} onClick={save}>{busy ? "جاري الحفظ…" : dirty ? "حفظ التقرير" : "محفوظ"}</Button>
+        </>}
       </div>
     </div>
   );
 }
 
-/** On a phone each system folds to one row with its counts; a note box shows once a check needs follow-up or has a note. */
-function SystemRows({ system, checks, set, phone }: { system: string; checks: CheckItem[]; set: (i: number, p: Partial<CheckItem>) => void; phone: boolean }) {
+/** Writing findings like on the paper sheet: type a line, Enter, the next line. Each line becomes a finding. */
+function LineComposer({ onAdd, first }: { onAdd: (text: string) => void; first: boolean }) {
+  const [text, setText] = useState("");
+  const [hearing, setHearing] = useState(false);
+  const toast = useToast();
+  const add = () => {
+    const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    lines.forEach(onAdd);
+    setText("");
+  };
+  return (
+    <div className="dx-compose">
+      <Input value={text} aria-label="ملاحظة جديدة" enterKeyHint="next"
+        placeholder={first ? "اكتب أول ملاحظة واضغط Enter (مثلًا: تيل وطنابير أمامي)" : "الملاحظة اللي بعدها…"}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.includes("\n")) { e.preventDefault(); t.split(/\n+/).map((l) => l.trim()).filter(Boolean).forEach(onAdd); } }}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(); } }} />
+      {canListen() && <Button icon={<Mic />} aria-label="قول الملاحظة بصوتك" disabled={hearing} className={hearing ? "is-listening" : undefined} onClick={async () => {
+        setHearing(true);
+        try { const t = (await dictate("قول الملاحظة")).trim(); if (t) onAdd(t); }
+        catch (e) { toast(e instanceof DeviceError ? e.message : "الصوت مش شغال دلوقتي. اكتبها.", "warn"); }
+        finally { setHearing(false); }
+      }}>{hearing ? "بسمعك…" : ""}</Button>}
+      <Button icon={<Plus />} disabled={!text.trim()} onClick={add}>إضافة</Button>
+    </div>
+  );
+}
+
+/** A system's checks. On a phone each system folds to one row with its progress; «كله سليم» marks the rest good. */
+function SystemGroup({ system, items, phone, woId, onChange, onAllGood }: {
+  system: string; items: CheckItem[]; phone: boolean; woId: string; onChange: (k: string, p: Partial<CheckItem>) => void; onAllGood: () => void;
+}) {
   const f = useFmt();
   const [open, setOpen] = useState(false);
-  const mine = checks.filter((x) => x.system === system);
-  const n = (st: CheckStatus) => mine.filter((x) => x.status === st).length;
+  const n = (st: CheckStatus) => items.filter((x) => x.status === st).length;
+  const left = n("unchecked");
+  const shown = !phone || open;
   return (
-    <>
-      <tr className="sys"><td colSpan={3}>{phone ? (
-        <button type="button" className="sys__btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="sys__name">{system}</span>
-          <span className="sys__sum">
+    <section className={`dx-sys${left ? "" : " is-done"}`}>
+      <div className="dx-sys__head">
+        <button type="button" className="dx-sys__toggle" aria-expanded={shown} disabled={!phone} onClick={() => setOpen(!open)}>
+          <span className="dx-sys__name">{system}</span>
+          <span className="dx-sys__count num">{f.n(items.length - left)}/{f.n(items.length)}</span>
+          <span className="dx-sys__sum">
             {n("urgent") > 0 && <Badge tone="bad">{f.n(n("urgent"))} عاجل</Badge>}
             {n("watch") > 0 && <Badge tone="warn">{f.n(n("watch"))} متابعة</Badge>}
-            {!n("urgent") && !n("watch") && <span className="muted">كله ممتاز ({f.n(mine.length)})</span>}
           </span>
-          <ChevronDown aria-hidden />
+          {phone && <ChevronDown aria-hidden className="dx-sys__chev" />}
         </button>
-      ) : system}</td></tr>
-      {(!phone || open) && checks.map((x, i) => x.system !== system ? null : (
-        <tr key={x.id ?? `${x.system}-${x.item}`}>
-          <td style={{ width: 200, fontWeight: 600 }}>{x.item}</td>
-          <td style={{ width: 320 }}>
-            <div className="tri" role="radiogroup" aria-label={x.item}>
-              {(["good", "watch", "urgent"] as const).map((s) => (
-                <button key={s} type="button" role="radio" className={s} aria-checked={x.status === s} onClick={() => set(i, { status: s })}>{CHECK_LABEL[s]}</button>
-              ))}
+        {left > 0 && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (phone) setOpen(false); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
+      </div>
+      {shown && <div className="dx-sys__list">{items.map((x) => <CheckCard key={x._k} x={x} woId={woId} onChange={(p) => onChange(x._k!, p)} />)}</div>}
+    </section>
+  );
+}
+
+const STATUS_ICON = { good: CircleCheck, watch: CircleAlert, urgent: CircleX } as const;
+
+/** One check: its status in one tap (tap again to clear), then what is wrong, the fix and a photo when it needs work. */
+function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId: string; custom?: boolean; onChange: (p: Partial<CheckItem>) => void; onRemove?: () => void }) {
+  const issue = ISSUE(x.status);
+  const quick = custom ? [] : quickFor(x.item);
+  const note = x.note ?? "";
+  // A check that is done folds to one line (status, name, what was found), like a line on the paper sheet. Tap to change it.
+  const [open, setOpen] = useState(false);
+  const pickStatus = (s: CheckStatus) => {
+    const next = x.status === s && !custom ? "unchecked" : s;
+    onChange({ status: next });
+    setOpen(ISSUE(next) && !custom && !note);
+  };
+  if (x.status !== "unchecked" && !open && (custom ? !!x.item.trim() : true)) {
+    const Icon = x.status === "good" ? CircleCheck : x.status === "watch" ? CircleAlert : CircleX;
+    return (
+      <button type="button" className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} aria-label={`${x.item}: ${CHECK_LABEL[x.status]}. اضغط للتعديل`}>
+        <Icon aria-hidden className="dx-line__icon" />
+        <span className="dx-line__text"><b>{x.item}</b>{note && <span>{note}</span>}{!note && x.recommendedText && <span>{x.recommendedText}</span>}</span>
+        {x.photoId && <Camera aria-hidden className="dx-line__cam" />}
+        <span className={`dx-line__st ${x.status}`}>{CHECK_LABEL[x.status]}</span>
+      </button>
+    );
+  }
+  const toggleQuick = (q: string) => {
+    const parts = note.split("، ").map((s) => s.trim()).filter(Boolean);
+    const next = parts.includes(q) ? parts.filter((s) => s !== q) : [...parts, q];
+    onChange({ note: next.join("، ") || null });
+  };
+  return (
+    <div className={`dx-check is-${x.status}${custom ? " is-custom" : ""}`}>
+      <div className="dx-check__head">
+        {custom
+          ? <Input className="dx-check__title" value={x.item} placeholder="اكتب الملاحظة (مثلًا: صوت خبط من الأمام)" aria-label="الملاحظة" onChange={(e) => onChange({ item: e.target.value })} />
+          : <span className="dx-check__name">{x.item}</span>}
+        <div className="dx-status" role="radiogroup" aria-label={x.item || "الملاحظة"}>
+          {(custom ? (["watch", "urgent"] as const) : (["good", "watch", "urgent"] as const)).map((s) => {
+            const Icon = STATUS_ICON[s];
+            return (
+              <button key={s} type="button" role="radio" className={`dx-status__btn ${s}`} aria-checked={x.status === s}
+                onClick={() => pickStatus(s)}>
+                <Icon aria-hidden /><span>{CHECK_LABEL[s]}</span>
+              </button>
+            );
+          })}
+          {custom && onRemove && <button type="button" className="dx-status__btn dx-remove" aria-label="امسح الملاحظة" onClick={onRemove}><Trash2 aria-hidden /></button>}
+        </div>
+      </div>
+      {(issue || note) && (
+        <div className="dx-find">
+          <Input size="sm" value={note} placeholder={issue ? "إيه المشكلة بالظبط؟" : "ملاحظة"} aria-label={`المشكلة في ${x.item}`} onChange={(e) => onChange({ note: e.target.value || null })} />
+          {issue && quick.length > 0 && (
+            <div className="dx-quick">
+              {quick.map((q) => <button key={q} type="button" className="dx-chip" aria-pressed={note.split("، ").includes(q)} onClick={() => toggleQuick(q)}>{q}</button>)}
             </div>
-          </td>
-          <td>
-            <div className="stack" style={{ gap: 6 }}>
-              {(!phone || x.status !== "good" || x.note) && <Input size="sm" value={x.note ?? ""} placeholder="ملاحظة" aria-label={`ملاحظة ${x.item}`} onChange={(e) => set(i, { note: e.target.value || null })} />}
-              {x.status !== "good" && (
-                <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
-                  <Input size="sm" value={x.recommendedText ?? ""} placeholder="العمل المقترح" aria-label={`العمل المقترح ${x.item}`} onChange={(e) => set(i, { recommendedText: e.target.value || null })} />
-                  <Input size="sm" num style={{ width: 110 }} value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="السعر" aria-label={`سعر ${x.item}`}
-                    onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); set(i, { recommendedPricePt: n ? toPt(n) : null }); }} />
-                </div>
-              )}
+          )}
+          {issue && (
+            <div className="dx-fix">
+              <Input size="sm" value={x.recommendedText ?? ""} placeholder="الإصلاح المقترح" aria-label={`الإصلاح المقترح ${x.item}`} onChange={(e) => onChange({ recommendedText: e.target.value || null })} />
+              <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="التكلفة" aria-label={`تكلفة ${x.item}`}
+                onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); onChange({ recommendedPricePt: n ? toPt(n) : null }); }} />
             </div>
-          </td>
-        </tr>
-      ))}
+          )}
+          {issue && <PhotoSlot woId={woId} label={x.item} photoId={x.photoId ?? null} onChange={(photoId) => onChange({ photoId })} />}
+        </div>
+      )}
+      {open && x.status !== "unchecked" && <button type="button" className="dx-done" onClick={() => setOpen(false)}><CircleCheck aria-hidden />تم</button>}
+    </div>
+  );
+}
+
+/** A photo for one finding: taken with the phone camera (or picked), saved with the car's photos. */
+function PhotoSlot({ woId, label, photoId, onChange }: { woId: string; label: string; photoId: string | null; onChange: (id: string | null) => void }) {
+  const run = useAction();
+  const toast = useToast();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState(false);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    const r = await run(async () => api<{ id: string }>(`/work-orders/${woId}/photos`, { method: "POST", body: { dataUrl: await shrink(file), note: label || "ملاحظة الفحص" } }));
+    setBusy(false);
+    if (r?.id) { onChange(r.id); toast("اتحفظت الصورة. احفظ التقرير.", "ok"); }
+  };
+  return (
+    <>
+      <input ref={input} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+      {photoId
+        ? <span className="dx-photo"><PhotoThumb id={photoId} onOpen={() => setView(true)} /><button type="button" className="dx-photo__x" aria-label="شيل الصورة" onClick={() => onChange(null)}><X aria-hidden /></button></span>
+        : <button type="button" disabled={busy} onClick={() => input.current?.click()} className="dx-photo-btn"><Camera aria-hidden /><span>{busy ? "بترفع الصورة…" : "صوّر المشكلة"}</span></button>}
+      {photoId && <Dialog open={view} onClose={() => setView(false)} title={label}><PhotoFull id={photoId} /></Dialog>}
     </>
   );
+}
+
+function PhotoThumb({ id, onOpen }: { id: string; onOpen: () => void }) {
+  const { src, failed } = usePhoto(id);
+  return <button type="button" className="dx-photo__thumb" onClick={onOpen} aria-label="افتح الصورة">{src ? <img src={src} alt="" /> : failed ? <ImageOff aria-hidden /> : <span className="photo-thumb__wait" aria-hidden />}</button>;
+}
+
+export function PhotoFull({ id }: { id: string }) {
+  const { src } = usePhoto(id);
+  return src ? <img src={src} alt="" style={{ width: "100%", height: "auto", display: "block" }} /> : <span className="photo-thumb__wait" aria-hidden />;
 }

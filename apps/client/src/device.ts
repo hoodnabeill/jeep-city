@@ -27,16 +27,21 @@ export class DeviceError extends Error {}
 
 /** Listen once and return the search text (plate letters said by name become letters). */
 export async function listen(): Promise<string> {
+  return spokenToSearch(await dictate("قول رقم اللوحة وحروفها، أو اسم العميل"));
+}
+
+/** Listen once and return the words as said (a finding, a note). */
+export async function dictate(prompt = "اتكلم دلوقتي"): Promise<string> {
   if (native) {
     const { available } = await SpeechRecognition.available();
     if (!available) throw new DeviceError("التعرف على الصوت مش متاح على الموبايل ده.");
     const perm = await SpeechRecognition.requestPermissions();
     if (perm.speechRecognition !== "granted") throw new DeviceError("اسمح للتطبيق باستخدام الميكروفون من إعدادات الموبايل.");
-    if (Capacitor.getPlatform() === "ios") return spokenToSearch(await listenIos());
-    const r = await SpeechRecognition.start({ language: "ar-EG", maxResults: 3, partialResults: false, popup: true, prompt: "قول رقم اللوحة وحروفها، أو اسم العميل" });
+    if (Capacitor.getPlatform() === "ios") return listenIos();
+    const r = await SpeechRecognition.start({ language: "ar-EG", maxResults: 3, partialResults: false, popup: true, prompt });
     const heard = r.matches?.[0] ?? "";
     if (!heard) throw new DeviceError("مسمعتش حاجة. جرّب تاني.");
-    return spokenToSearch(heard);
+    return heard;
   }
   if (!WebSpeech) throw new DeviceError("البحث بالصوت محتاج متصفح Chrome أو Edge.");
   return listenWeb(["ar-EG", "ar-SA", "ar"]);
@@ -59,7 +64,7 @@ function listenWeb(langs: string[]): Promise<string> {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const end = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); fn(); try { rec.abort(); } catch { /* already stopped */ } };
-    const finish = () => end(() => (heard ? resolve(spokenToSearch(heard)) : reject(new DeviceError("مسمعتش حاجة. جرّب تاني."))));
+    const finish = () => end(() => (heard ? resolve(heard) : reject(new DeviceError("مسمعتش حاجة. جرّب تاني."))));
     const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(finish, ms); };
     rec.onresult = (e) => {
       const all = Array.from(e.results as ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>);

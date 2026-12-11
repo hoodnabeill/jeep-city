@@ -35,7 +35,8 @@ export const moveKindEnum = pgEnum("movement_kind", [
   "opening", "purchase_in", "purchase_return", "issue_out", "issue_return", "sale_out", "sales_return", "adjustment", "count", "statement_edit", "statement_cancel",
 ]);
 export const payKindEnum = pgEnum("payment_kind", ["statement", "debt_settlement", "refund"]);
-export const checkEnum = pgEnum("check_status", ["good", "watch", "urgent"]);
+/** unchecked: not looked at yet (a new report starts there, D-condition) */
+export const checkEnum = pgEnum("check_status", ["good", "watch", "urgent", "unchecked"]);
 
 export const users = pgTable("users", {
   ...base(), ...archived(),
@@ -300,6 +301,8 @@ export const conditionReports = pgTable("condition_reports", {
   ...base(),
   workOrderId: uuid("work_order_id").notNull().references(() => workOrders.id),
   vehicleId: uuid("vehicle_id").references(() => vehicles.id),
+  /** the engineer's diagnosis in his own words */
+  summary: text("summary"),
 });
 export const conditionItems = pgTable("condition_items", {
   ...base(),
@@ -309,6 +312,8 @@ export const conditionItems = pgTable("condition_items", {
   status: checkEnum("status").notNull(),
   note: text("note"),
   photoFileId: uuid("photo_file_id"),
+  /** a work-order photo (work_order_photos.id) taken for this finding */
+  photoId: uuid("photo_id"),
   recommendedVariantId: uuid("recommended_variant_id"),
   recommendedText: text("recommended_text"),
   recommendedPricePt: money("recommended_price_pt"),
