@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, CarFront, ChevronDown, Gauge, Plus, Printer, Search, Trash2, TriangleAlert, UserPlus } from "lucide-react";
+import { Camera, CarFront, ChevronDown, Gauge, Pencil, Plus, Printer, Search, Trash2, TriangleAlert, UserPlus } from "lucide-react";
 import {
   Badge, Button, Chip, Field, IconButton, Input, Panel, Segmented, Select, Switch, Textarea, useFmt, useToast, When,
 } from "@jc/ui";
@@ -10,6 +10,7 @@ import { api, ApiError } from "../data/api";
 import { qs, useApi } from "../data/hooks";
 import type { History, LookupHit, Technician, User, Vehicle } from "../data/types";
 import { CarDiagram, MARK_KIND, type Mark } from "./CarDiagram";
+import { EditCarDialog, EditCustomerDialog } from "./EditDialogs";
 import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, type Conflict, MakeSelect, ModelSelect, plateError, PlateInput, SignaturePad, useIsPhone } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
@@ -30,6 +31,7 @@ export function Intake() {
   const [car, setCar] = useState<Picked | null>(null);
   const history = useApi<History>(car ? `/vehicles/${car.vehicle.id}/history` : null);
   const [newCar, setNewCar] = useState(false);
+  const [editing, setEditing] = useState<"car" | "customer" | null>(null);
   const [nc, setNc] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "", licenseNo: "", name: "", mobile: "" });
   const [ncErr, setNcErr] = useState<Record<string, string>>({});
   const plateTypes = usePlateTypes();
@@ -205,8 +207,14 @@ export function Intake() {
                     <Badge tone="ok">زيارة رقم {f.n(visits + 1)}</Badge>
                     <Button size="sm" variant="ghost" onClick={() => setCar(null)}>تغيير</Button>
                   </div>
+                  <div className="row lookup-hit__edit" style={{ gap: 6, gridColumn: "1 / -1" }}>
+                    <Button size="sm" icon={<Pencil />} onClick={() => setEditing("car")}>تعديل السيارة</Button>
+                    <Button size="sm" icon={<Pencil />} onClick={() => setEditing("customer")}>تعديل العميل</Button>
+                  </div>
                 </div>
               )}
+              {car && <EditCarDialog car={car.vehicle} open={editing === "car"} onClose={() => setEditing(null)} onSaved={(v) => setCar({ ...car, vehicle: v })} />}
+              {car && <EditCustomerDialog customerId={car.customer.id} open={editing === "customer"} onClose={() => setEditing(null)} onSaved={(c) => setCar({ ...car, customer: { ...car.customer, ...c } })} />}
               {!car && !q && !newCar && (
                 <div className="row">
                   <Button icon={<UserPlus />} onClick={() => setNewCar(true)}>سيارة جديدة (أول زيارة)</Button>
