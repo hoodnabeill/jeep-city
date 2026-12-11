@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { api, authHeaders, forgetApiBase, isOnline, onConn, refreshSession, resolveApiBase, setFlushHook } from "./api";
 import { invalidateAll } from "./hooks";
-import { adoptDb, blockLeft, failures, getCursor, loadLocal, mergePull, onLocalChange, pending, setBlock, setPriceScope, settle, type Failed, type Mutation } from "./local";
+import { adoptDb, blockLeft, failures, getCursor, isCaughtUp, loadLocal, mergePull, onLocalChange, pending, setBlock, setPriceScope, settle, type Failed, type Mutation } from "./local";
 
 let running = false, userId = "", billPrice = true, allHistory = true;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
@@ -19,7 +19,7 @@ export function pullNow() {
       for (let i = 0; i < 50; i++) {
         const r = await api<{ dbId?: string; cursor: number; more: boolean; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${getCursor()}`);
         if (await adoptDb(r.dbId)) { invalidateAll(); continue; }
-        await mergePull(r.rows, r.cursor);
+        await mergePull(r.rows, r.cursor, !r.more);
         if (!r.more) break;
       }
     } catch { /* offline: try again on the next event or timer */ } finally { pulling = null; }
@@ -122,9 +122,9 @@ export function stopSync() {
 
 /** The waiting changes (every user on this device) and the failures, for the top bar. */
 export function useSyncState() {
-  const [s, setS] = useState({ pending: 0, waiting: [] as Mutation[], failed: [] as Failed[] });
+  const [s, setS] = useState({ pending: 0, waiting: [] as Mutation[], failed: [] as Failed[], downloading: false });
   useEffect(() => {
-    const f = () => setS({ pending: pending().length, waiting: [...pending()], failed: [...failures()] });
+    const f = () => setS({ pending: pending().length, waiting: [...pending()], failed: [...failures()], downloading: !isCaughtUp() });
     void loadLocal().then(f);
     return onLocalChange(f);
   }, []);

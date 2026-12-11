@@ -138,7 +138,9 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
     return () => removeEventListener("mousedown", close);
   }, []);
   const syncView = {
-    online: q.pending ? { icon: <RefreshCw className="spin" />, label: `يتم المزامنة · ${f.n(q.pending)}`, cls: "is-syncing" } : { icon: <Wifi />, label: "متصل", cls: "is-online" },
+    online: q.pending ? { icon: <RefreshCw className="spin" />, label: `يتم المزامنة · ${f.n(q.pending)}`, cls: "is-syncing" }
+      : q.downloading ? { icon: <RefreshCw className="spin" />, label: "بينزّل البيانات على الجهاز", cls: "is-syncing" }
+      : { icon: <Wifi />, label: "متصل", cls: "is-online" },
     syncing: { icon: <RefreshCw className="spin" />, label: "يتم الحفظ", cls: "is-syncing" },
     offline: { icon: <CloudOff />, label: q.pending ? `غير متصل · ${f.n(q.pending)} بانتظار الرفع` : "غير متصل", cls: "is-offline" },
   }[sync];
@@ -167,7 +169,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
           {menu === "sync" && (
             <div className="pop pop--alerts" role="dialog" aria-label="المزامنة">
               <p className="pop__title">{sync === "offline" ? "يعمل الجهاز بدون اتصال" : "المزامنة"}</p>
-              <p className="hint-line" style={{ padding: "0 16px 10px" }}>{sync === "offline" ? "من غير نت بيتحفظ على الجهاز ويترفع لوحده لما النت يرجع: استقبال العربيات والبنود وصرف القطع والبيانات (البيان بياخد رقمه وقت الرفع)، والجرد (الكتابة والمسح)، والمشتريات والمرتجعات وتسوية الرصيد والأصناف، وتحصيل المديونية ودفعات الموردين وحركات الصندوق والمصروفات وحركات الموظفين وقبض المرتبات وتغيير اسم مستخدم. فتح وإقفال اليومية، وبدء الجرد واعتماده وإلغاؤه، وإلغاء قبض مرتب محتاجين نت. التغيير اللي يترفض بيظهر في «تغيير مرفوض» بالسبب." : q.pending ? "جاري رفع التغييرات المحفوظة على هذا الجهاز." : "كل التغييرات مرفوعة."}</p>
+              <p className="hint-line" style={{ padding: "0 16px 10px" }}>{sync === "offline" ? "من غير نت بيتحفظ على الجهاز ويترفع لوحده لما النت يرجع: استقبال العربيات والبنود وصرف القطع والبيانات (البيان بياخد رقمه وقت الرفع)، والجرد (الكتابة والمسح)، والمشتريات والمرتجعات وتسوية الرصيد والأصناف، وتحصيل المديونية ودفعات الموردين وحركات الصندوق والمصروفات وحركات الموظفين وقبض المرتبات وتغيير اسم مستخدم. فتح وإقفال اليومية، وبدء الجرد واعتماده وإلغاؤه، وإلغاء قبض مرتب محتاجين نت. التغيير اللي يترفض بيظهر في «تغيير مرفوض» بالسبب." : q.pending ? "جاري رفع التغييرات المحفوظة على هذا الجهاز." : q.downloading ? "بينزّل بيانات الورشة على الجهاز عشان يشتغل من غير نت. لحد ما يخلص الشاشات بتجيب بياناتها من الخادم." : "كل التغييرات مرفوعة."}</p>
               {q.waiting.length > 0 && <>
                 <p className="pop__sub">مستني يترفع <span className="num">({f.n(q.waiting.length)})</span></p>
                 <ul className="alerts">

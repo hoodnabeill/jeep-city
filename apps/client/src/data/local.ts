@@ -15,6 +15,9 @@ export type Failed = Mutation & { message: string };
 
 let mirror: Mirror = {};
 let cursor = 0;
+/** The first full download into this PC has finished. Until then the copy is half filled: it must not answer for the server. */
+let caughtUp = false;
+export const isCaughtUp = () => caughtUp;
 let outbox: Mutation[] = [];
 let failed: Failed[] = [];
 let block: { from: number; to: number; next: number } | null = null;
@@ -28,6 +31,7 @@ export function loadLocal() {
   loaded ??= (async () => {
     mirror = (await kvGet<Mirror>("mirror")) ?? {};
     cursor = (await kvGet<number>("cursor")) ?? 0;
+    caughtUp = cursor > 0 && ((await kvGet<boolean>("caughtUp")) ?? true); // copies made before this flag existed were complete
     outbox = (await kvGet<Mutation[]>("outbox")) ?? [];
     failed = (await kvGet<Failed[]>("failed")) ?? [];
     block = (await kvGet<typeof block>("numberBlock")) ?? null;
@@ -55,7 +59,7 @@ export async function adoptDb(dbId: string | undefined) {
     failed = [...failed, ...outbox.map((m) => ({ ...m, message: "تغيّرت قاعدة بيانات الخادم، فلم يُرسل هذا التغيير." }))];
     const scope = await kvGet<boolean>("priceScope"), history = await kvGet<boolean>("historyScope");
     await kvClear();
-    mirror = {}; cursor = 0; outbox = []; block = null;
+    mirror = {}; cursor = 0; outbox = []; block = null; caughtUp = false;
     await kvSet("failed", failed);
     if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
     if (history !== undefined) await kvSet("historyScope", history);
@@ -65,7 +69,7 @@ export async function adoptDb(dbId: string | undefined) {
   return reset;
 }
 
-export async function mergePull(rows: Record<string, Row[]>, nextCursor: number) {
+export async function mergePull(rows: Record<string, Row[]>, nextCursor: number, done = true) {
   for (const [name, list] of Object.entries(rows)) {
     if (name === "paymentMethods" || name === "plateTypes") { mirror[name] = list; continue; }
     const byKey = new Map(T(name).map((r) => [keyOf(name, r), r]));
@@ -73,8 +77,11 @@ export async function mergePull(rows: Record<string, Row[]>, nextCursor: number)
     mirror[name] = [...byKey.values()];
   }
   cursor = nextCursor;
+  // A page with more behind it leaves a first download unfinished; a copy that was complete stays complete.
+  if (done) caughtUp = true;
   await kvSet("mirror", mirror);
   await kvSet("cursor", cursor);
+  await kvSet("caughtUp", caughtUp);
   changed();
 }
 
@@ -97,8 +104,8 @@ export async function setPriceScope(canSee: boolean, allHistory = true) {
     changed();
   }
   if ((canSee && was === false) || (allHistory && wasAll === false)) {
-    cursor = 0;
-    await kvSet("cursor", cursor);
+    cursor = 0; caughtUp = false;
+    await kvSet("cursor", cursor); await kvSet("caughtUp", false);
   }
   await kvSet("priceScope", canSee);
   await kvSet("historyScope", allHistory);

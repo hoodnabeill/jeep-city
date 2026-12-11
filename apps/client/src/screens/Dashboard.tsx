@@ -55,12 +55,12 @@ export function Dashboard() {
           <Link to="/reception" className="link dash-more" style={{ fontSize: "var(--fs-sm)" }}>كل أوامر الشغل</Link>
         </div>
         <div className="board">
-          {([["جاري الشغل", open], ["جاهز للتسليم", ready], ["آخر ما تم تسليمه", delivered.data ?? []]] as const).map(([title, list]) => (
+          {([["جاري الشغل", open, shop], ["جاهز للتسليم", ready, shop], ["آخر ما تم تسليمه", delivered.data ?? [], delivered]] as const).map(([title, list, src]) => (
             <div className="board__col" key={title}>
-              <div className="board__head"><span>{title}</span><span className="num">{f.n(list.length)}</span></div>
+              <div className="board__head"><span>{title}</span><span className="num">{src.data ? f.n(list.length) : "…"}</span></div>
               <div className="board__list">
                 {list.map((w) => <CarTile key={w.id} wo={w} longDays={longDays} />)}
-                {list.length === 0 && <p className="board__empty">{shop.loading ? "جاري التحميل…" : "لا توجد سيارات هنا الآن."}</p>}
+                {list.length === 0 && <p className="board__empty">{!src.data && !src.error ? "جاري التحميل…" : src.error && !src.data ? "تعذر التحميل." : "لا توجد سيارات هنا الآن."}</p>}
               </div>
             </div>
           ))}

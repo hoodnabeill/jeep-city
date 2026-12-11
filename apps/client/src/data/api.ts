@@ -3,7 +3,7 @@
  * so the local copy and the outbox sit behind the same calls (local.ts, sync.ts).
  */
 import { uuidv7 } from "@jc/core";
-import { enqueue, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
+import { enqueue, isCaughtUp, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
 import { kvGet, kvSet } from "./store";
 
 export class ApiError extends Error {
@@ -126,13 +126,22 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 // Pings are never answered from the cache: an old copy would keep an alert up that the person cannot close offline.
 const cacheable = (path: string) => !/^\/(sync|auth|pings|push)/.test(path);
 
+/** Identical GETs in flight at the same moment (several parts of a screen asking for the same list) share one request. */
+const inFlightGets = new Map<string, Promise<unknown>>();
+async function sharedGet<T>(path: string, opts: { method?: Method; body?: unknown }): Promise<T> {
+  if (path.startsWith("/sync")) return serverCall<T>(path, opts);
+  let p = inFlightGets.get(path);
+  if (!p) { p = serverCall<T>(path, opts).finally(() => inFlightGets.delete(path)); inFlightGets.set(path, p); }
+  return structuredClone(await p) as T; // each caller gets its own copy to change
+}
+
 export async function api<T = unknown>(path: string, opts: { method?: Method; body?: unknown } = {}): Promise<T> {
   const method = opts.method ?? "GET";
   if (method === "GET") {
     // A work order with queued changes shows this PC's version until the queue is sent.
     if (/^\/work-orders\/[0-9a-f-]{36}$/.test(path)) { await loadLocal(); if (pending().length) { const local = localGet(path); if (local) return local as T; } }
     try {
-      const r = await serverCall<T>(path, opts);
+      const r = await sharedGet<T>(path, opts);
       // A count sheet keeps this PC's waiting numbers until the queue is sent (the server has not got them yet).
       await loadLocal(); withWaitingCounts(path, r);
       if (cacheable(path)) void kvSet(`cache:${path}`, r);
@@ -141,7 +150,10 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
       // Offline, or a record created on this PC that the server has not received yet: answer from this PC.
       if (e instanceof ApiError && (e.status === 0 || e.status === 404)) {
         await loadLocal();
-        const local = localGet(path) ?? (e.status === 0 ? withWaitingCounts(path, await kvGet(`cache:${path}`)) : undefined);
+        // Offline during the first download: the copy is half filled («لا يوجد عملاء» would be a lie), so only the last
+        // real answer from the server for this page may stand in.
+        const fromCopy = e.status === 404 || isCaughtUp() ? localGet(path) : undefined;
+        const local = fromCopy ?? (e.status === 0 ? withWaitingCounts(path, await kvGet(`cache:${path}`)) : undefined);
         if (local !== undefined) return local as T;
       }
       throw e;

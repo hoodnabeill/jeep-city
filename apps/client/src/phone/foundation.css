@@ -43,6 +43,9 @@
   .topbar { container: appbar / inline-size; }
   /* Narrow bar: voice search moves to the search sheet (two taps), then the controls may shrink before the bar scrolls sideways. */
   @container appbar (max-width: 340px) { .topbar__mic { display: none; } }
+  /* With the back arrow a phone bar leaves the title a letter or two («…ا»), which says nothing: keep its space, drop the
+     text. The page heading right under the bar names the page. */
+  @container appbar (max-width: 430px) { .appbar__back + .appbar__title { visibility: hidden; } }
   @container appbar (max-width: 250px) { .topbar > :not(.appbar__title) { flex-shrink: 1; } }
   .search-trigger { width: var(--touch); height: var(--touch); }
   .sync { width: var(--touch); height: var(--touch); }
