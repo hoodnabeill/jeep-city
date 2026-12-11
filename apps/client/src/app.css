@@ -1263,3 +1263,6 @@ a.strip__cell:hover { background: var(--surface-hover); }
 
 /* phase L suppliers: the side panel's three buttons wrap on a phone */
 .sticky-side .panel__foot { flex-wrap: wrap; }
+/* a save waiting on a weak connection says so, beside the buttons */
+.save-slow { margin-inline-end: auto; align-self: center; font-size: var(--fs-sm); font-weight: 700; color: var(--warn); }
+@media screen and (max-width: 760px) { .dialog__foot:has(.save-slow) { flex-wrap: wrap; } .save-slow { flex-basis: 100%; order: -1; text-align: center; } }

@@ -1,5 +1,5 @@
 /** One dialog for every staff money entry (سلفة، مديونية، سداد، مصروف، خصم، حافز): used by السلف والمصروفات and by the employee file. */
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Dialog, Field, Input, Segmented, Select } from "@jc/ui";
 import { cairoDay, toPt, uuidv7 } from "@jc/core";
 import { api } from "../data/api";
@@ -76,6 +76,13 @@ export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }:
   const money = takesCash(d.kind);
   // Only cash can go through the shop drawer; until the list loads, the default «cash» counts as cash.
   const isCash = methods.find((m) => m.id === d.method)?.isCash ?? d.method === "cash";
+  // On a weak connection a save can wait a long time: say so instead of a pale button with no word.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) { setSlow(false); return; }
+    const t = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(t);
+  }, [busy]);
 
   async function save() {
     const amountPt = toPt(d.amount);
@@ -87,7 +94,7 @@ export function EntryDialog({ people, who, kind = "advance", onClose, onSaved }:
 
   return (
     <Dialog open onClose={onClose} title="تسجيل حركة موظف"
-      footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" type="submit" form={htmlId} disabled={busy || !d.who || !(toPt(d.amount) > 0)}>حفظ</Button></>}>
+      footer={<>{slow && <span className="save-slow" role="status">النت بطيء، لسه بيحفظ… ماتقفلش الشاشة.</span>}<Button onClick={onClose}>رجوع</Button><Button variant="primary" type="submit" form={htmlId} disabled={busy || !d.who || !(toPt(d.amount) > 0)}>{busy ? "جاري الحفظ…" : "حفظ"}</Button></>}>
       <form id={htmlId} onSubmit={submitWith(once, save)} className="form-grid" style={{ ["--cols" as string]: 2, alignItems: "start" }}>
         {/* Opened from one file: the person is fixed, so no one-option picker. */}
         {people.length === 1 ? <Field label="الموظف"><span className="cell-main" style={{ lineHeight: "40px" }}>{people[0].name}</span></Field> : <Field label="الموظف"><Select value={d.who} onChange={(e) => setD({ ...d, who: e.target.value })}>{people.map((p) => <option key={p.employeeId} value={p.employeeId}>{p.name}{p.role ? ` · ${p.role}` : ""}</option>)}</Select></Field>}
