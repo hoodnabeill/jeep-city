@@ -78,6 +78,7 @@ export function ConditionReport({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const phone = useIsPhone();
   const [noteOpen, setNoteOpen] = useState(false);
+  const [focus, setFocus] = useState<{ s: string; n: number } | null>(null);
   const [startFresh, setStartFresh] = useState<boolean | null>(null);
   useEffect(() => {
     if (cq.data && !dirty) { setChecks(keyed(cq.data.items)); setSummary(cq.data.summary ?? ""); }
@@ -107,6 +108,11 @@ export function ConditionReport({ id }: { id: string }) {
     setBusy(false);
     if (r) { setDirty(false); cq.reload(); }
     return r;
+  };
+  const nextSystem = (s: string) => {
+    const i = systems.indexOf(s);
+    const next = [...systems.slice(i + 1), ...systems.slice(0, i)].find((y) => listed.some((x) => x.system === y && x.status === "unchecked"));
+    if (next) setFocus({ s: next, n: Date.now() });
   };
   const pct = Math.round((done / Math.max(1, checks.length)) * 100);
   // A fresh report on a phone opens on the checklist; the free findings wait in one row under it.
@@ -142,6 +148,7 @@ export function ConditionReport({ id }: { id: string }) {
 {fresh ? <>          <Panel title="الفحص" flush className={`dx-checks${fresh ? " dx-checks--bare" : ""}`} sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
             {systems.map((s) => (
               <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
+                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)}
                 onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
             ))}
           </Panel>
@@ -187,6 +194,7 @@ export function ConditionReport({ id }: { id: string }) {
           <Panel title="الفحص" flush className="dx-checks" sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
             {systems.map((s) => (
               <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
+                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)}
                 onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
             ))}
           </Panel>
@@ -270,16 +278,32 @@ function LineComposer({ onAdd, first }: { onAdd: (text: string) => void; first: 
 }
 
 /** A system's checks. On a phone each system folds to one row with its progress; «كله سليم» marks the rest good. */
-function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first }: {
+function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first, focus, onDone }: {
   system: string; items: CheckItem[]; phone: boolean; woId: string; onChange: (k: string, p: Partial<CheckItem>) => void; onAllGood: () => void; first?: boolean;
+  focus?: number; onDone?: () => void;
 }) {
   const f = useFmt();
   const [open, setOpen] = useState(!!first);
+  const ref = useRef<HTMLElement>(null);
   const n = (st: CheckStatus) => items.filter((x) => x.status === st).length;
   const left = n("unchecked");
   const shown = !phone || open;
+  // On a phone, finishing a system folds it and opens the next one: at once when all is good,
+  // or when «تم» closes the last problem (so typing what is wrong is never cut off).
+  const settled = left === 0 && !items.some((x) => ISSUE(x.status));
+  const wasSettled = useRef(settled);
+  const advance = () => { if (phone && open) { setOpen(false); onDone?.(); } };
+  useEffect(() => {
+    if (settled && !wasSettled.current) advance();
+    wasSettled.current = settled;
+  }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!focus) return;
+    setOpen(true);
+    requestAnimationFrame(() => ref.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  }, [focus]);
   return (
-    <section className={`dx-sys${left ? "" : " is-done"}`}>
+    <section ref={ref} className={`dx-sys${left ? "" : " is-done"}`}>
       <div className="dx-sys__head">
         <button type="button" className="dx-sys__toggle" aria-expanded={shown} disabled={!phone} onClick={() => setOpen(!open)}>
           <span className="dx-sys__name">{system}</span>
@@ -290,9 +314,9 @@ function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first }:
           </span>
           {phone && <ChevronDown aria-hidden className="dx-sys__chev" />}
         </button>
-        {left > 0 && shown && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (phone) setOpen(false); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
+        {left > 0 && shown && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (!items.some((x) => ISSUE(x.status))) wasSettled.current = true; advance(); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
       </div>
-      {shown && <div className="dx-sys__list">{items.map((x) => <CheckCard key={x._k} x={x} woId={woId} onChange={(p) => onChange(x._k!, p)} />)}</div>}
+      {shown && <div className="dx-sys__list">{items.map((x) => <CheckCard key={x._k} x={x} woId={woId} onChange={(p) => onChange(x._k!, p)} onFinish={() => { if (left === 0) advance(); }} />)}</div>}
     </section>
   );
 }
@@ -300,7 +324,7 @@ function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first }:
 const STATUS_ICON = { good: CircleCheck, watch: CircleAlert, urgent: CircleX } as const;
 
 /** One check: its status in one tap (tap again to clear), then what is wrong, the fix and a photo when it needs work. */
-function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId: string; custom?: boolean; onChange: (p: Partial<CheckItem>) => void; onRemove?: () => void }) {
+function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: CheckItem; woId: string; custom?: boolean; onChange: (p: Partial<CheckItem>) => void; onRemove?: () => void; onFinish?: () => void }) {
   const issue = ISSUE(x.status);
   const quick = custom ? [] : quickFor(x.item);
   const note = x.note ?? "";
@@ -371,7 +395,7 @@ function CheckCard({ x, woId, custom, onChange, onRemove }: { x: CheckItem; woId
           {issue && more && <PhotoSlot woId={woId} label={x.item} photoId={x.photoId ?? null} onChange={(photoId) => onChange({ photoId })} />}
         </div>
       )}
-      {open && x.status !== "unchecked" && <button type="button" className="dx-done" onClick={() => setOpen(false)}><CircleCheck aria-hidden />تم</button>}
+      {open && x.status !== "unchecked" && <button type="button" className="dx-done" onClick={() => { setOpen(false); onFinish?.(); }}><CircleCheck aria-hidden />تم</button>}
     </div>
   );
 }
