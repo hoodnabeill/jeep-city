@@ -80,7 +80,7 @@
   @media (max-height: 480px) {
     :root { --appbar-h: 48px; --tabbar-h: 48px; }
     .tabbar__label { display: none; }
-    .subtabs a { height: 40px; }
+    .subtabs a { height: 44px; }
   }
 
   /* ---------- Page: clear of the side insets; the bottom padding already clears tab bar + floating action ---------- */

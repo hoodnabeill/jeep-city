@@ -48,7 +48,7 @@
   .sys__btn[aria-expanded="true"] svg { transform: rotate(180deg); }
   .cond-side .doc-head__car { display: none; } /* the car is in the page head already */
   /* Activity links reach the 44px touch size */
-  .table.act-list .act-link { min-height: 44px; }
+  .table.act-list .act-link { min-height: 44px; min-width: 44px; justify-content: center; }
 }
 @media screen and (max-width: 760px) {
   /* A folded section's own toggle in its header (reports) */
