@@ -2,12 +2,12 @@
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { can, egyptMobile, normalizePlate, parsePlate, plateKey, searchKey, uuidv7, westernDigits, lookupRank } from "@jc/core";
+import { can, deniedMessage, egyptMobile, normalizePlate, parsePlate, plateKey, searchKey, uuidv7, westernDigits, lookupRank, WALK_IN_CUSTOMER_ID } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
-  cashMovements, customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, settings, statements, users, vehicles, workOrders,
+  cashMovements, customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
@@ -212,6 +212,49 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     }, () => undefined);
     reply.status(201);
     return { id };
+  });
+
+  /**
+   * Merge two files of the same person (Admin). Everything of `fromId` moves to :id: cars, jobs, invoices, returns,
+   * reminders. The ledger is append-only, so the balance moves as a pair of rows (merge_out / merge_in). Blank contact
+   * fields are filled from the other file, which is then archived, never deleted.
+   */
+  app.post("/customers/:id/merge", { preHandler: [auth, requirePerm("customer.viewBalance")] }, async (req) => {
+    const { id } = Id.parse(req.params);
+    const b = z.object({ fromId: z.uuid(), reason: z.string().trim().min(3, "اكتب سبب الدمج.").max(300) }).parse(req.body);
+    const actor = actorOf(req);
+    if (!can(actor, "customer.manage")) throw new AppError(403, "forbidden", deniedMessage("customer.manage"));
+    if (b.fromId === id) throw new AppError(422, "same_customer", "اختار عميل تاني غير العميل ده.");
+    if (b.fromId === WALK_IN_CUSTOMER_ID || id === WALK_IN_CUSTOMER_ID) throw new AppError(422, "walk_in", "عميل الكاونتر ما ينفعش يتدمج.");
+    return db.transaction(async (tx) => {
+      const rows = await tx.select().from(customers).where(inArray(customers.id, [id, b.fromId])).for("update");
+      const into = rows.find((r) => r.id === id), from = rows.find((r) => r.id === b.fromId);
+      if (!into || into.archivedAt || !from || from.archivedAt) throw notFound("العميل");
+      const now = new Date();
+      const moved = {
+        vehicles: (await tx.update(vehicles).set({ customerId: id, updatedAt: now }).where(eq(vehicles.customerId, from.id)).returning({ id: vehicles.id })).length,
+        workOrders: (await tx.update(workOrders).set({ customerId: id, updatedAt: now }).where(eq(workOrders.customerId, from.id)).returning({ id: workOrders.id })).length,
+        statements: (await tx.update(statements).set({ customerId: id, updatedAt: now }).where(eq(statements.customerId, from.id)).returning({ id: statements.id })).length,
+        salesReturns: (await tx.update(salesReturns).set({ customerId: id, updatedAt: now }).where(eq(salesReturns.customerId, from.id)).returning({ id: salesReturns.id })).length,
+        reminders: (await tx.update(reminders).set({ customerId: id, updatedAt: now }).where(eq(reminders.customerId, from.id)).returning({ id: reminders.id })).length,
+      };
+      const balancePt = await customerBalancePt(tx, from.id);
+      if (balancePt) {
+        await tx.insert(customerLedger).values([
+          { id: uuidv7(), customerId: from.id, amountPt: -balancePt, kind: "merge_out", refType: "customer", refId: id, createdBy: actor.id },
+          { id: uuidv7(), customerId: id, amountPt: balancePt, kind: "merge_in", refType: "customer", refId: from.id, createdBy: actor.id },
+        ]);
+      }
+      const fill = <K extends keyof typeof into>(k: K) => (into[k] == null || into[k] === "" ? from[k] : into[k]);
+      await tx.update(customers).set({
+        mobile: fill("mobile"), whatsapp: fill("whatsapp"), officePhone: fill("officePhone"), homePhone: fill("homePhone"),
+        governorate: fill("governorate"), address: fill("address"), occupation: fill("occupation"),
+        notes: [into.notes, from.notes].filter(Boolean).join("\n") || null, updatedAt: now,
+      }).where(eq(customers.id, id));
+      await tx.update(customers).set({ archivedAt: now, updatedAt: now }).where(eq(customers.id, from.id));
+      await audit(tx, actor, "customer.merge", "customer", id, { from: { id: from.id, name: from.name, mobile: from.mobile } }, { reason: b.reason, moved, balancePt });
+      return { id, moved, balancePt };
+    });
   });
 
   /** Edit a car. A new customerId moves the car to another owner (sold); past invoices stay on the old owner's account. */

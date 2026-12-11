@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { egyptMobile, firstName, toPt, uuidv7 } from "@jc/core";
-import { ArrowLeftRight, Banknote, CarFront, Gauge, History as HistoryIcon, Pencil, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
+import { ArrowLeftRight, Banknote, Combine, CarFront, Gauge, History as HistoryIcon, Pencil, Plus, Search, SearchX, UserPlus, Users } from "lucide-react";
 import { Button, Chip, DL, Dialog, EmptyState, Field, Input, Money, Panel, Select, useFmt, When } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
@@ -119,6 +119,11 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   type CarForm = typeof EMPTY_PLATE & { chassis: string; make: string; model: string; year: string; color: string; licenseNo: string };
   const [carEdit, setCarEdit] = useState<CarForm | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeQ, setMergeQ] = useState("");
+  const [mergeFrom, setMergeFrom] = useState<Customer | null>(null);
+  const [mergeReason, setMergeReason] = useState("");
+  const mergeHits = useApi<{ rows: Customer[] }>(mergeOpen && mergeQ.trim().length >= 2 ? `/customers?${qs({ q: mergeQ.trim(), limit: 8 })}` : null);
   const trySave = useTrySave();
   const [carDup, setCarDup] = useState<Conflict | null>(null);
   const saveCar = async (allowDuplicate: boolean) => {
@@ -142,6 +147,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         sub={<><PhoneNumber phone={c.mobile} />{c.officePhone && <> · مكتب <span className="num">{f.s(c.officePhone)}</span></>}{c.address && <> · {c.address}</>} · عميل منذ <span className="num">{f.date(c.createdAt)}</span></>}
         actions={<>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="واتساب" />
+          {seeBalance && <Button icon={<Combine />} onClick={() => { setMergeQ(""); setMergeFrom(null); setMergeReason(""); setMergeOpen(true); }}>دمج ملف مكرر</Button>}
           <Button icon={<Pencil />} onClick={() => setEdit({ name: c.name, mobile: c.mobile ?? "", whatsapp: c.whatsapp ?? "", officePhone: c.officePhone ?? "", address: c.address ?? "", notes: c.notes ?? "" })}>تعديل البيانات</Button>
           {canCollect && (c.balancePt ?? 0) > 0 && <Button icon={<Banknote />} onClick={() => setCollect({ id: uuidv7(), methodId: "cash", amount: String((c.balancePt ?? 0) / 100), reference: "" })}>تحصيل مديونية</Button>}
           <Button variant="primary" icon={<Plus />} onClick={() => go("/intake")}>استقبال سيارة</Button>
@@ -235,7 +241,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
             <thead><tr><th>التاريخ</th><th>الحركة</th><th className="num">المبلغ</th><th className="num">الرصيد</th></tr></thead>
             <tbody>
               {ledger.data.map((r, i) => (
-                <tr key={i}><td><When iso={r.at} /></td><td>{{ statement: "بيان", payment: "دفعة", debt_payment: "تحصيل مديونية", refund: "رد مبلغ", statement_edit: "تعديل بيان", statement_cancel: "إلغاء بيان", sales_return: "مرتجع", opening: "رصيد افتتاحي" }[r.kind] ?? r.kind}</td>
+                <tr key={i}><td><When iso={r.at} /></td><td>{{ statement: "بيان", payment: "دفعة", debt_payment: "تحصيل مديونية", refund: "رد مبلغ", statement_edit: "تعديل بيان", statement_cancel: "إلغاء بيان", sales_return: "مرتجع", opening: "رصيد افتتاحي", merge_in: "منقول من ملف مدموج", merge_out: "اتنقل لملف تاني (دمج)" }[r.kind] ?? r.kind}</td>
                   <td className="num"><Money pt={r.amountPt} cur={false} /></td><td className="num" style={{ fontWeight: 700 }}><Money pt={r.balancePt} cur={false} /></td></tr>
               ))}
             </tbody>
@@ -272,6 +278,25 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
           <Field label="العنوان" className="span-all"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
           <Field label="ملاحظات" className="span-all"><Input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
         </div>}
+      </Dialog>
+
+      <Dialog open={mergeOpen} onClose={() => setMergeOpen(false)} title={`دمج ملف مكرر في ملف ${c.name}`}
+        footer={<><Button onClick={() => setMergeOpen(false)}>رجوع</Button><Button variant="danger" disabled={!mergeFrom || mergeReason.trim().length < 3} onClick={async () => {
+          const r = await run(() => api<{ moved: Record<string, number> }>(`/customers/${c.id}/merge`, { method: "POST", body: { fromId: mergeFrom!.id, reason: mergeReason.trim() } }), `اتدمج ملف ${mergeFrom!.name} في ملف ${c.name}.`);
+          if (r) setMergeOpen(false);
+        }}>{mergeFrom ? `ادمج «${mergeFrom.name}» هنا` : "ادمج"}</Button></>}>
+        <div className="stack" style={{ gap: 12 }}>
+          <p className="muted">لما نفس العميل يبقى ليه ملفين. كل حاجة في الملف التاني تتنقل هنا: العربيات وأوامر الشغل والبيانات والمديونية. الملف التاني يتقفل ومايتمسحش، والعملية تتسجل في السجل.</p>
+          <Field label="الملف المكرر"><Input autoFocus value={mergeQ} onChange={(e) => { setMergeQ(e.target.value); setMergeFrom(null); }} placeholder="الاسم أو الموبايل أو اللوحة" /></Field>
+          <div className="stack" style={{ gap: 6 }}>
+            {(mergeHits.data?.rows ?? []).filter((x) => x.id !== c.id).map((x) => (
+              <Button key={x.id} variant={mergeFrom?.id === x.id ? "primary" : undefined} onClick={() => setMergeFrom(x)}>
+                {x.name}{x.mobile ? ` · ${x.mobile}` : ""}{x.vehicles.length ? ` · ${x.vehicles.map(carName).join("، ")}` : ""}{x.balancePt ? ` · عليه ${f.pt(x.balancePt)}` : ""}
+              </Button>
+            ))}
+          </div>
+          {mergeFrom && <Field label="سبب الدمج" required><Input value={mergeReason} onChange={(e) => setMergeReason(e.target.value)} placeholder="مثال: نفس العميل اتسجل مرتين" /></Field>}
+        </div>
       </Dialog>
 
       {car && <Dialog open={!!carEdit} onClose={() => setCarEdit(null)} title={`تعديل السيارة ${carName(car)}`}
