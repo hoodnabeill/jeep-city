@@ -6,7 +6,7 @@ import { can, searchKey, seesShelfPrice, uuidv7, type PermissionHolder } from "@
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { itemCategories, items, itemVariants, packageLines, servicePackages, stockLevels, stockMovements, users } from "../db/schema";
+import { docLines, itemCategories, items, itemVariants, packageLines, payments, servicePackages, statements, stockLevels, stockMovements, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { move } from "./stock";
 import { once } from "./repeat";
@@ -175,6 +175,16 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
         // Only labor can be a service; lines already on work orders keep their category.
         isService: (input.type ?? it.type) === "labor" && (input.isService ?? it.isService),
       }).where(eq(items.id, id));
+      // A rename reaches the lines of cars still in the shop whose statement is not fully paid; released or paid ones keep the old name.
+      const code = input.code ?? it.code;
+      if (nameAr !== it.nameAr || code !== it.code) {
+        const inShop = tx.select({ id: workOrders.id }).from(workOrders).where(inArray(workOrders.status, ["open", "ready"]));
+        const unpaid = tx.select({ id: statements.id }).from(statements).where(and(eq(statements.status, "final"),
+          sql`coalesce((select sum(${payments.amountPt}) from ${payments} where ${payments.statementId} = ${statements.id}), 0) < ${statements.amountDuePt}`));
+        await tx.update(docLines).set({ name: nameAr, code, updatedAt: new Date() }).where(and(
+          eq(docLines.itemId, id), isNull(docLines.archivedAt), inArray(docLines.workOrderId, inShop),
+          or(isNull(docLines.statementId), inArray(docLines.statementId, unpaid))));
+      }
       for (const v of input.variants ?? []) {
         const [old] = v.id ? await tx.select().from(itemVariants).where(and(eq(itemVariants.id, v.id), eq(itemVariants.itemId, id))) : [];
         if (old) {
