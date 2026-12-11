@@ -6,7 +6,7 @@ import { PageHead, PageState } from "../shell/Shell";
 import { daysIn, go, since, useCan, useRemembered } from "../lib";
 import { qs, useApi, useLongStayDays } from "../data/hooks";
 import type { User, WOStatus, WorkOrderRow } from "../data/types";
-import { carName, CarPlate, StatusBadge, WO_TYPE } from "./common";
+import { carName, CarPlate, CarRow, StatusBadge, WO_TYPE } from "./common";
 
 type Tone = "ok" | "warn" | "bad" | "neutral";
 type Step = { tone: Tone; icon: ReactNode; text: string; action?: { label: string; icon: ReactNode; to: string; primary?: boolean } };
@@ -51,6 +51,9 @@ export function Reception() {
   const count = (st?: WOStatus) => <span className="rcp-count">{f.n(st ? shopRows.filter((w) => w.status === st).length : shopRows.length)}</span>;
   const late = shopRows.filter((w) => daysIn(w.enteredAt) >= longDays).length;
   const rows = list.data ?? [];
+  const [shown, setShown] = useState(30); // phone list: 30 rows at a time
+  const statusLabel = (st: string) => ({ in_shop: "في الورشة", open: "جاري الشغل", ready: "جاهز للتسليم", delivered: "تم التسليم", all: "الكل" } as Record<string, string>)[st];
+  const shopCount = (st?: WOStatus) => f.n(st ? shopRows.filter((w) => w.status === st).length : shopRows.length);
   return (
     <div className="rcp">
       <PageHead title="الاستقبال وأوامر الشغل"
@@ -61,17 +64,42 @@ export function Reception() {
           <Search />
           <Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && rows.length === 1) go(`/work-orders/${rows[0].id}`); }} placeholder="رقم الأمر، اللوحة، الشاسيه أو العميل" aria-label="بحث في أوامر الشغل" />
         </div>
-        <Segmented label="الحالة" value={status} onChange={setStatus} options={[
+        {/* Phone: the two filters side by side; each opens the phone's own picker */}
+        <div className="rcp-filters phone-only">
+          <Select value={status} onChange={(e) => { setStatus(e.target.value as typeof status); setShown(30); }} aria-label="الحالة">
+            <option value="in_shop">{statusLabel("in_shop")} ({shopCount()})</option>
+            <option value="open">{statusLabel("open")} ({shopCount("open")})</option>
+            <option value="ready">{statusLabel("ready")} ({shopCount("ready")})</option>
+            <option value="delivered">{statusLabel("delivered")}</option>
+            <option value="all">{statusLabel("all")}</option>
+          </Select>
+          <Select value={eng} onChange={(e) => { setEng(e.target.value); setShown(30); }} aria-label="المهندس">
+            <option value="">كل المهندسين</option>
+            {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}
+          </Select>
+        </div>
+        <span className="rcp-desk-filters"><Segmented label="الحالة" value={status} onChange={setStatus} options={[
           { value: "in_shop", label: <>في الورشة {count()}</> }, { value: "open", label: <>جاري الشغل {count("open")}</> }, { value: "ready", label: <>جاهز للتسليم {count("ready")}</> }, { value: "delivered", label: "تم التسليم" }, { value: "all", label: "الكل" },
         ]} />
         <Select value={eng} onChange={(e) => setEng(e.target.value)} aria-label="المهندس" style={{ width: 200 }}>
           <option value="">كل المهندسين</option>
           {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}
-        </Select>
+        </Select></span>
       </div>
       <PageState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} />
-      <div className="panel">
-        <div className="table-wrap">
+      {rows.length > 0 && (
+        <div className="rcp-phone phone-only">
+          <div className="car-rows">
+            {rows.slice(0, shown).map((w) => {
+              const step = nextStep(w, canBill, f.date);
+              return <CarRow key={w.id} wo={w} longDays={longDays} flag={step && (step.tone === "bad" || step.text === "التسليم النهارده") ? { text: step.text, tone: step.tone } : undefined} />; // late or due today; a missing date is the job page's business
+            })}
+          </div>
+          {rows.length > shown && <Button block onClick={() => setShown(shown + 30)}>عرض المزيد ({f.n(rows.length - shown)})</Button>}
+        </div>
+      )}
+      <div className="panel rcp-panel">
+        <div className="table-wrap hide-sm">
           <table className="table rcp-table">
             <thead>
               <tr><th>رقم الأمر</th><th>الحالة والخطوة الجاية</th><th>السيارة واللوحة</th><th>العميل والملاحظات</th><th>مهندس الاستقبال</th><th>في الورشة من</th><th><span className="sr-only">الإجراء</span></th></tr>

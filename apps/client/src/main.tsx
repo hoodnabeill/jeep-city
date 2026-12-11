@@ -8,6 +8,20 @@ import { App } from "./App";
 import { applyTheme, applyUiScale, SessionProvider } from "./lib";
 import { setUpNativeShell } from "./native";
 
+// A phone held sideways is wider than 760px and got the desktop layout (side rail, tall bar) on a 390px-high screen.
+// On a phone-sized touch screen the page is laid out 760px wide in landscape, so it keeps the phone layout.
+function fitPhoneLandscape() {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (!meta) return;
+  const phone = matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 520;
+  const wide = Math.max(screen.width, screen.height) > 760 && matchMedia("(orientation: landscape)").matches; // iPhone keeps screen.width when turned
+  const want = phone && wide ? "width=760, viewport-fit=cover" : "width=device-width, initial-scale=1.0, viewport-fit=cover";
+  if (meta.content !== want) meta.content = want;
+}
+fitPhoneLandscape();
+addEventListener("resize", fitPhoneLandscape);
+addEventListener("orientationchange", fitPhoneLandscape);
+
 applyTheme();
 setUpNativeShell();
 applyUiScale();

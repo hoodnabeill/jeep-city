@@ -37,6 +37,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   useHotkey("k", () => setPaletteOpen(true));
+  useEffect(() => { const open = () => setPaletteOpen(true); addEventListener("jc:search", open); return () => removeEventListener("jc:search", open); }, []); // the home search box
   const [keysOpen, setKeysOpen] = useState(false);
   const canIntake = useCan("workOrder.create");
   // Single keys when not typing (e.code, so they work on an Arabic keyboard layout too): / search, N receive a car, ? this list.
@@ -97,7 +98,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
         <TopBar path={path} onSearch={() => setPaletteOpen(true)} onVoice={() => { setVoiceOpen(true); setPaletteOpen(true); }} inShop={inShop.data ?? []} />
         {section && isNavRoot(path) && visibleNav(section, user).length > 1 && (
           <nav className="subtabs" aria-label={`صفحات ${section.label}`}>
-            {visibleNav(section, user).map((n) => <Link key={n.to} to={n.to} aria-current={current === n.to ? "page" : undefined}>{n.label}</Link>)}
+            {visibleNav(section, user).map((n) => <Link key={n.to} to={n.to} aria-current={current === n.to ? "page" : undefined}>{n.short ?? n.label}</Link>)}
           </nav>
         )}
         <PingAlert />
@@ -105,7 +106,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
       </div>
       {/* Phones: the four sections (same as the home tiles), with labels, at the bottom within thumb reach. */}
       <nav className="tabbar" aria-label="الأقسام">
-        {[{ id: "home", to: "/", label: "الرئيسية", icon: LayoutGrid, on: path === "/" }, ...sections.map((s) => ({ id: s.id, to: visibleNav(s, user)[0].to, label: s.short, icon: s.icon, on: s.id === section?.id }))].map((t) => (
+        {[{ id: "home", to: "/", label: "الرئيسية", icon: LayoutGrid, on: path === "/" }, ...sections.filter((s) => s.id !== "users").map((s) => ({ id: s.id, to: visibleNav(s, user)[0].to, label: s.short, icon: s.icon, on: s.id === section?.id }))].map((t) => (
           <Link key={t.id} to={t.to} className="tabbar__item" aria-current={t.on ? "page" : undefined}>
             <span className="tabbar__icon"><t.icon aria-hidden />{t.id === "reception" && !!inShop.data?.length && <span className="tabbar__count num">{inShop.data.length}</span>}</span>
             <span className="tabbar__label">{t.label}</span>
@@ -129,6 +130,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
   const { user, sync, signOut } = useSession();
   const f = useFmt();
   const [menu, setMenu] = useState<"" | "alerts" | "user" | "sync">("");
+  useEffect(() => setMenu(""), [path]); // a menu never stays open over the next page
   const q = useSyncState();
   const ref = useRef<HTMLDivElement>(null);
   const low = useApi<{ item: { id: string; nameAr: string; unit: string }; variant: { id: string; grade: keyof typeof GRADE_LABEL | null; qtyMilli: number; minQtyMilli: number } }[]>("/items/low-stock");
@@ -150,6 +152,10 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
   const lowList = low.data ?? [];
   const dueList = feed.data?.reminders ?? [], debtList = feed.data?.debts ?? [];
   const alertCount = lowList.length + longStay.length + dueList.length + debtList.length;
+  // What needs someone today; stock running low is listed under the bell, not counted as urgent on the phone.
+  const urgentCount = longStay.length + dueList.length + debtList.length;
+  const idle = sync === "online" && !q.pending && !q.downloading && !q.failed.length;
+  const seeUsers = can(user, "settings.manage"), seeLog = can(user, "audit.view");
   return (
     <header className="topbar" ref={ref}>
       {/* Phone app bar: back on detail pages, and where you are. */}
@@ -160,10 +166,10 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
         <span>ابحث برقم اللوحة، الشاسيه، العميل، الصنف أو رقم البيان</span>
         <Kbd>Ctrl K</Kbd>
       </button>
-      {canListen() && <button type="button" className="icon-btn topbar__mic" aria-label="بحث بالصوت: قول رقم اللوحة أو اسم العميل" title="بحث بالصوت" onClick={onVoice}><Mic /></button>}
+      {canListen() && <button type="button" className="icon-btn topbar__mic hide-sm" aria-label="بحث بالصوت: قول رقم اللوحة أو اسم العميل" title="بحث بالصوت" onClick={onVoice}><Mic /></button>}
       <div className="topbar__end">
         <div className="pop-anchor">
-          <button type="button" className={`sync ${q.failed.length ? "is-offline" : syncView.cls}`} aria-expanded={menu === "sync"} onClick={() => setMenu(menu === "sync" ? "" : "sync")}>
+          <button type="button" className={`sync ${q.failed.length ? "is-offline" : syncView.cls}${idle ? " is-idle" : ""}`} aria-expanded={menu === "sync"} onClick={() => setMenu(menu === "sync" ? "" : "sync")}>
             {syncView.icon}<span>{q.failed.length ? `${f.n(q.failed.length)} تغيير مرفوض` : syncView.label}</span>
           </button>
           {menu === "sync" && (
@@ -195,9 +201,9 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
             </div>
           )}
         </div>
-        <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} title={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}</button>
+        <button type="button" className="icon-btn hide-sm" aria-pressed={hidden} aria-label={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} title={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}</button>
         {can(user, "settings.manage") && <Link to="/settings" className="icon-btn" aria-label="الإعدادات" title="الإعدادات"><Settings /></Link>}
-        <div className="pop-anchor">
+        <div className="pop-anchor hide-sm">
           <button type="button" className="icon-btn" aria-label={`التنبيهات (${alertCount})`} aria-expanded={menu === "alerts"} onClick={() => setMenu(menu === "alerts" ? "" : "alerts")}>
             <Bell />
             {alertCount > 0 && <span className="dot-count">{alertCount}</span>}
@@ -245,7 +251,12 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
           </button>
           {menu === "user" && (
             <div className="pop pop--user">
+              {/* Phone: what left the top bar lives here. */}
+              <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/alerts"); }}><Bell />التنبيهات والتذكيرات{urgentCount > 0 && <span className="pop__count num">{f.n(urgentCount)}</span>}</button>
+              <button type="button" className="pop__item phone-only" aria-pressed={hidden} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}{hidden ? "إظهار المبالغ" : "إخفاء المبالغ"}</button>
               {can(user, "settings.manage") && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/settings"); }}><Settings />الإعدادات</button>}
+              {seeUsers && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/users"); }}><UserRoundCog />المستخدمين والصلاحيات</button>}
+              {seeLog && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/activity"); }}><History />سجل العمليات</button>}
               <UiScalePicker />
               <ThemePicker />
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/change-password"); }}><KeyRound />تغيير كلمة المرور</button>
@@ -280,6 +291,7 @@ function waitingDetail(m: Mutation, f: ReturnType<typeof useFmt>) {
 type Hit = { key: string; group: string; title: ReactNode; sub?: ReactNode; to: string; lead?: ReactNode };
 function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: () => void; listening: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [res, setRes] = useState<{ q: string; hits: Hit[] } | null>(null); // the answer, tagged with the query it answers
@@ -288,7 +300,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   const userId = useSession().user?.id;
   useEffect(() => {
     const d = ref.current!;
-    if (open && !d.open) { d.showModal(); setQ(""); setSel(0); }
+    if (open && !d.open) { d.showModal(); setQ(""); setSel(0); inputRef.current?.focus(); }
     if (!open && d.open) d.close();
   }, [open]);
 
@@ -343,7 +355,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
       <div className="palette__input">
         <button type="button" className="icon-btn palette__close" aria-label="إغلاق البحث" onClick={onClose}><ArrowRight /></button>
         <Search aria-hidden />
-        <input autoFocus value={q} placeholder="لوحة، شاسيه، اسم عميل، موبايل، صنف، باركود، رقم بيان أو أمر شغل"
+        <input ref={inputRef} autoFocus value={q} placeholder="لوحة، شاسيه، اسم عميل، موبايل، صنف، باركود، رقم بيان أو أمر شغل"
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, shown.length - 1)); }
@@ -384,13 +396,15 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   );
 }
 
-export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; back?: { to: string; label: string } }) {
+/** `sub` is information about the page; `hint` is help text, which the phone layout leaves out. */
+export function PageHead({ title, sub, hint, actions, back }: { title: ReactNode; sub?: ReactNode; hint?: ReactNode; actions?: ReactNode; back?: { to: string; label: string } }) {
   return (
     <div className="page-head">
       <div>
         {back && <Link to={back.to} className="page-head__back"><ArrowRight aria-hidden />{back.label}</Link>}
         <h1>{title}</h1>
         {sub && <p className="page-head__sub">{sub}</p>}
+        {hint && <p className="page-head__sub page-head__hint">{hint}</p>}
       </div>
       {actions && <div className="page-head__actions">{actions}</div>}
     </div>

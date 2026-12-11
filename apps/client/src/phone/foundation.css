@@ -54,14 +54,33 @@
   .search-tools .icon-btn { width: var(--touch); height: var(--touch); }
   .input-group:has(.search-tools) > .input { padding-inline-end: 112px; }
 
+  /* ---------- Calm top bar: back, title, search, the account menu. Voice search sits in the search sheet; the eye,
+     alerts, settings and users sit in the account menu; sync shows only when it has something to say. ---------- */
+  .sync.is-idle { display: none; }
+  .pop__count { margin-inline-start: auto; min-width: 24px; height: 22px; padding: 0 6px; display: grid; place-items: center; background: var(--jc-yellow); color: var(--on-yellow); font-size: 12px; font-weight: 700; }
+
+  /* ---------- Help text stays on the desktop; the phone shows the work ---------- */
+  .panel__hint, .page-head__hint { display: none; }
+
   /* ---------- Sub-tabs: the section's pages, same glass as the bar above ---------- */
   .subtabs { background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
-  .subtabs a { height: var(--touch); }
+  .subtabs a { height: var(--touch); flex: 1 0 auto; justify-content: center; padding-inline: 12px; font-size: 0.94rem; }
+  /* The sub-tab already names the page: its big heading would say it a second time */
+  .subtabs ~ .page > * > .page-head > div > h1, .subtabs ~ .page > .page-head > div > h1 { display: none; }
 
-  /* ---------- Bottom tab bar: Brand Black glass ---------- */
+  /* ---------- Bottom tab bar: Brand Black glass; labels and counts at 12px, readable at arm's length ---------- */
+  .tabbar__label { font-size: 0.75rem; }
+  .tabbar__count { font-size: 12px; }
   .tabbar {
     padding-left: var(--safe-l); padding-right: var(--safe-r);
     background: var(--glass-nav); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+
+  /* ---------- Landscape on a phone (short screen): slimmer bars, icons-only tabs, so the page keeps its height ---------- */
+  @media (max-height: 480px) {
+    :root { --appbar-h: 48px; --tabbar-h: 48px; }
+    .tabbar__label { display: none; }
+    .subtabs a { height: 40px; }
   }
 
   /* ---------- Page: clear of the side insets; the bottom padding already clears tab bar + floating action ---------- */

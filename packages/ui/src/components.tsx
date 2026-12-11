@@ -175,9 +175,9 @@ export function Tabs<T extends string>({ items, value, onChange, label }: {
 
 /* ---------- Badges ---------- */
 export type Tone = "neutral" | "ok" | "warn" | "bad" | "work" | "ink" | "outline";
-export function Badge({ tone = "neutral", dot, size, children }: { tone?: Tone; dot?: boolean; size?: "lg"; children: ReactNode }) {
+export function Badge({ tone = "neutral", dot, size, className, children }: { tone?: Tone; dot?: boolean; size?: "lg"; className?: string; children: ReactNode }) {
   return (
-    <span className={cx("badge", tone !== "neutral" && `badge--${tone}`, size && "badge--lg")}>
+    <span className={cx("badge", tone !== "neutral" && `badge--${tone}`, size && "badge--lg", className)}>
       {dot && <span className="dot" aria-hidden />}
       {children}
     </span>
@@ -190,8 +190,9 @@ export function GradeBadge({ grade, size }: { grade: Grade; size?: "lg" }) {
 }
 
 /* ---------- Panel ---------- */
-export function Panel({ title, sub, icon, actions, children, footer, raised, flush, className, id }: {
-  title?: ReactNode; sub?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; footer?: ReactNode;
+/** `sub` is information (a count, a grade, a phone number); `hint` is help text, which the phone layout leaves out. */
+export function Panel({ title, sub, hint, icon, actions, children, footer, raised, flush, className, id }: {
+  title?: ReactNode; sub?: ReactNode; hint?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; footer?: ReactNode;
   raised?: boolean; flush?: boolean; className?: string; id?: string;
 }) {
   return (
@@ -201,6 +202,7 @@ export function Panel({ title, sub, icon, actions, children, footer, raised, flu
           <div>
             {title && <h2 className="panel__title">{icon}{title}</h2>}
             {sub && <p className="panel__sub">{sub}</p>}
+            {hint && <p className="panel__sub panel__hint">{hint}</p>}
           </div>
           {actions && <div style={{ display: "flex", gap: 8, alignItems: "center" }}>{actions}</div>}
         </header>

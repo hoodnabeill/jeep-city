@@ -26,6 +26,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
   // shortcut: quick labor = first labor items by code; make it a Settings list when the shop picks its favourites.
   const quick = useApi<CatalogHit[]>("/catalog?q=L-&kind=labor");
   const [tab, setTab] = useState<"work" | "intake" | "approvals" | "notes">("work");
+  const [sumOpen, setSumOpen] = useState(false); // phone: the totals breakdown, folded
+  const [factsOpen, setFactsOpen] = useState(false); // phone: every visit detail, folded
   const [approveOpen, setApproveOpen] = useState(false);
   // Empty order only: the add field starts a job by name, or issues a part first (a loose job).
   const [firstAdd, setFirstAdd] = useState<"labor" | "parts">("labor");
@@ -89,7 +91,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
         <div className="wo-bar__row">
           <div className="wo-bar__id">
             <Link to="/reception" className="page-head__back"><ArrowRight aria-hidden />الاستقبال وأوامر الشغل</Link>
-            <h1>أمر شغل <span className="num">{f.s(wo.number)}</span><Badge tone="outline">{WO_TYPE[wo.type]}</Badge>{wo.comeback && <Badge tone="bad">صيانة مرتجعة</Badge>}</h1>
+            <h1>أمر شغل <span className="num">{f.s(wo.number)}</span><Badge tone="outline" className={wo.type === "repair" ? "hide-sm" : undefined}>{WO_TYPE[wo.type]}</Badge>{wo.comeback && <Badge tone="bad">صيانة مرتجعة</Badge>}</h1>
           </div>
           <div className="wo-bar__car">
             <CarPlate v={v} />
@@ -134,8 +136,8 @@ export function WorkOrderScreen({ id }: { id: string }) {
           {tab === "work" && (
             <>
               {hidden && <div className="lock-note"><EyeOff /><div>الأسعار القديمة مخفية لحسابك.</div></div>}
-              <Panel title="العمليات" icon={<Wrench />} flush className="wo-jobs"
-                sub={editable ? "صرف القطعة يخصم من المخزن فورًا، وحذف البند يرجع الكمية للمخزن." : undefined}
+              <Panel title="العمليات" icon={<Wrench />} flush className={`wo-jobs${jobs.length ? "" : " wo-jobs--empty"}`}
+                hint={editable ? "صرف القطعة يخصم من المخزن فورًا، وحذف البند يرجع الكمية للمخزن." : undefined}
                 actions={laborJobs > 0 && <span className="wo-jobs__done">انتهى <b className="num">{f.n(doneJobs)}</b> من <b className="num">{f.n(laborJobs)}</b></span>}>
                 <div className="jobs">
                   {/* An empty order still shows one job's shape (sections, header rows, totals foot), so the advisor sees where lines will land. */}
@@ -211,9 +213,10 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
 
         <aside className="sticky-side stack">
-          {!hidden && <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}`}>
+          {!hidden && <div className={`totals wo-sum${t.amountDuePt ? "" : " wo-sum--zero"}${sumOpen ? " wo-sum--open" : ""}`}>
             <div className="totals__due">
-              <div className="totals__due-label"><span>الإجمالي حتى الآن</span><span>قبل الخصم</span></div>
+              <div className="totals__due-label"><span>الإجمالي حتى الآن</span><span>قبل الخصم</span>
+                <button type="button" className="link phone-only wo-sum__toggle" aria-expanded={sumOpen} onClick={() => setSumOpen(!sumOpen)}>{sumOpen ? "إخفاء التفاصيل" : "التفاصيل"}</button></div>
               <div className="totals__due-value"><Money pt={t.amountDuePt} /></div>
               <dl className="wo-sum__rows">
                 {([["المصنعيات", t.gross.labor], ["قطع الغيار", t.gross.part], ["الزيوت والخامات", t.gross.oil + t.gross.material + t.gross.paint], ["الخدمات", t.gross.service], ...(vat.enabled ? [["الضريبة", t.taxPt] as const] : [])] as const).map(([label, pt]) => (
@@ -228,23 +231,32 @@ export function WorkOrderScreen({ id }: { id: string }) {
               </div>
             )}
           </div>}
-          <div className="wo-facts">
+          <div className={`wo-facts${factsOpen ? " wo-facts--open" : ""}`}>
             <h2 className="wo-facts__title">بيانات الزيارة</h2>
             <dl className="wo-meta">
               {v?.chassis && <div><dt>الشاسيه</dt><dd className="num wo-meta__vin">{v.chassis}<CopyButton text={v.chassis} label="الشاسيه" /></dd></div>}
-              <div><dt>مهندس الاستقبال</dt><dd>{wo.engineer ?? "—"}{editable && <button type="button" className="link" aria-label="تغيير مهندس الاستقبال والفنيين" onClick={() => setStaff({ engineer: wo.receptionUserId ?? "", techs: wo.technicians.map((x) => x.id) })}>تغيير</button>}</dd></div>
+              <div className="wo-meta__key"><dt>مهندس الاستقبال</dt><dd>{wo.engineer ?? "—"}{editable && <button type="button" className="link" aria-label="تغيير مهندس الاستقبال والفنيين" onClick={() => setStaff({ engineer: wo.receptionUserId ?? "", techs: wo.technicians.map((x) => x.id) })}>تغيير</button>}</dd></div>
               <div><dt>الفنيين</dt><dd>{wo.technicians.map((x) => x.name).join("، ") || <span className="subtle">لم يُحدد</span>}</dd></div>
               <div><dt>الدخول</dt><dd><When iso={wo.enteredAt} /></dd></div>
-              <div><dt>التسليم المتوقع</dt><dd>{wo.expectedAt ? <When iso={wo.expectedAt} /> : <span className="subtle">—</span>}</dd></div>
-              <div><dt>عداد الدخول</dt><dd><span className="num">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} كم` : "—"}</span>{canFixOdo && <button type="button" className="link" onClick={() => setOdoFix({ km: wo.odometerIn != null ? String(wo.odometerIn) : "", reason: "" })}>تصحيح</button>}</dd></div>
+              <div className="wo-meta__key"><dt>التسليم المتوقع</dt><dd>{wo.expectedAt ? <When iso={wo.expectedAt} /> : <span className="subtle">—</span>}</dd></div>
+              <div className="wo-meta__key"><dt>عداد الدخول</dt><dd><span className="num">{wo.odometerIn != null ? `${f.n(wo.odometerIn)} كم` : "—"}</span>{canFixOdo && <button type="button" className="link" onClick={() => setOdoFix({ km: wo.odometerIn != null ? String(wo.odometerIn) : "", reason: "" })}>تصحيح</button>}</dd></div>
               <div><dt>منذ آخر زيارة</dt><dd>{wo.previousOdometer && wo.odometerIn != null ? <span className="num" style={{ color: "var(--ok)" }}>+{f.n(wo.odometerIn - wo.previousOdometer.km)} كم</span> : "أول زيارة"}</dd></div>
             </dl>
+            <button type="button" className="link phone-only wo-facts__toggle" aria-expanded={factsOpen} onClick={() => setFactsOpen(!factsOpen)}>{factsOpen ? "أقل" : "كل بيانات الزيارة"}</button>
             <WhatsAppButton phone={c.whatsapp ?? c.mobile} label={`محادثة واتساب مع ${firstName(c.name)}`} size="md" />
             {c.internalNotes && <p className="hint-line">ملاحظة داخلية: {c.internalNotes}</p>}
           </div>
         </aside>
       </div>
 
+      {(wo.statement || (wo.type === "repair" && editable && wo.lines.length > 0)) && (
+        <div className="wo-paybar phone-only">
+          {!hidden && !wo.statement && <span className="wo-paybar__sum"><span>الإجمالي</span><Money pt={t.amountDuePt} /></span>}
+          {wo.statement
+            ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/${wo.statement!.id}`)}>فتح البيان {f.s(wo.statement.number)}</Button>
+            : <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان</Button>}
+        </div>
+      )}
       <Dialog open={!!odoFix} onClose={() => setOdoFix(null)} title="تصحيح قراءة العداد"
         footer={<><Button onClick={() => setOdoFix(null)}>رجوع</Button><Button variant="primary" disabled={!odoFix?.km || (odoFix?.reason.trim().length ?? 0) < 3} onClick={async () => {
           const r = await run(() => api(`/work-orders/${id}/odometer`, { method: "PATCH", body: { km: Number(odoFix!.km.replace(/[^\d]/g, "")), reason: odoFix!.reason.trim() } }), "اتصحح العداد.");
@@ -358,7 +370,7 @@ function OutsideCosts({ wo }: { wo: WorkOrder }) {
   const totalPt = rows.reduce((a, r) => a + r.e.amountPt, 0);
   return (
     <Panel title="مصاريف برا على العربية" icon={<ReceiptText />} flush
-      sub={rows.length ? <>الإجمالي <Money pt={totalPt} /></> : "خراطة أو مواصلات أو أي حاجة اتدفعت برا على العربية دي."}
+      sub={rows.length ? <>الإجمالي <Money pt={totalPt} /></> : undefined} hint={rows.length ? undefined : "خراطة أو مواصلات أو أي حاجة اتدفعت برا على العربية دي."}
       actions={wo.editable && <Button size="sm" icon={<Plus />} onClick={() => setAdding(true)}>مصروف برا</Button>}>
       {rows.length > 0 && <div className="table-wrap"><table className="table">
         <thead><tr><th>التاريخ</th><th>البند</th><th>الورشة أو المحل</th><th>اتدفع</th><th className="num">المبلغ</th><th>على العميل</th></tr></thead>

@@ -182,6 +182,26 @@ export function CarTile({ wo, longDays }: { wo: WorkOrderRow; longDays: number }
   );
 }
 
+/** One car in the shop as a single short row (phone lists): plate, customer, car and complaint, status and time in. */
+export function CarRow({ wo, longDays, flag }: { wo: WorkOrderRow; longDays: number; flag?: { text: string; tone: string } }) {
+  const late = daysIn(wo.enteredAt) >= longDays;
+  const s = WO_STATUS[wo.status];
+  return (
+    <Link to={`/work-orders/${wo.id}`} className="car-row">
+      <span className="car-row__plate"><CarPlate v={wo.vehicle} /></span>
+      <span className="car-row__main">
+        <b className="car-row__who">{wo.customer.name}</b>
+        {flag && <span className={`car-row__flag is-${flag.tone}`}>{flag.text}</span>}
+        <span className="car-row__what">{[carName(wo.vehicle), wo.complaint].filter(Boolean).join(" · ") || (wo.type !== "repair" ? WO_TYPE[wo.type] : "")}</span>
+      </span>
+      <span className="car-row__end">
+        <span className={`car-row__status is-${s.tone}`}>{s.label}</span>
+        <span className={`car-row__since${late ? " is-late" : ""}`}>{since(wo.enteredAt)}</span>
+      </span>
+    </Link>
+  );
+}
+
 export function WhatsAppButton({ phone, text, size = "sm", label = "واتساب" }: { phone?: string | null; text?: string; size?: "sm" | "md"; label?: string }) {
   const href = phone ? whatsappLink(phone, text) : null;
   if (!href) return <Button size={size} variant="whatsapp" disabled title="رقم الواتساب غير صحيح أو غير مسجل" icon={<MessageCircle />}>{label}</Button>;
