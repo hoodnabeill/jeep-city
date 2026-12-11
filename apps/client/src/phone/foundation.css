@@ -189,3 +189,7 @@
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
 }
+@media screen and (max-width: 760px) {
+  /* Money privacy: one eye in the top bar for the whole app; a hidden amount is just dots, no eye beside each number */
+  .money__eye { display: none; }
+}

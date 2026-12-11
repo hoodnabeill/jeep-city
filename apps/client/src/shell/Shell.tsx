@@ -201,7 +201,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
             </div>
           )}
         </div>
-        <button type="button" className="icon-btn hide-sm" aria-pressed={hidden} aria-label={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} title={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}</button>
+        <button type="button" className="icon-btn topbar__eye" aria-pressed={hidden} aria-label={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} title={hidden ? "إظهار المبالغ" : "إخفاء المبالغ"} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}</button>
         {can(user, "settings.manage") && <Link to="/settings" className="icon-btn" aria-label="الإعدادات" title="الإعدادات"><Settings /></Link>}
         <div className="pop-anchor hide-sm">
           <button type="button" className="icon-btn" aria-label={`التنبيهات (${alertCount})`} aria-expanded={menu === "alerts"} onClick={() => setMenu(menu === "alerts" ? "" : "alerts")}>
@@ -253,7 +253,6 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
             <div className="pop pop--user">
               {/* Phone: what left the top bar lives here. */}
               <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/alerts"); }}><Bell />التنبيهات والتذكيرات{urgentCount > 0 && <span className="pop__count num">{f.n(urgentCount)}</span>}</button>
-              <button type="button" className="pop__item phone-only" aria-pressed={hidden} onClick={() => setHidden(!hidden)}>{hidden ? <Eye /> : <EyeOff />}{hidden ? "إظهار المبالغ" : "إخفاء المبالغ"}</button>
               {can(user, "settings.manage") && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/settings"); }}><Settings />الإعدادات</button>}
               {seeUsers && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/users"); }}><UserRoundCog />المستخدمين والصلاحيات</button>}
               {seeLog && <button type="button" className="pop__item phone-only" onClick={() => { setMenu(""); go("/activity"); }}><History />سجل العمليات</button>}
