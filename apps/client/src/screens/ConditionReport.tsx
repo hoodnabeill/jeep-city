@@ -73,9 +73,12 @@ export function ConditionReport({ id }: { id: string }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const phone = useIsPhone();
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [startFresh, setStartFresh] = useState<boolean | null>(null);
   useEffect(() => {
     if (cq.data && !dirty) { setChecks(keyed(cq.data.items)); setSummary(cq.data.summary ?? ""); }
-  }, [cq.data, dirty]);
+    if (cq.data && startFresh === null) setStartFresh(!cq.data.items.some((x) => x.status !== "unchecked") && !cq.data.summary);
+  }, [cq.data, dirty, startFresh]);
   const wo = woq.data;
   if (!wo || !checks) return <PageState loading={woq.loading || cq.loading} error={woq.error ?? cq.error} onRetry={() => { woq.reload(); cq.reload(); }} />;
   const c = wo.customer, v = wo.vehicle;
@@ -102,6 +105,9 @@ export function ConditionReport({ id }: { id: string }) {
     return r;
   };
   const pct = Math.round((done / Math.max(1, checks.length)) * 100);
+  // A fresh report on a phone opens on the checklist; the free findings wait in one row under it.
+  // The order is fixed when the page opens, so nothing jumps while the engineer works.
+  const fresh = phone && !!startFresh;
 
   return (
     <div className="stack dx">
@@ -113,7 +119,7 @@ export function ConditionReport({ id }: { id: string }) {
           <Button variant="primary" className="hide-sm" icon={<Save />} disabled={!dirty || busy} onClick={save}>حفظ التقرير</Button>
         </>} />
 
-      <div className="dx-progress" aria-label="تقدّم الفحص">
+      {!(fresh && done === 0) && <div className="dx-progress" aria-label="تقدّم الفحص">
         <div className="dx-progress__text">اتفحص <b className="num">{f.n(done)}</b> من <b className="num">{f.n(checks.length)}</b></div>
         <div className="dx-progress__bar" role="progressbar" aria-valuemin={0} aria-valuemax={checks.length} aria-valuenow={done}><i style={{ width: `${pct}%` }} /></div>
         <div className="dx-progress__counts">
@@ -122,11 +128,37 @@ export function ConditionReport({ id }: { id: string }) {
           {count("good") > 0 && <Badge tone="ok">{f.n(count("good"))} سليم</Badge>}
           {estimate > 0 && <span className="dx-estimate">تقدير الإصلاح <Money pt={estimate} /></span>}
         </div>
-      </div>
+      </div>}
 
       <div className="grid-main-side">
         <div className="stack">
-          <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
+{fresh ? <>          <Panel title="الفحص" flush className="dx-checks" sub={phone ? (fresh && done === 0 && wo.complaint ? `شكوى العميل: ${wo.complaint}` : undefined) : "اضغط الحالة مرة تانية عشان تلغيها."}>
+            {systems.map((s) => (
+              <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
+                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
+            ))}
+          </Panel>
+          {fresh && !noteOpen && !extras.length ? (
+            <button type="button" className="dx-addnote" onClick={() => setNoteOpen(true)}><Plus aria-hidden />ملاحظة من عندك <span>(اكتبها أو قولها)</span></button>
+          ) : <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
+            <div className="stack" style={{ gap: 10 }}>
+              {wo.complaint && <p className="dx-complaint"><span>شكوى العميل:</span> {wo.complaint}</p>}
+              <LineComposer onAdd={addExtra} first={!extras.length} />
+              {extras.length > 0 && (
+                <ol className="dx-lines">
+                  {extras.map((x) => (
+                    <li key={x._k}><CheckCard x={x} woId={wo.id} custom onChange={(p) => set(x._k!, p)} onRemove={() => setMany(checks.filter((y) => y._k !== x._k))} /></li>
+                  ))}
+                </ol>
+              )}
+              {(!phone || done > 0 || summary) && <label className="dx-summary">
+                <span>الخلاصة للعميل <em>(اختياري)</em></span>
+                <Textarea rows={2} value={summary} placeholder="مثلًا: العربية محتاجة فرامل كاملة وكاوتش أمامي، والدهان أصلي ما عدا السقف وطرف الكابوت."
+                  onChange={(e) => { setDirty(true); setSummary(e.target.value); }} />
+              </label>}
+            </div>
+          </Panel>}
+</> : <>          <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
             <div className="stack" style={{ gap: 10 }}>
               {wo.complaint && <p className="dx-complaint"><span>شكوى العميل:</span> {wo.complaint}</p>}
               <LineComposer onAdd={addExtra} first={!extras.length} />
@@ -151,6 +183,7 @@ export function ConditionReport({ id }: { id: string }) {
                 onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
             ))}
           </Panel>
+</>}
         </div>
 
         <aside className="sticky-side stack cond-side">

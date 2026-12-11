@@ -175,3 +175,6 @@
 .dx-fee em { font-style: normal; font-weight: 600; color: var(--text-muted); }
 div.dx-fee:has(> span) { grid-template-columns: 1fr auto; align-items: center; }
 .dx-complaint span { display: inline; }
+.dx-addnote { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 16px; border: 1px dashed var(--line-strong, var(--line)); background: var(--surface); font: inherit; font-weight: 800; color: var(--text); cursor: pointer; }
+.dx-addnote svg { width: 18px; height: 18px; }
+.dx-addnote span { font-weight: 600; color: var(--text-muted); }
