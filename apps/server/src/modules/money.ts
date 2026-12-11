@@ -20,13 +20,27 @@ async function openSession(db: Db) {
   return s ?? null;
 }
 
-/** Expected cash = opening + Σ movements from the session's opening time (to its close, or now). */
+/**
+ * Where a session's count starts: the previous session's close, so cash taken while the drawer was closed lands in the
+ * next session instead of in none. The first session ever starts at its own opening.
+ */
+async function startOf(db: Db, s: typeof cashSessions.$inferSelect) {
+  const [prev] = await db.select({ closedAt: cashSessions.closedAt }).from(cashSessions)
+    .where(and(lte(cashSessions.closedAt, s.openedAt), sql`${cashSessions.id} <> ${s.id}`)).orderBy(desc(cashSessions.closedAt)).limit(1);
+  return prev?.closedAt ?? s.openedAt;
+}
+
+/** Expected cash = opening + Σ movements from the session's start (see startOf) to its close, or now. */
 async function expected(db: Db, s: typeof cashSessions.$inferSelect, until?: Date) {
+  const from = await startOf(db, s);
   const [r] = await db.select({ inPt: sql<string>`coalesce(sum(case when ${cashMovements.amountPt} > 0 then ${cashMovements.amountPt} end), 0)`, outPt: sql<string>`coalesce(sum(case when ${cashMovements.amountPt} < 0 then -${cashMovements.amountPt} end), 0)` })
-    .from(cashMovements).where(and(gte(cashMovements.movedAt, s.openedAt), until ? lt(cashMovements.movedAt, until) : undefined));
+    .from(cashMovements).where(and(gte(cashMovements.movedAt, from), until ? lt(cashMovements.movedAt, until) : undefined));
   const inPt = Number(r.inPt), outPt = Number(r.outPt);
   return { inPt, outPt, expectedPt: s.openingPt + inPt - outPt };
 }
+
+/** Open and close take this lock first, so two taps at once can never open two drawers or close one twice. */
+const lockDrawer = (tx: Db) => tx.execute(sql`lock table cash_sessions in exclusive mode`);
 
 export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
   const cash = [auth, requirePerm("cash.manage")];
@@ -34,31 +48,39 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/cash/current", { preHandler: cash }, async () => {
     const s = await openSession(db);
     if (!s) return { open: false };
-    const moves = await db.select({ m: cashMovements, by: users.displayName }).from(cashMovements).leftJoin(users, eq(users.id, cashMovements.createdBy)).where(gte(cashMovements.movedAt, s.openedAt)).orderBy(asc(cashMovements.movedAt));
-    return { open: true, session: s, ...(await expected(db, s)), movements: moves.map(({ m, by }) => ({ ...m, by })) };
+    const from = await startOf(db, s);
+    const moves = await db.select({ m: cashMovements, by: users.displayName }).from(cashMovements).leftJoin(users, eq(users.id, cashMovements.createdBy)).where(gte(cashMovements.movedAt, from)).orderBy(asc(cashMovements.movedAt));
+    // whileClosed: taken between the last close and this opening; it counts in this session.
+    return { open: true, session: s, ...(await expected(db, s)), movements: moves.map(({ m, by }) => ({ ...m, by, whileClosed: m.movedAt < s.openedAt })) };
   });
 
   app.post("/cash/open", { preHandler: cash }, async (req, reply) => {
     const { openingPt } = z.object({ openingPt: int.nonnegative() }).parse(req.body);
-    if (await openSession(db)) throw new AppError(409, "already_open", "يومية الصندوق مفتوحة بالفعل.");
     const id = uuidv7();
-    await db.insert(cashSessions).values({ id, openedAt: new Date(), openingPt, createdBy: actorOf(req).id });
-    await audit(db, actorOf(req), "cash.open", "cash_session", id, null, { openingPt });
+    await db.transaction(async (tx) => {
+      await lockDrawer(tx);
+      if (await openSession(tx)) throw new AppError(409, "already_open", "يومية الصندوق مفتوحة بالفعل.");
+      await tx.insert(cashSessions).values({ id, openedAt: new Date(), openingPt, createdBy: actorOf(req).id });
+      await audit(tx, actorOf(req), "cash.open", "cash_session", id, null, { openingPt });
+    });
     reply.status(201);
     return { id };
   });
 
   app.post("/cash/close", { preHandler: cash }, async (req) => {
     const p = z.object({ countedPt: int.nonnegative(), note: z.string().trim().max(500).optional() }).parse(req.body);
-    const s = await openSession(db);
-    if (!s) throw new AppError(409, "not_open", "لا توجد يومية مفتوحة.");
-    const now = new Date();
-    const e = await expected(db, s, now);
-    const diff = p.countedPt - e.expectedPt;
-    if (diff !== 0 && !p.note) throw new AppError(422, "note_required", "يوجد فرق بين المفروض والفعلي. اكتب سبب الفرق.", { expectedPt: e.expectedPt, differencePt: diff });
-    await db.update(cashSessions).set({ closedAt: now, closedBy: actorOf(req).id, expectedPt: e.expectedPt, countedPt: p.countedPt, differencePt: diff, note: p.note ?? null, updatedAt: now }).where(eq(cashSessions.id, s.id));
-    await audit(db, actorOf(req), "cash.close", "cash_session", s.id, null, { expectedPt: e.expectedPt, countedPt: p.countedPt, differencePt: diff, note: p.note });
-    return { id: s.id, ...e, countedPt: p.countedPt, differencePt: diff };
+    return db.transaction(async (tx) => {
+      await lockDrawer(tx);
+      const s = await openSession(tx);
+      if (!s) throw new AppError(409, "not_open", "لا توجد يومية مفتوحة.");
+      const now = new Date();
+      const e = await expected(tx, s, now);
+      const diff = p.countedPt - e.expectedPt;
+      if (diff !== 0 && !p.note) throw new AppError(422, "note_required", "يوجد فرق بين المفروض والفعلي. اكتب سبب الفرق.", { expectedPt: e.expectedPt, differencePt: diff });
+      await tx.update(cashSessions).set({ closedAt: now, closedBy: actorOf(req).id, expectedPt: e.expectedPt, countedPt: p.countedPt, differencePt: diff, note: p.note ?? null, updatedAt: now }).where(eq(cashSessions.id, s.id));
+      await audit(tx, actorOf(req), "cash.close", "cash_session", s.id, null, { expectedPt: e.expectedPt, countedPt: p.countedPt, differencePt: diff, note: p.note });
+      return { id: s.id, ...e, countedPt: p.countedPt, differencePt: diff };
+    });
   });
 
   app.get("/cash/sessions", { preHandler: cash }, async () => db.select().from(cashSessions).orderBy(desc(cashSessions.openedAt)).limit(60));

@@ -80,7 +80,7 @@ export type SupplierInvoice = { id: string; number: number; kind: "invoice" | "o
 export type SupplierInvoices = { openingPt: number; openingRemainingPt: number; balancePt: number; invoices: SupplierInvoice[] };
 export type CashCurrent =
   | { open: false }
-  | { open: true; session: { id: string; openedAt: string; openingPt: number; createdBy: string }; inPt: number; outPt: number; expectedPt: number; movements: { id: string; amountPt: number; kind: string; note: string | null; movedAt: string; by: string | null; refType: string | null }[] };
+  | { open: true; session: { id: string; openedAt: string; openingPt: number; createdBy: string }; inPt: number; outPt: number; expectedPt: number; movements: { id: string; amountPt: number; kind: string; note: string | null; movedAt: string; by: string | null; refType: string | null; whileClosed?: boolean }[] };
 export type Dashboard = { carsInShop: number; readyForPickup: number; myOpen: number; lowStock: number; salesTodayPt?: number; statementsToday?: number; cashInDrawerPt?: number | null; customerDebtPt?: number };
 export type History = {
   vehicle: Vehicle; odometer: { km: number; at: string; workOrderId: string | null; overrideReason: string | null }[];

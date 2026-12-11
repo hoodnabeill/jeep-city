@@ -68,7 +68,7 @@ export function CashDrawer() {
                     <tr key={m.id}>
                       <td><When iso={m.movedAt} /></td>
                       <td><span className="row" style={{ gap: 8 }}>{m.amountPt > 0 ? <ArrowDownLeft size={16} color="var(--ok)" /> : <ArrowUpRight size={16} color="var(--bad)" />}{KIND[m.kind] ?? m.kind}</span></td>
-                      <td className="muted">{m.note ?? ""}</td>
+                      <td className="muted">{m.whileClosed && <Badge tone="warn">اتقبضت والدرج مقفول</Badge>} {m.note ?? ""}</td>
                       <td>{m.by}</td>
                       <td className="num" style={{ fontWeight: 700, color: m.amountPt > 0 ? "var(--ok)" : "var(--bad)" }}>{m.amountPt > 0 ? "+" : "−"}<Money pt={Math.abs(m.amountPt)} cur={false} /></td>
                     </tr>
