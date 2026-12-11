@@ -10,6 +10,17 @@ import type { Db } from "./db/client";
 import { errorHandler } from "./errors";
 import { routes } from "./routes";
 import { activityLog } from "./activity";
+import { PHONE_KEYS, seesPhones } from "@jc/core";
+
+const PHONES = new Set<string>(PHONE_KEYS);
+/** Every customer phone field in an answer becomes null (lists, jobs, lookup, alerts, reports, the device copy). */
+function hidePhones(x: unknown): unknown {
+  if (Array.isArray(x)) return x.map(hidePhones);
+  if (!x || typeof x !== "object" || x instanceof Date || Buffer.isBuffer(x)) return x;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(x)) out[k] = PHONES.has(k) && typeof v === "string" ? null : hidePhones(v);
+  return out;
+}
 
 // The Windows app (Tauri) and the phone apps (Capacitor) call the server from these origins (D-88).
 // Auth is a Bearer token, not a cookie, so no other site can act as a logged-in user.
@@ -32,6 +43,8 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } =
     if (!dbOk) reply.status(503);
     return { ok: dbOk, db: dbOk, ...(last !== undefined ? { lastBackup: last, backupAgeHours, backupLate: backupAgeHours === null || backupAgeHours > 26 } : {}) };
   });
+  // A user without «يشوف أرقام تليفونات العملاء» never receives a customer's number, whatever the route.
+  app.addHook("preSerialization", async (req, _reply, payload) => (req.actor && !seesPhones(req.actor) ? hidePhones(payload) : payload));
   authRoutes(app, db, cfg);
   routes(app, db, cfg);
   activityLog(app, db);

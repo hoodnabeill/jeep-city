@@ -6,7 +6,7 @@
  */
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { and, asc, eq, ne, notInArray } from "drizzle-orm";
-import { can, uuidv7 } from "@jc/core";
+import { can, seesBillPrice, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
 import { audit } from "../audit";
@@ -46,7 +46,12 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { report } = await load(db, id);
     const [by] = report?.createdBy ? await db.select({ name: users.displayName }).from(users).where(eq(users.id, report.createdBy)) : [];
-    if (report) return { saved: true, updatedAt: report.updatedAt, summary: report.summary, by: by?.name ?? null, items: await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id)).orderBy(asc(conditionItems.createdAt)) };
+    if (report) {
+      const rows = await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id)).orderBy(asc(conditionItems.createdAt));
+      // Reception only: the findings, never the estimated repair costs.
+      const items = seesBillPrice(actorOf(req)) ? rows : rows.map((x) => ({ ...x, recommendedPricePt: null }));
+      return { saved: true, updatedAt: report.updatedAt, summary: report.summary, by: by?.name ?? null, items };
+    }
     const list = await getSetting<{ system: string; item: string }[]>(db, "condition.checklist");
     return { saved: false, updatedAt: null, summary: null, by: null, items: list.map((x) => ({ ...x, status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null })) };
   });
@@ -67,7 +72,9 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
       }
       const now = Date.now();
       for (const [i, it] of items.entries()) {
-        const values = { system: it.system, item: it.item, status: it.status, note: it.note ?? null, recommendedText: it.recommendedText ?? null, recommendedPricePt: it.recommendedPricePt ?? null, photoId: it.photoId ?? null };
+        // Someone who cannot see the estimates neither sets nor clears them.
+        const price = seesBillPrice(actor) ? { recommendedPricePt: it.recommendedPricePt ?? null } : it.id ? {} : { recommendedPricePt: null };
+        const values = { system: it.system, item: it.item, status: it.status, note: it.note ?? null, recommendedText: it.recommendedText ?? null, ...price, photoId: it.photoId ?? null };
         if (it.id) await tx.update(conditionItems).set({ ...values, updatedAt: new Date() }).where(and(eq(conditionItems.id, it.id), eq(conditionItems.reportId, reportId)));
         else await tx.insert(conditionItems).values({ id: uuidv7(now + i), reportId, ...values, createdAt: new Date(now + i), createdBy: actor.id });
       }

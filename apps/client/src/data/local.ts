@@ -58,11 +58,13 @@ export async function adoptDb(dbId: string | undefined) {
   if (reset) {
     failed = [...failed, ...outbox.map((m) => ({ ...m, message: "تغيّرت قاعدة بيانات الخادم، فلم يُرسل هذا التغيير." }))];
     const scope = await kvGet<boolean>("priceScope"), history = await kvGet<boolean>("historyScope");
+    const phoneScope = await kvGet<boolean>("phoneScope"), stockScope = await kvGet<boolean>("stockScope");
     await kvClear();
     mirror = {}; cursor = 0; outbox = []; block = null; caughtUp = false;
     await kvSet("failed", failed);
     if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
     if (history !== undefined) await kvSet("historyScope", history);
+    for (const [k, v] of [["phoneScope", phoneScope], ["stockScope", stockScope]] as const) if (v !== undefined) await kvSet(k, v);
   }
   await kvSet("dbId", dbId);
   changed();
@@ -90,25 +92,35 @@ export async function mergePull(rows: Record<string, Row[]>, nextCursor: number,
  * prices already on disk; the next user allowed to see them pulls everything again from 0 (mergePull upserts).
  * Old prices (phase L): a user with a price limit (`allHistory` false) wipes every statement amount the same way.
  */
-export async function setPriceScope(canSee: boolean, allHistory = true) {
+export async function setPriceScope(canSee: boolean, allHistory = true, phones = true, stock = true) {
   await loadLocal();
   const was = await kvGet<boolean>("priceScope"), wasAll = await kvGet<boolean>("historyScope");
+  const wasPhones = await kvGet<boolean>("phoneScope"), wasStock = await kvGet<boolean>("stockScope");
   if (!canSee) for (const v of T("itemVariants")) delete v.sellPricePt;
-  if (!allHistory) {
+  // Reception only: no customer numbers and no stock stay on the device.
+  if (!phones) {
+    for (const c of T("customers")) { c.mobile = null; c.whatsapp = null; c.officePhone = null; c.homePhone = null; }
+    for (const s of T("statements")) s.buyerMobile = null;
+  }
+  if (!stock) mirror.stockLevels = [];
+  if (!allHistory || !canSee) {
     for (const s of T("statements")) { delete s.amountDuePt; delete s.totals; delete s.discounts; }
     for (const p of T("payments")) delete p.amountPt;
-    for (const l of T("docLines")) if (l.statementId) delete l.unitPricePt;
+    for (const l of T("docLines")) if (l.statementId || !canSee) delete l.unitPricePt;
+    if (!canSee) for (const w of T("workOrders")) delete w.estimatePt;
   }
-  if (!canSee || !allHistory) {
+  if (!canSee || !allHistory || !phones || !stock) {
     await kvSet("mirror", mirror);
     changed();
   }
-  if ((canSee && was === false) || (allHistory && wasAll === false)) {
+  if ((canSee && was === false) || (allHistory && wasAll === false) || (phones && wasPhones === false) || (stock && wasStock === false)) {
     cursor = 0; caughtUp = false;
     await kvSet("cursor", cursor); await kvSet("caughtUp", false);
   }
   await kvSet("priceScope", canSee);
   await kvSet("historyScope", allHistory);
+  await kvSet("phoneScope", phones);
+  await kvSet("stockScope", stock);
 }
 
 export const pending = () => outbox;

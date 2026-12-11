@@ -125,7 +125,8 @@ export async function loadWorkOrder(db: Db, actor: Actor, id: string) {
   const prev = wo.vehicleId ? await db.select({ km: odometerReadings.km, at: odometerReadings.readAt }).from(odometerReadings)
     .where(and(eq(odometerReadings.vehicleId, wo.vehicleId), sql`${odometerReadings.workOrderId} is distinct from ${id}`)).orderBy(desc(odometerReadings.readAt)).limit(1) : [];
   // Old prices (phase L): a closed job whose statement is hidden from this user shows no money. Open jobs are never hidden.
-  const off = !isOpen(wo.status) && await statementHidden(db, actor, st?.id);
+  // A user who cannot see bill prices (reception only) gets none either, open job or not.
+  const off = !seesBillPrice(actor) || (!isOpen(wo.status) && await statementHidden(db, actor, st?.id));
   return {
     ...wo, engineer: row.engineer, vehicle: v ?? null, customer: c, technicians: techs, statement: st ?? null,
     marks, approvals: off ? approvals.map((a) => ({ ...a, oldPt: null, newPt: null })) : approvals, ...(off ? { estimatePt: null, pricesHidden: true as const } : {}),

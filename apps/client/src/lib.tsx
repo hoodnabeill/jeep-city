@@ -82,11 +82,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const billPrice = seesBillPrice(user);
   // Old prices (phase L): a user with a price limit keeps no statement amounts on this device.
   const allHistory = priceHistoryLimit(user) === null;
+  const phones = !user || can(user, "customer.viewPhone"), stock = !user || can(user, "item.view");
   useEffect(() => {
     setApiUser(user?.id ?? "");
     // Nothing syncs until a temporary password is replaced (the server refuses it anyway).
-    if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice, allHistory); } else stopSync();
-  }, [user?.id, billPrice, allHistory, user?.mustChangePassword]);
+    if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice, allHistory, phones, stock); } else stopSync();
+  }, [user?.id, billPrice, allHistory, phones, stock, user?.mustChangePassword]);
   const signIn = async (u: string, p: string) => {
     const r = await login(u, p);
     rememberUser({ username: r.user.username, name: r.user.name, role: r.user.role });

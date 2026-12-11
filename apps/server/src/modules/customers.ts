@@ -2,7 +2,7 @@
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { can, deniedMessage, egyptMobile, normalizePlate, parsePlate, plateKey, searchKey, uuidv7, westernDigits, lookupRank, WALK_IN_CUSTOMER_ID } from "@jc/core";
+import { can, deniedMessage, seesPhones, egyptMobile, normalizePlate, parsePlate, plateKey, searchKey, uuidv7, westernDigits, lookupRank, WALK_IN_CUSTOMER_ID } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -155,7 +155,9 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
 
   app.patch("/customers/:id", { preHandler: manage }, async (req) => {
     const { id } = Id.parse(req.params);
-    const { allowDuplicate: _a, ...parsed } = CustomerIn.partial().omit({ openingBalancePt: true }).parse(req.body);
+    const { allowDuplicate: _a, ...input } = CustomerIn.partial().omit({ openingBalancePt: true }).parse(req.body);
+    // Someone who cannot see the numbers cannot change them either (an empty field must not wipe a number).
+    const parsed = seesPhones(actorOf(req)) ? input : { ...input, mobile: undefined, whatsapp: undefined, officePhone: undefined, homePhone: undefined };
     const c = { ...parsed, ...(parsed.mobile !== undefined ? { mobile: cleanMobile(parsed.mobile) } : {}), ...(parsed.officePhone !== undefined ? { officePhone: cleanPhone(parsed.officePhone) } : {}), ...(parsed.homePhone !== undefined ? { homePhone: cleanPhone(parsed.homePhone) } : {}) };
     const [old] = await db.select().from(customers).where(eq(customers.id, id));
     if (!old) throw notFound("العميل");

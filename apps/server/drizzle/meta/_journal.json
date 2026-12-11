@@ -148,6 +148,13 @@
       "when": 1797003705993,
       "tag": "0020_diagnosis",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797013000000,
+      "tag": "0021_view_phone",
+      "breakpoints": true
     }
   ]
 }

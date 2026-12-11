@@ -10,7 +10,7 @@ import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { z } from "zod";
-import { priceHistoryLimit, seesBillPrice, type PermissionHolder } from "@jc/core";
+import { can, priceHistoryLimit, seesBillPrice, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
@@ -61,10 +61,12 @@ export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?:
   for (const t of PULL) out[t.name] = raw[t.name].filter((r) => Number(r.serverSeq) <= cursor).map((r) => (t.map ? t.map(r) : r));
   if (!seesBillPrice(who)) out.itemVariants = out.itemVariants.map((r) => omit(r, "sellPricePt"));
   // Old prices (phase L): a user with a price limit keeps no statement amounts on the device; online the server applies N.
-  if (priceHistoryLimit(who) !== null) {
+  if (!can(who, "item.view")) out.stockLevels = []; // no stock on a device whose user cannot see the stock
+  if (priceHistoryLimit(who) !== null || !seesBillPrice(who)) {
     out.statements = out.statements.map((r) => omit(r, "amountDuePt", "totals", "discounts"));
     out.payments = out.payments.map((r) => omit(r, "amountPt"));
-    out.docLines = out.docLines.map((r) => (r.statementId ? omit(r, "unitPricePt") : r));
+    out.docLines = out.docLines.map((r) => (r.statementId || !seesBillPrice(who) ? omit(r, "unitPricePt") : r));
+    if (!seesBillPrice(who)) out.workOrders = out.workOrders.map((r) => omit(r, "estimatePt"));
   }
   // Technicians of a work order live in a link table; send them on the work order row.
   const woIds = out.workOrders.map((w) => w.id as string);

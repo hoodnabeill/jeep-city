@@ -3,6 +3,7 @@ import { egyptMobile } from "@jc/core";
 import { Button, Dialog, Field, Input } from "@jc/ui";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
+import { useCan } from "../lib";
 import type { Customer, Vehicle } from "../data/types";
 import { usePlateTypes } from "../data/plates";
 import { carName, ColorInput, EMPTY_PLATE, MakeSelect, ModelSelect, plateError, PlateInput } from "./common";
@@ -12,6 +13,7 @@ type CustomerForm = { name: string; mobile: string; whatsapp: string; officePhon
 /** Edit a customer's name and contact details. Used on the customer page and at intake. */
 export function EditCustomerDialog({ customerId, open, onClose, onSaved }: { customerId: string; open: boolean; onClose: () => void; onSaved?: (c: { name: string; mobile: string | null; whatsapp: string | null }) => void }) {
   const run = useAction();
+  const phones = useCan("customer.viewPhone");
   const cq = useApi<Customer>(open ? `/customers/${customerId}` : null);
   const c = cq.data;
   const [edit, setEdit] = useState<CustomerForm | null>(null);
@@ -26,15 +28,16 @@ export function EditCustomerDialog({ customerId, open, onClose, onSaved }: { cus
       footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={!edit || edit.name.trim().length < 2} onClick={async () => {
         const e = edit!;
         const wa = waFollowsMobile ? (egyptMobile(e.mobile) ? e.mobile : "") : e.whatsapp;
-        const body = { name: e.name.trim(), mobile: e.mobile.trim() || null, whatsapp: wa.trim() || null, officePhone: e.officePhone.trim() || null, address: e.address.trim() || null, notes: e.notes.trim() || null };
+        const contact = phones ? { mobile: e.mobile.trim() || null, whatsapp: wa.trim() || null, officePhone: e.officePhone.trim() || null } : {};
+        const body = { name: e.name.trim(), ...contact, address: e.address.trim() || null, notes: e.notes.trim() || null };
         const r = await run(() => api(`/customers/${customerId}`, { method: "PATCH", body }), "تم حفظ بيانات العميل.");
-        if (r) { onSaved?.(body); onClose(); }
+        if (r) { onSaved?.({ name: body.name, mobile: contact.mobile ?? null, whatsapp: contact.whatsapp ?? null }); onClose(); }
       }}>حفظ</Button></>}>
       {edit && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
         <Field label="الاسم" required><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-        <Field label="الموبايل"><Input num value={edit.mobile} onChange={(e) => setEdit({ ...edit, mobile: e.target.value })} placeholder="010xxxxxxxx" /></Field>
+        {phones && <><Field label="الموبايل"><Input num value={edit.mobile} onChange={(e) => setEdit({ ...edit, mobile: e.target.value })} placeholder="010xxxxxxxx" /></Field>
         {!waFollowsMobile && <Field label="واتساب"><Input num value={edit.whatsapp} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} placeholder="010xxxxxxxx" /></Field>}
-        <Field label="تليفون المكتب"><Input num value={edit.officePhone} onChange={(e) => setEdit({ ...edit, officePhone: e.target.value })} /></Field>
+        <Field label="تليفون المكتب"><Input num value={edit.officePhone} onChange={(e) => setEdit({ ...edit, officePhone: e.target.value })} /></Field></>}
         <Field label="العنوان" className="span-all"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
         <Field label="ملاحظات" className="span-all"><Input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
       </div>}

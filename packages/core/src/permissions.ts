@@ -23,6 +23,7 @@ export const PERMISSIONS = {
   "statement.cancel": ADMIN,           // with a reason
   "payment.collectDebt": ADMIN,
   "customer.manage": BOTH,             // contact data, vehicles
+  "customer.viewPhone": BOTH,          // see customers' phone numbers (anyone with customer.manage can still type one in once)
   "customer.viewBalance": ADMIN,
   "item.view": BOTH,                   // name, code, stock
   "price.view": BOTH,                  // selling price on items, stock and labels
@@ -64,7 +65,10 @@ export function can(who: PermissionHolder | undefined | null, action: Action): b
 /** Shelf price (items, stock, labels) and bill price (also what billers need): one rule for server and screens.
  *  stock.issue counts as billing: adding a part line stores the item price on the work order. */
 export const seesShelfPrice = (who: PermissionHolder | undefined | null) => can(who, "price.view") || can(who, "item.manage");
-export const seesBillPrice = (who: PermissionHolder | undefined | null) => seesShelfPrice(who) || can(who, "statement.create") || can(who, "workOrder.edit") || can(who, "stock.issue");
+export const seesBillPrice = (who: PermissionHolder | undefined | null) => seesShelfPrice(who) || can(who, "statement.create") || can(who, "stock.issue");
+/** Customer phone fields: hidden in every answer to a user without customer.viewPhone. */
+export const PHONE_KEYS = ["mobile", "whatsapp", "officePhone", "homePhone", "buyerMobile"] as const;
+export const seesPhones = (who: PermissionHolder | undefined | null) => can(who, "customer.viewPhone");
 
 /** The switches on the user screen: section (home tile) and Arabic label. session.use is implied by an active account. */
 export type Section = "reception" | "inventory" | "accounts" | "staff" | "users";
@@ -77,6 +81,7 @@ export const PERMISSION_INFO: Record<Exclude<Action, "session.use">, { section: 
   "estimate.approve": { section: "reception", label: "تسجيل موافقة العميل على التقدير" },
   "odometer.lowerThanPrevious": { section: "reception", label: "قبول قراءة عداد أقل من السابقة" },
   "customer.manage": { section: "reception", label: "بيانات العملاء والسيارات" },
+  "customer.viewPhone": { section: "reception", label: "يشوف أرقام تليفونات العملاء" },
   "statement.create": { section: "reception", label: "عمل بيان أو بيع مباشر وتحصيل قيمته" },
   "labor.free": { section: "reception", label: "إضافة مصنعية جديدة بالاسم والسعر" },
   "item.view": { section: "inventory", label: "يشوف الأصناف والأرصدة" },

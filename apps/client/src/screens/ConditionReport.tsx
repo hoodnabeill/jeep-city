@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { firstName, toPt } from "@jc/core";
+import { firstName, seesBillPrice, toPt } from "@jc/core";
 import { Camera, ChevronDown, CircleAlert, CircleCheck, CircleX, ImageOff, Mic, Plus, Printer, Save, Stethoscope, Trash2, Wrench, X } from "lucide-react";
 import { Badge, Button, Dialog, Input, Money, Panel, Textarea, useFmt, useToast } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
-import { go, useCan } from "../lib";
+import { go, useCan, useSession } from "../lib";
 import type { WorkOrder } from "../data/types";
 import { carName, CarPlate, useIsPhone, WhatsAppButton } from "./common";
 import { shrink, usePhoto } from "./CarPhotos";
@@ -69,6 +69,7 @@ export function ConditionReport({ id }: { id: string }) {
   const run = useAction();
   const canPrice = useCan("item.manage");
   const canFee = useCan("labor.free") || canPrice;
+  const money = useMoney();
   const woq = useApi<WorkOrder>(`/work-orders/${id}`);
   const cq = useApi<Condition>(`/work-orders/${id}/condition`);
   const [checks, setChecks] = useState<CheckItem[] | null>(null);
@@ -139,7 +140,7 @@ export function ConditionReport({ id }: { id: string }) {
           {count("urgent") > 0 && <Badge tone="bad">{f.n(count("urgent"))} عاجل</Badge>}
           {count("watch") > 0 && <Badge tone="warn">{f.n(count("watch"))} يلزم التغيير</Badge>}
           {count("good") > 0 && <Badge tone="ok">{f.n(count("good"))} سليم</Badge>}
-          {estimate > 0 && <span className="dx-estimate">تقدير الإصلاح <Money pt={estimate} /></span>}
+          {money && estimate > 0 && <span className="dx-estimate">تقدير الإصلاح <Money pt={estimate} /></span>}
         </div>
       </div>}
 
@@ -208,7 +209,7 @@ export function ConditionReport({ id }: { id: string }) {
             <span className="vin">{v?.chassis}</span>
           </div>
           {canFee && <CheckupFee wo={wo} onDone={() => woq.reload()} />}
-          <div className="totals">
+          {money && <div className="totals">
             <div className="totals__title"><span>الإصلاحات المقترحة</span><span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>علّم اللي العميل وافق عليه</span></div>
             <div className="pay" style={{ gap: 4 }}>
               {recs.map((r) => (
@@ -229,7 +230,7 @@ export function ConditionReport({ id }: { id: string }) {
             }}>تحويل المختار لأمر شغل</Button>
             {!canPrice && <p className="hint-line">التحويل بأسعار مقترحة من صلاحية الإدارة.</p>}
             {dirty && canPrice && recs.length > 0 && <p className="hint-line">احفظ التقرير الأول.</p>}
-          </div>
+          </div>}
         </aside>
       </div>
 
@@ -325,6 +326,7 @@ const STATUS_ICON = { good: CircleCheck, watch: CircleAlert, urgent: CircleX } a
 
 /** One check: its status in one tap (tap again to clear), then what is wrong, the fix and a photo when it needs work. */
 function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: CheckItem; woId: string; custom?: boolean; onChange: (p: Partial<CheckItem>) => void; onRemove?: () => void; onFinish?: () => void }) {
+  const money = useMoney();
   const issue = ISSUE(x.status);
   const quick = custom ? [] : quickFor(x.item);
   const note = x.note ?? "";
@@ -345,7 +347,7 @@ function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: Check
         <Icon aria-hidden className="dx-line__icon" />
         <span className="dx-line__text"><b>{x.item}</b>{note && <span>{note}</span>}{!note && x.recommendedText && <span>{x.recommendedText}</span>}</span>
         {x.photoId && <Camera aria-hidden className="dx-line__cam" />}
-        {ISSUE(x.status) && x.recommendedPricePt != null && <span onClick={(e) => e.stopPropagation()}><Money pt={x.recommendedPricePt} cur={false} className="dx-line__price" /></span>}
+        {money && ISSUE(x.status) && x.recommendedPricePt != null && <span onClick={(e) => e.stopPropagation()}><Money pt={x.recommendedPricePt} cur={false} className="dx-line__price" /></span>}
         <span className={`dx-line__st ${x.status}`}>{statusLabel(x.status, x.system)}</span>
       </div>
     );
@@ -378,7 +380,7 @@ function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: Check
         <div className="dx-find">
           <div className="dx-fix">
             <Input size="sm" value={note} placeholder={issue ? "إيه المشكلة بالظبط؟" : "ملاحظة"} aria-label={`المشكلة في ${x.item}`} onChange={(e) => onChange({ note: e.target.value || null })} />
-            {issue && <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="تقدير ج.م" aria-label={`تقدير إصلاح ${x.item}`}
+            {money && issue && <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="تقدير ج.م" aria-label={`تقدير إصلاح ${x.item}`}
               onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); onChange({ recommendedPricePt: n ? toPt(n) : null }); }} />}
           </div>
           {issue && quick.length > 0 && (
@@ -457,3 +459,6 @@ function CheckupFee({ wo, onDone }: { wo: WorkOrder; onDone: () => void }) {
     </div>
   );
 }
+
+/** Estimated repair costs show only to who sees bill prices (reception only sees the findings). */
+function useMoney() { return seesBillPrice(useSession().user); }
