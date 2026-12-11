@@ -159,10 +159,10 @@
   .dx-check.is-unchecked .dx-check__head { flex-wrap: nowrap; }
   .dx-check.is-unchecked .dx-check__name { flex: 1 1 auto; }
   .dx-check.is-unchecked .dx-status { width: auto; border: 0; gap: 4px; }
-  .dx-check.is-unchecked .dx-status__btn { flex: none; flex-direction: column; gap: 2px; width: 60px; height: 56px; padding: 0; border: 1px solid var(--line); }
+  .dx-check.is-unchecked .dx-status__btn { flex: none; flex-direction: column; gap: 1px; width: 56px; height: 46px; padding: 0; border: 1px solid var(--line); }
   .dx-check.is-unchecked .dx-status__btn span { font-size: 12px; line-height: 1.1; color: var(--text-muted); }
   .dx-check.is-unchecked .dx-status__long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .dx-check.is-unchecked .dx-status__btn svg { width: 24px; height: 24px; }
+  .dx-check.is-unchecked .dx-status__btn svg { width: 20px; height: 20px; }
   .dx-photo-btn { height: var(--touch); width: 100%; justify-content: center; }
 }
 .dx-more { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--accent-ink); cursor: pointer; }
@@ -186,3 +186,10 @@ div.dx-fee:has(> span) { grid-template-columns: 1fr auto; align-items: center; }
 }
 .dx-status__short { display: none; }
 @media screen and (max-width: 760px) { .dx-check.is-unchecked .dx-status__short { display: inline; } }
+@media screen and (max-width: 760px) {
+  .dx-check.is-unchecked { padding-block: 6px; }
+  .dx-check.is-unchecked .dx-status__btn span { font-size: 11px; }
+  /* a fresh report: the header sits tight on the checklist */
+  .dx--fresh { gap: 10px; }
+  .dx--fresh .page-head { margin-bottom: 0; padding-bottom: 0; }
+}

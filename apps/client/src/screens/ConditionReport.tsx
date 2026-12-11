@@ -114,9 +114,12 @@ export function ConditionReport({ id }: { id: string }) {
   const fresh = phone && !!startFresh;
 
   return (
-    <div className="stack dx">
-      <PageHead back={{ to: `/work-orders/${wo.id}?job=1`, label: `أمر شغل ${f.s(wo.number)}` }} title="تقرير حالة السيارة"
-        sub={<><span className="lat">{carName(v)} {v?.year ?? ""}</span> · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{cq.data?.saved || phone ? "" : " · لم يُحفظ بعد"}{fresh && wo.complaint ? <span className="dx-headcomplaint">شكوى العميل: {wo.complaint}</span> : null}</>}
+    <div className={`stack dx${fresh ? " dx--fresh" : ""}`}>
+      <PageHead back={{ to: `/work-orders/${wo.id}?job=1`, label: `أمر شغل ${f.s(wo.number)}` }}
+        title={phone ? <span className="lat">{carName(v)} {v?.year ?? ""}</span> : "تقرير حالة السيارة"}
+        sub={phone
+          ? <>تقرير حالة · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{fresh && wo.complaint ? <span className="dx-headcomplaint">شكوى العميل: {wo.complaint}</span> : null}</>
+          : <><span className="lat">{carName(v)} {v?.year ?? ""}</span> · {c.name}{wo.odometerIn ? <> · <span className="num">{f.n(wo.odometerIn)}</span> كم</> : null}{cq.data?.saved ? "" : " · لم يُحفظ بعد"}</>}
         actions={(!phone || cq.data?.saved) && <>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`أهلًا ${firstName(c.name)}، تقرير حالة سيارتك من Jeep City جاهز.`} />
           <Button icon={<Printer />} disabled={dirty || !cq.data?.saved} onClick={() => go(`/print/condition/${wo.id}`)}>طباعة / PDF</Button>
