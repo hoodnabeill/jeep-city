@@ -60,6 +60,9 @@
 
   /* ---------- Reception: search, two pickers side by side, the cars as rows ---------- */
   .rcp-desk-filters { display: none; }
+  /* Reception's one yellow sits in the page, full width, like home: nothing floats over the car rows */
+  .rcp > .page-head .page-head__actions { width: 100%; overflow: visible; }
+  .rcp > .page-head .page-head__actions .btn--primary { position: static; width: 100%; height: 52px; box-shadow: none; }
   .rcp-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; width: 100%; }
   .rcp-phone { flex-direction: column; gap: 12px; }
   .rcp-panel { border: 0; background: transparent; box-shadow: none; }
