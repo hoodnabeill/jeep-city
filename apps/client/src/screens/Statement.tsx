@@ -9,9 +9,10 @@ import { invalidateAll, useAction, useApi, useSetting } from "../data/hooks";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type Technician, type WorkOrder } from "../data/types";
 import { LinesTable, NO_VAT, totalsOf, type Vat } from "./lines";
 import { carName, CarPlate, WhatsAppButton } from "./common";
+import { ConfirmBadge, isInstapay, ReceiverPick, useReceivers } from "./Receiver";
 
 type Disc = { mode: "amount" | "pct"; value: string };
-type PayRow = { key: string; methodId: string; amount: string; reference: string };
+type PayRow = { key: string; methodId: string; amount: string; reference: string; receiverId?: string };
 const toDiscount = (d: Disc): Discount | undefined => {
   const n = Number(d.value);
   if (!d.value || !Number.isFinite(n) || n <= 0) return undefined;
@@ -48,9 +49,9 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const [dServices, setDServices] = useState<Disc>(fromDiscount(saved?.discounts.service));
   const [notDone, setNotDone] = useState(saved?.notDone ?? "");
   const netPaid = (() => {
-    const m = new Map<string, { amount: number; reference: string }>();
-    for (const p of saved?.payments ?? []) { const x = m.get(p.methodId) ?? { amount: 0, reference: "" }; m.set(p.methodId, { amount: x.amount + p.amountPt, reference: p.reference ?? x.reference }); }
-    return [...m].filter(([, x]) => x.amount > 0).map(([methodId, x]) => ({ key: methodId, methodId, amount: String(x.amount / 100), reference: x.reference }));
+    const m = new Map<string, { amount: number; reference: string; receiverId?: string }>();
+    for (const p of saved?.payments ?? []) { const x = m.get(p.methodId) ?? { amount: 0, reference: "" }; m.set(p.methodId, { amount: x.amount + p.amountPt, reference: p.reference ?? x.reference, receiverId: p.confirm?.toUserId ?? x.receiverId }); }
+    return [...m].filter(([, x]) => x.amount > 0).map(([methodId, x]) => ({ key: methodId, methodId, amount: String(x.amount / 100), reference: x.reference, receiverId: x.receiverId }));
   })();
   const [pays, setPays] = useState<PayRow[]>(netPaid.length ? netPaid : [{ key: "p1", methodId: methods[0]?.id ?? "cash", amount: "", reference: "" }]);
   const [reasonOpen, setReasonOpen] = useState(false);
@@ -82,7 +83,10 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   // A counter buyer (phase L) shows the typed name and mobile; the hidden «عميل كاونتر» behind it has no page to open.
   const buyer = saved?.buyerName ? { name: saved.buyerName, mobile: saved.buyerMobile ?? null } : null;
   const c = wo?.customer ?? (customer ? { id: customer.id, name: buyer?.name ?? customer.name, mobile: buyer ? buyer.mobile : customer.mobile, whatsapp: buyer ? buyer.mobile : customer.whatsapp } : null);
-  const payBody = () => pays.filter((p) => payPt(p) > 0).map((p) => ({ methodId: p.methodId, amountPt: payPt(p), reference: p.reference || undefined }));
+  const payBody = () => pays.filter((p) => payPt(p) > 0).map((p) => ({ methodId: p.methodId, amountPt: payPt(p), reference: p.reference || undefined, receiverId: isInstapay(p.methodId) ? p.receiverId || undefined : undefined }));
+  const receivers = useReceivers();
+  // The latest answer per method on the saved invoice (refunds carry none).
+  const confirmOf = (methodId: string) => [...(saved?.payments ?? [])].reverse().find((x) => x.methodId === methodId && x.confirm)?.confirm;
 
   const validate = () => {
     const missingRef = pays.find((p) => payPt(p) > 0 && methods.find((m) => m.id === p.methodId)?.needsReference && !p.reference.trim());
@@ -249,19 +253,21 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
                 const setP = (patch: Partial<PayRow>) => setPays(pays.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
                 if (locked) return (
                   <div key={p.key} className="totals__row" style={{ padding: "4px 0" }}>
-                    <span><b>{m?.label ?? p.methodId}</b>{p.reference && <span className="muted"> · مرجع <span className="lat">{p.reference}</span></span>}</span>
+                    <span><b>{m?.label ?? p.methodId}</b>{p.reference && <span className="muted"> · مرجع <span className="lat">{p.reference}</span></span>} <ConfirmBadge c={confirmOf(p.methodId)} /></span>
                     <Money pt={payPt(p)} cur={false} />
                   </div>
                 );
                 return (
                   <div key={p.key} className="pay__row">
-                    <Select size="sm" value={p.methodId} aria-label={`طريقة الدفع ${i + 1}`} onChange={(e) => setP({ methodId: e.target.value })}>
+                    <Select size="sm" value={p.methodId} aria-label={`طريقة الدفع ${i + 1}`} onChange={(e) => setP({ methodId: e.target.value, receiverId: undefined })}>
                       {methods.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                     </Select>
                     <Input size="sm" num type="number" min={0} value={p.amount} placeholder="المبلغ" aria-label={`مبلغ ${m?.label}`} onChange={(e) => setP({ amount: e.target.value })} />
                     {pays.length > 1 ? <IconButton size="sm" label="حذف الدفعة" onClick={() => setPays(pays.filter((x) => x.key !== p.key))}><Trash2 /></IconButton> : <span />}
                     {m?.needsReference && (
                       <div className={`pay__ref${!p.reference && payPt(p) > 0 ? " is-invalid" : ""}`}>
+                        {isInstapay(m.id) && <ReceiverPick receivers={receivers} value={p.receiverId ?? ""} onPick={(r) => setP({ receiverId: r?.id, reference: r ? r.number : p.receiverId ? "" : p.reference })} />}
+                        {isInstapay(m.id) && <ConfirmBadge c={confirmOf(p.methodId)} />}
                         <Input size="sm" value={p.reference} placeholder={`رقم المرجع من ${m.label === "فيزا" ? "ماكينة الفيزا" : m.label}`} aria-label="رقم المرجع" onChange={(e) => setP({ reference: e.target.value })} />
                       </div>
                     )}

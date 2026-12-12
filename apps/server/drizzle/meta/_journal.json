@@ -162,6 +162,13 @@
       "when": 1797028789776,
       "tag": "0022_user_title",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797081481965,
+      "tag": "0023_instapay_receivers",
+      "breakpoints": true
     }
   ]
 }

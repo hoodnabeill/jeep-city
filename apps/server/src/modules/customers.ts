@@ -6,6 +6,7 @@ import { can, deniedMessage, seesPhones, egyptMobile, normalizePlate, parsePlate
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
+import { askPaymentConfirm, checkReceiver } from "./confirm";
 import {
   cashMovements, customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
 } from "../db/schema";
@@ -318,12 +319,14 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
 
   app.post("/customers/:id/payments", { preHandler: [auth, requirePerm("payment.collectDebt")] }, async (req, reply) => {
     const { id } = Id.parse(req.params);
-    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: z.number().int().positive(), reference: z.string().trim().max(64).optional() }).parse(req.body);
+    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: z.number().int().positive(), reference: z.string().trim().max(64).optional(), receiverId: z.uuid().optional() }).parse(req.body);
     const actor = actorOf(req);
     const r = await once(db, actor, payments, p.id, async (tx) => {
       const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, p.methodId));
       if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية (كاش، فيزا، تحويل).");
       if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
+      if (p.receiverId && m.isCash) throw new AppError(422, "bad_receiver", "المستلم بيتحدد لدفعة إنستاباي أو تحويل بس.");
+      if (p.receiverId) await checkReceiver(tx, p.receiverId);
       // Lock the customer row so two collectors at once cannot both pass the balance check.
       await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, id)).for("update");
       const balance = await customerBalancePt(tx, id);
@@ -332,6 +335,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
       await tx.insert(payments).values({ id: pid, customerId: id, methodId: m.id, amountPt: p.amountPt, reference: p.reference ?? null, kind: "debt_settlement", paidAt: new Date(), createdBy: actor.id, deviceId: actor.deviceId ?? null });
       await tx.insert(customerLedger).values({ id: uuidv7(), customerId: id, amountPt: -p.amountPt, kind: "debt_payment", refType: "payment", refId: pid, createdBy: actor.id });
       if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: p.amountPt, kind: "debt_payment", refType: "payment", refId: pid, movedAt: new Date(), createdBy: actor.id });
+      if (p.receiverId) await askPaymentConfirm(tx, actor, { paymentId: pid, receiverId: p.receiverId, amountPt: p.amountPt, methodLabel: m.label, statementId: null, customerId: id });
       await audit(tx, actor, "payment.debt", "customer", id, { balancePt: balance }, { amountPt: p.amountPt, methodId: m.id });
       return { id: pid, balancePt: balance - p.amountPt };
     }, async (row, tx) => ({ id: row.id, balancePt: await customerBalancePt(tx, row.customerId) }));

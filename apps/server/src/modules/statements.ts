@@ -19,13 +19,18 @@ import { lineCategory, move } from "./stock";
 import { repeatOf } from "./repeat";
 import { int } from "../http";
 import { requireReport } from "./condition";
+import { askPaymentConfirm, checkReceiver, confirmationsFor, stopPaymentConfirms } from "./confirm";
 
 const DiscountIn = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("amount"), valuePt: int.nonnegative() }),
   z.object({ mode: z.literal("percent"), valueBp: int.min(0).max(10_000) }),
 ]);
 const DiscountsIn = z.partialRecord(z.enum(CATEGORIES), DiscountIn);
-const PaymentIn = z.object({ methodId: z.string().min(1), amountPt: int.positive(), reference: z.string().trim().max(64).optional() });
+export const PaymentIn = z.object({
+  methodId: z.string().min(1), amountPt: int.positive(), reference: z.string().trim().max(64).optional(),
+  /** InstaPay to a staff member: who received it (they are asked to confirm). */
+  receiverId: z.uuid().optional(),
+});
 
 export const FinalizeIn = z.object({
   id: z.uuid(),
@@ -79,6 +84,8 @@ export async function validatePayments(tx: Db, list: z.infer<typeof PaymentIn>[]
     const m = methods.find((x) => x.id === p.methodId);
     if (!m || !m.active) throw new AppError(422, "bad_method", "طريقة الدفع غير موجودة أو غير مفعّلة.");
     if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
+    if (p.receiverId && (m.isCash || m.isCredit)) throw new AppError(422, "bad_receiver", "المستلم بيتحدد لدفعة إنستاباي أو تحويل بس.");
+    if (p.receiverId) await checkReceiver(tx, p.receiverId);
   }
   const sum = list.reduce((a, p) => a + p.amountPt, 0);
   if (sum !== duePt) throw new AppError(422, "payments_mismatch", `مجموع الدفعات (${fmt(sum)}) لا يساوي المطلوب (${fmt(duePt)}).`, { sumPt: sum, duePt });
@@ -95,6 +102,7 @@ export async function recordPayments(tx: Db, actor: Actor, st: { id: string; cus
     if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: amount, kind: kind === "refund" ? "refund" : "statement_payment", refType: "payment", refId: id, movedAt: new Date(), createdBy: actor.id, deviceId: actor.deviceId ?? null });
     // Credit (آجل) leaves the amount on the customer's balance; every other method pays it off.
     if (!m.isCredit) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: -amount, kind: kind === "refund" ? "refund" : "payment", refType: "payment", refId: id, createdBy: actor.id });
+    if (kind === "statement" && p.receiverId) await askPaymentConfirm(tx, actor, { paymentId: id, receiverId: p.receiverId, amountPt: amount, methodLabel: m.label, statementId: st.id, customerId: st.customerId });
   }
 }
 
@@ -254,6 +262,7 @@ export async function cancelStatement(db: Db, actor: Actor, statementId: string,
     // Payments are refunded (cash leaves the drawer), then the statement's debt is reversed.
     const methods = await tx.select().from(paymentMethods);
     await recordPayments(tx, actor, st, await netPayments(tx, st.id), methods, "refund");
+    await stopPaymentConfirms(tx, st.id);
     if (st.amountDuePt) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: -st.amountDuePt, kind: "statement_cancel", refType: "statement", refId: st.id, createdBy: actor.id });
     await tx.update(statements).set({ status: "cancelled", cancelReason: input.reason, cancelledAt: new Date(), version: st.version + 1, updatedAt: new Date() }).where(eq(statements.id, st.id));
     if (reopen) await tx.update(workOrders).set({ status: "ready", updatedAt: new Date() }).where(eq(workOrders.id, st.workOrderId!));
@@ -266,7 +275,9 @@ export async function getStatement(db: Db, actor: Actor, statementId: string) {
   const [st] = await db.select().from(statements).where(eq(statements.id, statementId));
   if (!st) throw notFound("البيان");
   const lines = await activeLines(db, st.id);
-  const pays = await db.select().from(payments).where(eq(payments.statementId, st.id));
+  const rows = await db.select().from(payments).where(eq(payments.statementId, st.id));
+  const conf = await confirmationsFor(db, rows.map((p) => p.id));
+  const pays = rows.map((p) => ({ ...p, confirm: conf.get(p.id) ?? null }));
   const base = { ...st, amountInWords: amountInWords(st.amountDuePt), locked: !can(actor, "statement.editSaved"), lines: lines.map(({ stockQtyMilli: _s, ...l }) => l), payments: pays };
   if (!(await statementHidden(db, actor, st.id))) return base;
   // Old prices (phase L): names, quantities, dates and numbers stay; every amount goes.

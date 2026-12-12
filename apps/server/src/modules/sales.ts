@@ -13,7 +13,7 @@ import {
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { hiddenStatements } from "./prices";
-import { recordPayments, totalsFor, validatePayments } from "./statements";
+import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { lineCategory, move } from "./stock";
 import { int } from "../http";
 
@@ -59,7 +59,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     buyerName: z.string().trim().max(80).optional(),
     buyerMobile: z.string().trim().max(20).optional(),
     lines: z.array(z.union([CatalogLine, FreeLine])).min(1).max(50),
-    payments: z.array(z.object({ methodId: z.string(), amountPt: int.positive(), reference: z.string().trim().max(64).optional() })).max(10),
+    payments: z.array(PaymentIn).max(10),
   });
   app.post("/direct-sales", { preHandler: [auth, requirePerm("statement.create")] }, async (req, reply) => {
     const d = DirectSale.parse(req.body);

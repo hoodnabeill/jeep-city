@@ -11,6 +11,7 @@ import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, PhoneFilters,
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 import { EditCarDialog, EditCustomerDialog } from "./EditDialogs";
+import { isInstapay, ReceiverPick, useReceivers } from "./Receiver";
 
 export function Customers() {
   const f = useFmt();
@@ -115,7 +116,8 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const hist = useApi<History>(activeCar ? `/vehicles/${activeCar}/history` : null);
   const ledger = useApi<LedgerRow[]>(seeBalance && customerId ? `/customers/${customerId}/ledger` : null);
   const methods = useApi<PaymentMethod[]>("/payment-methods");
-  const [collect, setCollect] = useState<{ id: string; methodId: string; amount: string; reference: string } | null>(null); // id: the form id (phase F), kept until a save succeeds
+  const [collect, setCollect] = useState<{ id: string; methodId: string; amount: string; reference: string; receiverId?: string } | null>(null);
+  const receivers = useReceivers(); // id: the form id (phase F), kept until a save succeeds
   const [carOpen, setCarOpen] = useState(false);
   const [edit, setEdit] = useState(false);
   const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "" });
@@ -258,13 +260,14 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
 
       <Dialog open={!!collect} onClose={() => setCollect(null)} title={`تحصيل مديونية · ${c.name}`}
         footer={<><Button onClick={() => setCollect(null)}>رجوع</Button><Button variant="primary" disabled={!collect?.amount} onClick={async () => {
-          const r = await run(() => api(`/customers/${c.id}/payments`, { method: "POST", body: { id: collect!.id, methodId: collect!.methodId, amountPt: toPt(collect!.amount), reference: collect!.reference || undefined } }), "سُجل التحصيل.");
+          const r = await run(() => api(`/customers/${c.id}/payments`, { method: "POST", body: { id: collect!.id, methodId: collect!.methodId, amountPt: toPt(collect!.amount), reference: collect!.reference || undefined, receiverId: isInstapay(collect!.methodId) ? collect!.receiverId || undefined : undefined } }), "سُجل التحصيل.");
           if (r) setCollect(null);
         }}>تسجيل التحصيل</Button></>}>
         {collect && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           <Field label="المديونية الحالية"><Input num readOnly value={f.pt(c.balancePt ?? 0)} /></Field>
           <Field label="المبلغ المحصل" required><Input num type="number" min={0} value={collect.amount} onChange={(e) => setCollect({ ...collect, amount: e.target.value })} /></Field>
-          <Field label="طريقة الدفع"><Select value={collect.methodId} onChange={(e) => setCollect({ ...collect, methodId: e.target.value })}>{(methods.data ?? []).filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
+          <Field label="طريقة الدفع"><Select value={collect.methodId} onChange={(e) => setCollect({ ...collect, methodId: e.target.value, receiverId: undefined })}>{(methods.data ?? []).filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>
+          {isInstapay(collect.methodId) && receivers.length > 0 && <Field label="استلمها"><ReceiverPick receivers={receivers} value={collect.receiverId ?? ""} onPick={(r) => setCollect({ ...collect, receiverId: r?.id, reference: r ? r.number : collect.receiverId ? "" : collect.reference })} /></Field>}
           <Field label="رقم المرجع" hint="للدفع الإلكتروني فقط"><Input value={collect.reference} onChange={(e) => setCollect({ ...collect, reference: e.target.value })} /></Field>
         </div>}
       </Dialog>

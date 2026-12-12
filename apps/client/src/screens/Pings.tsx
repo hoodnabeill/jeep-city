@@ -155,7 +155,13 @@ export function PingAlert() {
     if (p.kind === "register_car") go("/intake");
   };
 
+  const answer = async (p: Mine, a: "yes" | "no") => {
+    await api(`/pings/${p.id}/answer`, { method: "POST", body: { answer: a } }).catch(() => {});
+    await load();
+  };
+
   const p = mine[0];
+  const confirm = p?.kind === "payment_confirm";
   return (
     <>
       {offer && !p && (
@@ -170,10 +176,15 @@ export function PingAlert() {
         <div className="ping-alert" role="alertdialog" aria-modal="true" aria-labelledby="ping-alert-title" aria-describedby="ping-alert-msg">
           <div className="ping-alert__card">
             <BellRing className="ping-alert__icon" aria-hidden />
-            <h2 id="ping-alert-title">تنبيه من {p.fromName}</h2>
+            <h2 id="ping-alert-title">{confirm ? `تأكيد استلام · من ${p.fromName}` : `تنبيه من ${p.fromName}`}</h2>
             <p id="ping-alert-msg" className="ping-alert__msg">{p.message}</p>
             <p className="muted">اتبعت <When iso={p.createdAt} />{p.sentCount > 1 ? ` · المرة رقم ${p.sentCount}` : ""}{mine.length > 1 ? ` · وفيه ${mine.length - 1} كمان` : ""}</p>
-            <Button variant="primary" size="lg" block autoFocus onClick={() => void ack(p)}>{p.kind === "register_car" ? "تمام، هسجّلها دلوقتي" : "تمام"}</Button>
+            {confirm ? (
+              <div className="ping-alert__answers">
+                <Button variant="primary" size="lg" block autoFocus onClick={() => void answer(p, "yes")}>أيوه، وصلت</Button>
+                <Button variant="danger" size="lg" block onClick={() => void answer(p, "no")}>لأ، موصلتش</Button>
+              </div>
+            ) : <Button variant="primary" size="lg" block autoFocus onClick={() => void ack(p)}>{p.kind === "register_car" ? "تمام، هسجّلها دلوقتي" : "تمام"}</Button>}
           </div>
         </div>
       )}

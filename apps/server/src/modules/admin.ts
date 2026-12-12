@@ -80,6 +80,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     priceHistoryLimit: z.number().int().min(0).max(1000).nullable().optional(),
     /** The words under the name; empty = the role's word. */
     title: z.string().trim().max(40).nullable().optional(),
+    /** Their InstaPay number; set = they receive InstaPay for the shop. Empty = not a receiver. */
+    instapayNumber: z.string().trim().max(40).nullable().optional(),
   });
   // Owners (set only on the server, src/tools/set-owners.ts): nobody else can change an owner's account, and once owners
   // exist only an owner can create or change an admin account. Before any owner is set, admins manage admins as before.
@@ -88,7 +90,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   const ADMIN_OWNERS_ONLY = () => new AppError(403, "owners_only", "حسابات الإدارة يضيفها ويعدّلها المالك بس.");
 
   app.get("/users", { preHandler: auth }, async (req) => {
-    const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active, owner: users.isOwner, priceHistoryLimit: users.priceHistoryLimit, title: users.title }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
+    const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active, owner: users.isOwner, priceHistoryLimit: users.priceHistoryLimit, title: users.title, instapayNumber: users.instapayNumber }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
     // Everyone else needs the list to pick a reception engineer, nothing more.
     return can(actorOf(req), "settings.manage") ? all : all.filter((u) => u.active).map(({ id, displayName, role }) => ({ id, displayName, role }));
   });
@@ -101,7 +103,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     // New engineers see no old prices unless set; admins see all.
     const priceHistoryLimit = u.priceHistoryLimit !== undefined ? u.priceHistoryLimit : u.role === "engineer" ? 0 : null;
     // The admin typed this password, so the new user replaces it at the first login.
-    await db.insert(users).values({ id, username: u.username, displayName: u.displayName, role: u.role, permissions: u.permissions ?? null, priceHistoryLimit, title: u.title || null, passwordHash: await hashPassword(u.password), mustChangePassword: true, createdBy: actorOf(req).id });
+    await db.insert(users).values({ id, username: u.username, displayName: u.displayName, role: u.role, permissions: u.permissions ?? null, priceHistoryLimit, title: u.title || null, instapayNumber: u.instapayNumber || null, passwordHash: await hashPassword(u.password), mustChangePassword: true, createdBy: actorOf(req).id });
     await audit(db, actorOf(req), "user.create", "user", id, null, { username: u.username, role: u.role, permissions: u.permissions ?? null, priceHistoryLimit });
     reply.status(201);
     return { id };
@@ -125,6 +127,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       await tx.update(users).set({
         displayName: p.displayName ?? u.displayName, role: next.role, permissions: next.permissions, active: next.active, priceHistoryLimit: next.priceHistoryLimit,
         title: p.title === undefined ? u.title : p.title || null,
+        instapayNumber: p.instapayNumber === undefined ? u.instapayNumber : p.instapayNumber || null,
         passwordHash, updatedAt: new Date(),
         // A password typed by someone else is temporary; your own is not.
         mustChangePassword: p.password ? id !== me.id : u.mustChangePassword,

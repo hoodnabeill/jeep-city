@@ -55,6 +55,8 @@ export const users = pgTable("users", {
   priceHistoryLimit: integer("price_history_limit"),
   /** What shows under the name (e.g. «مطوّر برمجيات»); null = the role's word (مالك / إدارة / مهندس). Changes nothing else. */
   title: text("title"),
+  /** The InstaPay number customers send to; set = this person receives InstaPay for the shop (picked on a payment). */
+  instapayNumber: text("instapay_number"),
 }, (t) => [uniqueIndex("users_username_uq").on(t.username)]);
 
 export const sessions = pgTable("sessions", {
@@ -685,7 +687,7 @@ export const pings = pgTable("pings", {
   id: uuid("id").primaryKey(),
   fromUserId: uuid("from_user_id").notNull().references(() => users.id),
   toUserId: uuid("to_user_id").notNull().references(() => users.id),
-  kind: text("kind").notNull(), // register_car | custom
+  kind: text("kind").notNull(), // register_car | custom | payment_confirm
   message: text("message").notNull(),
   everyMin: integer("every_min").notNull(),
   maxSends: integer("max_sends").notNull(),
@@ -695,7 +697,10 @@ export const pings = pgTable("pings", {
   /** set once: acked (the person said done), stopped (sender), done (job seen), expired (max sends) */
   endedAt: ts("ended_at"),
   endReason: text("end_reason"),
-}, (t) => [index("pings_to_ix").on(t.toUserId, t.endedAt)]);
+  /** payment_confirm: the payment the person is asked about, and their answer (yes = it arrived, no = it did not). */
+  refId: uuid("ref_id"),
+  answer: text("answer"),
+}, (t) => [index("pings_to_ix").on(t.toUserId, t.endedAt), index("pings_ref_ix").on(t.refId)]);
 
 /** One browser or home-screen app that agreed to get Web Push notifications for a user. */
 export const pushSubscriptions = pgTable("push_subscriptions", {

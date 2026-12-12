@@ -14,7 +14,7 @@ export type Customer = {
   governorate: string | null; address: string | null; notes: string | null; internalNotes: string | null; createdAt: string;
   vehicles: Vehicle[]; balancePt?: number; hasDebt?: boolean;
 };
-export type User = { id: string; displayName: string; username?: string; role: Role; permissions?: string[] | null; active?: boolean; owner?: boolean; priceHistoryLimit?: number | null; title?: string | null };
+export type User = { id: string; displayName: string; username?: string; role: Role; permissions?: string[] | null; active?: boolean; owner?: boolean; priceHistoryLimit?: number | null; title?: string | null; instapayNumber?: string | null };
 export type Technician = { id: string; name: string; phone: string | null; active: boolean };
 
 export type WorkOrderRow = {
@@ -47,7 +47,8 @@ export type StatementRow = {
   pricesHidden?: boolean;
   methods: string[]; customer: { id: string; name: string }; vehicle: { id: string; plateType: string; plateLetters: string | null; plateDigits: string | null } | null; workOrderNumber: number | null; by: string | null;
 };
-export type Payment = { id: string; methodId: string; amountPt: number; reference: string | null; kind: "statement" | "debt_settlement" | "refund"; paidAt: string };
+export type PaymentConfirm = { toUserId: string; toName: string; state: "pending" | "confirmed" | "denied" | "unanswered" };
+export type Payment = { id: string; methodId: string; amountPt: number; reference: string | null; kind: "statement" | "debt_settlement" | "refund"; paidAt: string; confirm?: PaymentConfirm | null };
 export type Statement = {
   id: string; number: number; kind: "statement" | "direct_sale" | "byte"; workOrderId: string | null; customerId: string; vehicleId: string | null; statementDate: string; exitAt: string | null;
   discounts: Record<string, { mode: "amount"; valuePt: number } | { mode: "percent"; valueBp: number }>; totals: Totals; amountDuePt: number; notDone: string | null;

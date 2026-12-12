@@ -9,6 +9,7 @@ import { qs, useAction, useApi, useSetting } from "../data/hooks";
 import type { CatalogHit, Customer, PaymentMethod } from "../data/types";
 import { NO_VAT, totalsOf, type Vat } from "./lines";
 import { SearchTools } from "./SearchTools";
+import { isInstapay, ReceiverPick, useReceivers } from "./Receiver";
 
 /** One sale line: a catalog item (parts, oil, labor, services), or a typed «بند حر» with its own name and price. */
 type SaleLine = { key: string; hit: CatalogHit | null; name: string; category: Category; unitPricePt: number; qty: string };
@@ -54,6 +55,8 @@ function NewSale() {
   const addRef = useRef<HTMLInputElement>(null);
   const [methodId, setMethodId] = useState("cash");
   const [reference, setReference] = useState("");
+  const [receiverId, setReceiverId] = useState("");
+  const receivers = useReceivers();
   useEffect(() => {
     if (!q.trim()) { setHits([]); return; }
     const t = setTimeout(() => api<CatalogHit[]>(`/catalog?${qs({ q: q.trim() })}`).then(setHits).catch(() => {}), 150);
@@ -99,7 +102,7 @@ function NewSale() {
       lines: lines.map((l) => (l.hit
         ? { variantId: l.hit.variantId, qtyMilli: toMilli(l.qty) }
         : { name: l.name, category: l.category, qtyMilli: toMilli(l.qty), unitPricePt: l.unitPricePt })),
-      payments: t.amountDuePt ? [{ methodId, amountPt: t.amountDuePt, reference: reference || undefined }] : [],
+      payments: t.amountDuePt ? [{ methodId, amountPt: t.amountDuePt, reference: reference || undefined, receiverId: isInstapay(methodId) ? receiverId || undefined : undefined }] : [],
     } }), "تم حفظ البيع المباشر.");
     if (r) go(`/statements/${r.id}`);
   };
@@ -204,7 +207,8 @@ function NewSale() {
           <span className="totals__words">{f.hidden ? "" : amountInWords(t.amountDuePt)}</span>
         </div>
         <div className="ds-bar__pay">
-          <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => setMethodId(e.target.value)}>{payMethods.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select></Field>
+          <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => { setMethodId(e.target.value); setReceiverId(""); }}>{payMethods.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select></Field>
+          {isInstapay(methodId) && receivers.length > 0 && <Field label="استلمها"><ReceiverPick receivers={receivers} value={receiverId} onPick={(r) => { setReceiverId(r?.id ?? ""); setReference(r ? r.number : receiverId ? "" : reference); }} /></Field>}
           {m?.needsReference && <Field label="رقم المرجع" required><Input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
           <Button variant="primary" size="lg" icon={<Save />} disabled={!valid || saving} onClick={() => void save()}>{saving ? "جاري الحفظ…" : "حفظ البيع"}</Button>
         </div>

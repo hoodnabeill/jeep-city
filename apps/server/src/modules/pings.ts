@@ -61,7 +61,7 @@ async function send(db: Db, cfg: Config, p: Ping, now = new Date()) {
   const subs = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, p.toUserId));
   if (!subs.length) return;
   const keys = await vapidKeys(cfg);
-  const payload: PushPayload = { title: `تنبيه من ${from}`, body: p.message, tag: `ping-${p.id}`, url: p.kind === "register_car" ? "/#/intake" : "/#/" };
+  const payload: PushPayload = { title: p.kind === "payment_confirm" ? `تأكيد استلام · من ${from}` : `تنبيه من ${from}`, body: p.message, tag: `ping-${p.id}`, url: p.kind === "register_car" ? "/#/intake" : "/#/" };
   await Promise.all(subs.map(async (s) => {
     const status = await pushSender(s, payload, keys).catch((e: { statusCode?: number }) => e.statusCode ?? 0);
     if (status === 404 || status === 410) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
@@ -144,7 +144,7 @@ export function pingRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
   /** For the person: their pings that are still running. */
   app.get("/pings/mine", { preHandler: auth }, async (req) => {
     const rows = await db.select().from(pings).where(and(eq(pings.toUserId, actorOf(req).id), isNull(pings.endedAt))).orderBy(desc(pings.createdAt));
-    return Promise.all(rows.map(async (r) => ({ id: r.id, kind: r.kind, message: r.message, createdAt: r.createdAt, sentCount: r.sentCount, fromName: await nameOf(db, r.fromUserId) })));
+    return Promise.all(rows.map(async (r) => ({ id: r.id, kind: r.kind, message: r.message, refId: r.refId, createdAt: r.createdAt, sentCount: r.sentCount, fromName: await nameOf(db, r.fromUserId) })));
   });
 
   app.post("/pings/:id/ack", { preHandler: auth }, async (req) => {
