@@ -35,7 +35,8 @@ describe("owners", () => {
     expect((await call("PATCH", `/users/${a}`, t.adminToken, { permissions: [] })).statusCode).toBe(403);
     expect((await call("PATCH", `/users/${a}`, t.adminToken, { password: "stolen-pass-9" })).statusCode).toBe(403);
     expect((await call("PATCH", `/users/${a}`, bToken, { active: false })).statusCode).toBe(403);
-    expect((await call("PATCH", `/users/${a}`, bToken, { displayName: "x y" })).statusCode).toBe(403);
+    expect((await call("PATCH", `/users/${a}`, bToken, { password: "taken-over-9" })).statusCode).toBe(403);
+    expect((await call("PATCH", `/users/${a}`, t.adminToken, { displayName: "x y" })).statusCode).toBe(403);
     // The owner's own permissions are fixed; the name is theirs to change.
     expect((await call("PATCH", `/users/${a}`, aToken, { permissions: ["session.use"] })).statusCode).toBe(422);
     expect((await call("PATCH", `/users/${a}`, aToken, { displayName: "المالك الأول" })).statusCode).toBe(200);
@@ -45,7 +46,10 @@ describe("owners", () => {
     expect((await call("PATCH", `/users/${a}`, aToken, { displayName: "المالك الأول", title: "مطوّر برمجيات" })).statusCode).toBe(200);
     const me = (await call("GET", "/auth/me", aToken)).json();
     expect([me.title, me.owner]).toEqual(["مطوّر برمجيات", true]);
-    expect((await call("PATCH", `/users/${a}`, bToken, { title: "حاجة تانية" })).statusCode).toBe(403);
+    expect((await call("PATCH", `/users/${a}`, t.adminToken, { title: "حاجة تانية" })).statusCode).toBe(403);
+    // the other owner can help with the name, title and InstaPay number
+    expect((await call("PATCH", `/users/${a}`, bToken, { title: "شريك", instapayNumber: "01100045555" })).statusCode).toBe(200);
+    expect((await call("GET", "/auth/me", aToken)).json()).toMatchObject({ title: "شريك", owner: true });
     expect((await call("GET", "/cash/current", aToken)).statusCode).toBe(200);
   });
 

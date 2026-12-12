@@ -114,7 +114,9 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const [u] = await db.select().from(users).where(eq(users.id, id));
     if (!u) throw notFound("المستخدم");
     const me = actorOf(req);
-    if (u.isOwner && u.id !== me.id) throw OWNER_LOCKED();
+    // Another owner may fix an owner's name, title and InstaPay number (helping a partner); the rest stays theirs alone.
+    const profileOnly = Object.entries(p).every(([k, v]) => v === undefined || ["displayName", "title", "instapayNumber"].includes(k));
+    if (u.isOwner && u.id !== me.id && !(me.owner && profileOnly)) throw OWNER_LOCKED();
     // An owner keeps every permission: on their own account only the name and password change.
     if (u.isOwner && (p.role !== undefined || p.permissions !== undefined || p.active !== undefined || p.priceHistoryLimit !== undefined)) throw new AppError(422, "owner_fixed", "صلاحيات المالك ثابتة ومش بتتغير.");
     if ((u.role === "admin" || p.role === "admin") && !u.isOwner && !me.owner && (await ownersExist())) throw ADMIN_OWNERS_ONLY();

@@ -259,7 +259,7 @@ function DevicesSec({ s }: { s: Settings }) {
 }
 
 /** `history`: old prices (phase L), how many of a car's last statements show prices; "" = all. */
-type UserDraft = { id?: string; username?: string; displayName: string; role: Role; password?: string; perms: Action[]; history: string; title?: string; instapay?: string };
+type UserDraft = { id?: string; username?: string; displayName: string; role: Role; password?: string; perms: Action[]; history: string; title?: string; instapay?: string; owner?: boolean };
 const historyDefault = (role: Role) => (role === "engineer" ? "0" : "");
 /** "" → null (all); a whole number 0..1000; anything else → undefined (invalid). */
 const parseHistory = (v: string): number | null | undefined => {
@@ -312,7 +312,7 @@ function UsersSec() {
     const old = users.data?.find((u) => u.id === id);
     const title = (rest.title ?? "").trim() || null;
     const instapayNumber = (rest.instapay ?? "").trim() || null;
-    delete rest.instapay;
+    delete rest.instapay; delete rest.owner;
     const renameOnly = !!old && old.role === rest.role && sameSet(perms, (old.permissions as Action[] | null | undefined) ?? roleDefaults(old.role)) && (old.priceHistoryLimit ?? null) === priceHistoryLimit && (old.title ?? null) === title && (old.instapayNumber ?? null) === instapayNumber;
     // An owner's switches are fixed: only the name and the title go.
     const body = renameOnly ? { displayName: rest.displayName } : old?.owner ? { displayName: rest.displayName, title, instapayNumber } : { displayName: rest.displayName, role: rest.role, permissions, priceHistoryLimit, title, instapayNumber };
@@ -335,7 +335,7 @@ function UsersSec() {
               <tr key={u.id}>
                 <td className="cell-main">{u.displayName}</td><td className="lat">{u.username}</td>
                 <td>{u.title && <><b>{u.title}</b> </>}{u.instapayNumber && <><Badge tone="outline">إنستاباي</Badge> </>}{u.owner ? <Badge tone="ink"><Lock size={12} aria-hidden /> مالك</Badge> : u.role === "admin" ? <Badge tone="ink">إدارة</Badge> : <Badge>مهندس</Badge>}{u.permissions && !u.owner && <> <Badge tone="outline">صلاحيات مخصصة</Badge></>}{u.priceHistoryLimit != null && !u.owner && <> <Badge tone="outline">أسعار قديمة: {f.n(u.priceHistoryLimit)}</Badge></>}</td>
-                {u.owner ? <td colSpan={2} className="subtle">حساب مالك مقفول: كل الصلاحيات، ومحدش يغيّره غير صاحبه{u.id === me?.id ? " (غيّر كلمة مرورك من قايمة اسمك)" : ""}.</td> : <>
+                {u.owner ? <td colSpan={2}><span className="subtle">مالك: كل الصلاحيات ثابتة{u.id === me?.id ? " · كلمة مرورك من قايمة اسمك" : ""}.</span>{me?.owner && <> <Button size="sm" variant="ghost" onClick={() => setNu({ id: u.id, displayName: u.displayName, role: u.role, perms: roleDefaults(u.role), history: "", title: u.title ?? "", instapay: u.instapayNumber ?? "", owner: true })}>البيانات</Button></>}</td> : <>
                 <td><Switch checked={!!u.active} onChange={(v) => run(() => api(`/users/${u.id}`, { method: "PATCH", body: { active: v } }), v ? "تم تفعيل الحساب." : "تم إيقاف الحساب.")}>{u.active ? "نشط" : "موقوف"}</Switch></td>
                 <td><Button size="sm" variant="ghost" onClick={() => setNu({ id: u.id, displayName: u.displayName, role: u.role, perms: (u.permissions as Action[] | null | undefined) ?? roleDefaults(u.role), history: u.priceHistoryLimit == null ? "" : String(u.priceHistoryLimit), title: u.title ?? "", instapay: u.instapayNumber ?? "" })}>الصلاحيات</Button><Button size="sm" variant="ghost" onClick={() => setPw({ id: u.id, name: u.displayName, password: "" })}>تغيير كلمة المرور</Button></td>
                 </>}
@@ -345,7 +345,7 @@ function UsersSec() {
         </table></div>
       </Panel>
       )}
-      <Dialog open={!!nu} onClose={() => setNu(null)} title={nu?.id ? `صلاحيات · ${nu.displayName}` : "مستخدم جديد"} wide
+      <Dialog open={!!nu} onClose={() => setNu(null)} title={nu?.owner ? `بيانات · ${nu.displayName}` : nu?.id ? `صلاحيات · ${nu.displayName}` : "مستخدم جديد"} wide={!nu?.owner}
         footer={<><Button onClick={() => setNu(null)}>رجوع</Button><Button variant="primary" type="submit" form={ids.nu} disabled={busy || !nuOk}>حفظ</Button></>}>
         {nu && <form id={ids.nu} className="stack" style={{ gap: 16 }} onSubmit={submitWith(once, saveNu)}>
           <div className="form-grid" style={{ ["--cols" as string]: nu.id ? 2 : 4 }}>
@@ -353,15 +353,17 @@ function UsersSec() {
             <Field label="المسمى تحت الاسم" hint="مثلًا: مطوّر برمجيات. فاضي = إدارة أو مهندس أو مالك. مش بيغيّر أي صلاحية."><Input value={nu.title ?? ""} maxLength={40} onChange={(e) => setNu({ ...nu, title: e.target.value })} /></Field>
             <Field label="رقم إنستاباي" hint="لو العملاء بيحوّلوا على إنستاباي بتاعه. بيظهر في «استلمها مين؟» عند الدفع، ويوصله سؤال يأكد إن الفلوس وصلت. فاضي = مش بيستقبل."><Input num value={nu.instapay ?? ""} maxLength={40} inputMode="tel" placeholder="01xxxxxxxxx" onChange={(e) => setNu({ ...nu, instapay: e.target.value })} /></Field>
             {!nu.id && <Field label="اسم الدخول" required hint="حروف إنجليزية وأرقام"><Input className="lat" dir="ltr" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} /></Field>}
-            <Field label="نوع الحساب" hint="يختار الصلاحيات الأساسية، وتقدر تعدلها تحت"><Select value={nu.role} onChange={(e) => { const role = e.target.value as Role; setNu({ ...nu, role, perms: roleDefaults(role), history: nu.id ? nu.history : historyDefault(role) }); }}><option value="engineer">مهندس</option><option value="admin">إدارة</option></Select></Field>
+            {!nu.owner && <Field label="نوع الحساب" hint="يختار الصلاحيات الأساسية، وتقدر تعدلها تحت"><Select value={nu.role} onChange={(e) => { const role = e.target.value as Role; setNu({ ...nu, role, perms: roleDefaults(role), history: nu.id ? nu.history : historyDefault(role) }); }}><option value="engineer">مهندس</option><option value="admin">إدارة</option></Select></Field>}
             {!nu.id && <Field label="كلمة المرور" required hint="8 حروف على الأقل"><Input type="password" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} /></Field>}
           </div>
+          {nu.owner ? <p className="hint-line">حساب مالك: كل الصلاحيات ثابتة ومش بتتغير. كلمة المرور يغيّرها صاحبها بس.</p> : <>
           <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
             <Field label="يشوف أسعار آخر كام بيان لكل عربية" hint="فاضي = كل البيانات · 0 = ولا بيان قديم · بيان النهارده بيظهر دايمًا" error={parseHistory(nu.history) === undefined ? "اكتب رقم صحيح من 0 لـ 1000، أو سيبه فاضي." : undefined}>
               <Input num inputMode="numeric" value={nu.history} placeholder="كل البيانات" onChange={(e) => setNu({ ...nu, history: e.target.value })} />
             </Field>
           </div>
           <PermissionSwitches value={nu.perms} onChange={(perms) => setNu({ ...nu, perms })} />
+          </>}
         </form>}
       </Dialog>
       <Dialog open={!!pw} onClose={() => setPw(null)} title={`كلمة مرور جديدة · ${pw?.name ?? ""}`}
