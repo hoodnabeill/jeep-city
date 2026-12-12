@@ -11,9 +11,10 @@ import { SearchTools } from "./SearchTools";
 export type Vat = { enabled: boolean; rateBp: Partial<Record<Category, number>> };
 export const NO_VAT: Vat = { enabled: false, rateBp: {} };
 export const totalsOf = (lines: Pick<Line, "category" | "qtyMilli" | "unitPricePt">[], discounts: Partial<Record<Category, Discount>> = {}, vat: Vat = NO_VAT) =>
-  computeTotals({ lines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined });
+  computeTotals({ lines: lines.map((l) => (l.unitPricePt == null ? { ...l, unitPricePt: 0 } : l)), discounts, vatBp: vat.enabled ? vat.rateBp : undefined });
 
-const amountOf = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => Math.round((l.qtyMilli * l.unitPricePt) / 1000);
+/** A user who cannot see bill prices gets lines without unitPricePt: count them as 0 instead of crashing the page. */
+const amountOf = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => Math.round((l.qtyMilli * (l.unitPricePt ?? 0)) / 1000);
 /** «قطعة العميل»: the customer brought the part, only the labor on it is billed. */
 export const CustomerPartBadge = () => <Badge tone="outline">قطعة العميل</Badge>;
 type LinePatch = { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null; unitPricePt?: number };
