@@ -1,6 +1,6 @@
 {
   "name": "@jc/desktop",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "private": true,
   "description": "Windows and Linux app (Tauri 2) around the same React client. Built on GitHub Actions (needs Rust; see apps/desktop/README.md).",
   "scripts": {
