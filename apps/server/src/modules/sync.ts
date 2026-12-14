@@ -12,6 +12,7 @@ import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { z } from "zod";
 import { can, priceHistoryLimit, seesBillPrice, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
+import { trackStream, untrackStream } from "../auth/live";
 import type { Db } from "../db/client";
 import {
   customers, docLines, estimateApprovals, intakeMarks, items, itemVariants, odometerReadings, packageLines, paymentMethods, payments, plateTypes,
@@ -185,8 +186,9 @@ export function syncRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     res.writeHead(200, { ...(reply.getHeaders() as OutgoingHttpHeaders), "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write(`event: seq\ndata: ${await currentSeq(db)}\n\n`);
     streams.set(res, actorOf(req).id);
+    trackStream(res, actorOf(req).sid);
     const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
-    req.raw.on("close", () => { clearInterval(ping); streams.delete(res); });
+    req.raw.on("close", () => { clearInterval(ping); streams.delete(res); untrackStream(res); });
   });
 
   // Every successful write tells the connected PCs (debounced: one message for a burst of writes).

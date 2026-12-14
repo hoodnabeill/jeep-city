@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createUser } from "../src/bootstrap";
-import { auditLog, users } from "../src/db/schema";
+import { uuidv7 } from "@jc/core";
+import { auditLog, pushSubscriptions, users } from "../src/db/schema";
 import { setup } from "./helpers";
 
 let t: Awaited<ReturnType<typeof setup>>;
@@ -52,6 +53,18 @@ describe("logins screen", () => {
     // This device still works and the list shows one login.
     expect((await get(a.accessToken, "/auth/me")).statusCode).toBe(200);
     expect((await get(a.accessToken, "/auth/sessions")).json()).toHaveLength(1);
+  });
+
+  it("a device that was logged out stops getting the account's notifications; the device still logged in keeps them", async () => {
+    const u = await newUser("devs9");
+    const a = await loginOn(u, "pc-keep", "ua");
+    await loginOn(u, "pc-gone", "ua");
+    for (const deviceId of ["pc-keep", "pc-gone"]) {
+      await t.db.insert(pushSubscriptions).values({ id: uuidv7(), userId: u.id, endpoint: `https://push.example/${deviceId}`, p256dh: "k", auth: "a", deviceId });
+    }
+    expect((await post(a.accessToken, "/auth/sessions/end-others")).json()).toEqual({ ended: 1 });
+    const left = await t.db.select({ deviceId: pushSubscriptions.deviceId }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, u.id));
+    expect(left.map((x) => x.deviceId)).toEqual(["pc-keep"]);
   });
 
   it("a normal refresh keeps the old access token working while the new one is on its way", async () => {

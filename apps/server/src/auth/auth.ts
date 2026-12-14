@@ -8,7 +8,8 @@ import { can, deniedMessage, uuidv7, type Action, type Role } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Config } from "../config";
 import type { Db } from "../db/client";
-import { auditLog, sessions, users } from "../db/schema";
+import { auditLog, pushSubscriptions, sessions, users } from "../db/schema";
+import { closeStreams } from "./live";
 import { AppError } from "../errors";
 
 /** Only the sync push handler knows this, so only its internal replays can claim to be offline writes. */
@@ -84,11 +85,29 @@ async function familyLive(db: Db, sid: string): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+/**
+ * After logins were ended on purpose: their open live-update streams close, and a device the user is no longer logged in on
+ * stops getting their notifications (pings, payment checks). Logging in again there claims the notifications back.
+ */
+async function afterEnded(db: Db, userId: string, familyIds: string[]) {
+  if (!familyIds.length) return;
+  const rows = await db.select({ id: sessions.id, deviceId: sessions.deviceId }).from(sessions).where(inArray(sessions.familyId, familyIds));
+  closeStreams(new Set(rows.map((r) => r.id)));
+  const devices = [...new Set(rows.map((r) => r.deviceId).filter((d): d is string => !!d))];
+  if (!devices.length) return;
+  const still = await db.selectDistinct({ deviceId: sessions.deviceId }).from(sessions)
+    .where(and(eq(sessions.userId, userId), inArray(sessions.deviceId, devices), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date())));
+  const gone = devices.filter((d) => !still.some((s) => s.deviceId === d));
+  if (gone.length) await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.userId, userId), inArray(pushSubscriptions.deviceId, gone)));
+}
+
 /** Ends the user's logins after a password change; `keepSid` keeps that session's whole family (the caller's device). */
 export async function revokeSessions(db: Db, userId: string, keepSid?: string) {
   const [keep] = keepSid ? await db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, keepSid)) : [];
-  await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "password" })
-    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), keep ? ne(sessions.familyId, keep.familyId) : undefined));
+  const ended = await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "password" })
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), keep ? ne(sessions.familyId, keep.familyId) : undefined))
+    .returning({ familyId: sessions.familyId });
+  await afterEnded(db, userId, [...new Set(ended.map((e) => e.familyId))]);
 }
 
 /** preHandler: the server-side permission check (never trust the client). */
@@ -156,7 +175,10 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/auth/logout", async (req) => {
     const { refreshToken } = Refresh.parse(req.body);
     const [s] = await db.select().from(sessions).where(eq(sessions.tokenHash, sha256(refreshToken)));
-    if (s) await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "logout" }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+    if (s) {
+      await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "logout" }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+      await afterEnded(db, s.userId, [s.familyId]);
+    }
     return { ok: true };
   });
 
@@ -222,6 +244,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const ended = await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "remote" })
       .where(and(eq(sessions.familyId, id), isNull(sessions.revokedAt))).returning({ id: sessions.id });
     if (ended.length) await audit(db, actorOf(req), "auth.session_end", "user", s.userId, null, { familyId: id, deviceId: s.deviceId });
+    await afterEnded(db, s.userId, [id]);
     return { ok: true };
   });
 
@@ -235,6 +258,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       .returning({ familyId: sessions.familyId, deviceId: sessions.deviceId });
     const families = [...new Map(ended.map((e) => [e.familyId, e.deviceId])).entries()];
     for (const [familyId, deviceId] of families) await audit(db, me, "auth.session_end", "user", userId, null, { familyId, deviceId });
+    await afterEnded(db, userId, families.map(([f]) => f));
     return { ended: families.length };
   });
 
