@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
@@ -8,7 +8,7 @@ import { can, deniedMessage, uuidv7, type Action, type Role } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Config } from "../config";
 import type { Db } from "../db/client";
-import { sessions, users } from "../db/schema";
+import { auditLog, sessions, users } from "../db/schema";
 import { AppError } from "../errors";
 
 /** Only the sync push handler knows this, so only its internal replays can claim to be offline writes. */
@@ -19,12 +19,20 @@ export const verifyPassword = (stored: string, pw: string) => verify(stored, pw)
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-async function issueTokens(db: Db, cfg: Config, user: { id: string; role: Role }, deviceId: string | null, familyId = uuidv7()) {
+/** Where a login is used from, kept on its session rows for the logins screen. */
+type Origin = { ip: string; userAgent: string | null; client: string | null };
+const CLIENTS = new Set(["windows", "android", "ios", "web"]);
+const originOf = (req: FastifyRequest): Origin => {
+  const client = String(req.headers["x-client"] ?? "");
+  return { ip: req.ip, userAgent: String(req.headers["user-agent"] ?? "").slice(0, 300) || null, client: CLIENTS.has(client) ? client : null };
+};
+
+async function issueTokens(db: Db, cfg: Config, user: { id: string; role: Role }, deviceId: string | null, origin: Origin, familyId = uuidv7()) {
   const refreshToken = randomBytes(32).toString("base64url");
   const sid = uuidv7();
   await db.insert(sessions).values({
     id: sid, userId: user.id, deviceId, familyId, tokenHash: sha256(refreshToken),
-    expiresAt: new Date(Date.now() + cfg.refreshTtlDays * 864e5),
+    expiresAt: new Date(Date.now() + cfg.refreshTtlDays * 864e5), ip: origin.ip, userAgent: origin.userAgent, client: origin.client,
   });
   const accessToken = await new SignJWT({ role: user.role, sid })
     .setProtectedHeader({ alg: "HS256" }).setSubject(user.id).setIssuedAt().setExpirationTime(`${cfg.accessTtlSec}s`)
@@ -60,16 +68,26 @@ export function authenticate(db: Db, cfg: Config) {
     // Role, permissions and active flag come from the database, never only from the token.
     const [u] = await db.select({ id: users.id, role: users.role, permissions: users.permissions, active: users.active, isOwner: users.isOwner, mustChangePassword: users.mustChangePassword, priceHistoryLimit: users.priceHistoryLimit }).from(users).where(eq(users.id, sub));
     if (!u || !u.active) throw SESSION_ENDED();
+    // A login ended from another device (logins screen), by logout or by a password change stops at once, not when its
+    // 15-minute token runs out. Checked per login (family), not per row: a refresh replaces the row the token names.
+    if (sid && !(await familyLive(db, sid))) throw SESSION_ENDED();
     // A password an admin typed (or one from before the owners release) must be replaced before anything else works.
     if (u.mustChangePassword && !PASSWORD_FREE.has(req.routeOptions.url ?? "")) throw new AppError(403, "password_change_required", "غيّر كلمة المرور الأول عشان تكمل.");
     req.actor = { id: u.id, role: u.role ?? role, permissions: u.permissions, owner: u.isOwner, priceHistoryLimit: u.priceHistoryLimit, sid, deviceId: (req.headers["x-device-id"] as string) ?? null, ip: req.ip, offline: req.headers["x-sync-replay"] === REPLAY_SECRET };
   };
 }
 
+/** Does the login this session row belongs to still have a live, unexpired row? */
+async function familyLive(db: Db, sid: string): Promise<boolean> {
+  const r = (await db.execute(sql`select 1 from sessions s join sessions l on l.family_id = s.family_id
+    where s.id = ${sid} and l.revoked_at is null and l.expires_at > now() limit 1`)) as unknown as { rows: unknown[] };
+  return r.rows.length > 0;
+}
+
 /** Ends the user's logins after a password change; `keepSid` keeps that session's whole family (the caller's device). */
 export async function revokeSessions(db: Db, userId: string, keepSid?: string) {
   const [keep] = keepSid ? await db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, keepSid)) : [];
-  await db.update(sessions).set({ revokedAt: new Date() })
+  await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "password" })
     .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), keep ? ne(sessions.familyId, keep.familyId) : undefined));
 }
 
@@ -100,11 +118,12 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const [u] = await db.select().from(users).where(and(eq(users.username, username), isNull(users.archivedAt)));
     const ok = !!u && u.active && (await verifyPassword(u.passwordHash, body.password));
     if (!ok) {
-      await audit(db, { id: u?.id, ip: req.ip, deviceId: body.deviceId }, "auth.login_failed", "user", username);
+      await audit(db, { id: u?.id, ip: req.ip, deviceId: body.deviceId }, "auth.login_failed", "user", username, null, (({ userAgent, client }) => ({ userAgent, client }))(originOf(req)));
       throw new AppError(401, "bad_credentials", "اسم المستخدم أو كلمة المرور غير صحيحة.");
     }
-    const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null);
-    await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id);
+    const origin = originOf(req);
+    const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null, origin);
+    await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id, null, { userAgent: origin.userAgent, client: origin.client });
     return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword, priceHistoryLimit: u.priceHistoryLimit, title: u.title } };
   });
 
@@ -112,13 +131,15 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const { refreshToken } = Refresh.parse(req.body);
     const [s] = await db.select().from(sessions).where(eq(sessions.tokenHash, sha256(refreshToken)));
     if (!s) throw SESSION_ENDED();
+    // Ended on purpose (logout, the logins screen, a password change): just ask for a new login, it is not a theft.
+    if (s.revokedAt && s.revokedReason && s.revokedReason !== "rotated") throw SESSION_ENDED();
     if (s.revokedAt) {
       // A lost refresh reply or a second tab re-sends the token it just rotated: allow it for 30 s while its family is still live.
       const [live] = Date.now() - s.revokedAt.getTime() < 30_000
         ? await db.select({ id: sessions.id }).from(sessions).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt))).limit(1) : [];
       if (!live) {
         // A rotated token was used again: treat as stolen and end the whole login family.
-        await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+        await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "reuse" }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
         await audit(db, { id: s.userId, ip: req.ip }, "auth.refresh_reuse", "session", s.familyId);
         throw SESSION_ENDED();
       }
@@ -126,15 +147,95 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (s.expiresAt.getTime() < Date.now()) throw SESSION_ENDED();
     const [u] = await db.select().from(users).where(eq(users.id, s.userId));
     if (!u || !u.active) throw SESSION_ENDED();
-    if (!s.revokedAt) await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, s.id));
-    return issueTokens(db, cfg, u, s.deviceId, s.familyId);
+    // New row first, then retire the old one: the login always has a live row, so its requests in flight keep working.
+    const tokens = await issueTokens(db, cfg, u, s.deviceId, originOf(req), s.familyId);
+    if (!s.revokedAt) await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "rotated" }).where(eq(sessions.id, s.id));
+    return tokens;
   });
 
   app.post("/auth/logout", async (req) => {
     const { refreshToken } = Refresh.parse(req.body);
     const [s] = await db.select().from(sessions).where(eq(sessions.tokenHash, sha256(refreshToken)));
-    if (s) await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+    if (s) await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "logout" }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
     return { ok: true };
+  });
+
+  /*
+   * Logins screen: where an account is logged in, its recent login attempts, and ending a login on another device.
+   * Anyone sees and ends their own. settings.manage sees and ends other people's, under the users screen's rules:
+   * an owner's logins only by that owner, an admin's only by an owner.
+   */
+  const target = async (req: FastifyRequest, userId?: string) => {
+    const me = actorOf(req);
+    const id = userId ?? me.id;
+    if (id === me.id) return id;
+    if (!can(me, "settings.manage")) throw new AppError(403, "forbidden", deniedMessage("settings.manage"));
+    const [u] = await db.select({ owner: users.isOwner, role: users.role }).from(users).where(eq(users.id, id));
+    if (!u) throw new AppError(404, "not_found", "المستخدم غير موجود.");
+    if (u.owner) throw new AppError(403, "owner_locked", "حساب المالك مقفول: محدش يقدر يغيّره غير صاحبه.");
+    if (u.role === "admin" && !me.owner) throw new AppError(403, "owners_only", "حسابات الإدارة يضيفها ويعدّلها المالك بس.");
+    return id;
+  };
+  const Who = z.object({ userId: z.uuid().optional() });
+
+  app.get("/auth/sessions", { preHandler: auth }, async (req) => {
+    const userId = await target(req, Who.parse(req.query).userId);
+    const me = actorOf(req);
+    const [mine] = me.sid ? await db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, me.sid)) : [];
+    // One login = one family of rows (each refresh adds one): first row = when it logged in, last row = last seen.
+    const r = (await db.execute(sql`select family_id, device_id, min(created_at) as signed_in_at, max(created_at) as last_seen_at,
+        (array_agg(ip order by created_at desc) filter (where ip is not null))[1] as ip,
+        (array_agg(user_agent order by created_at desc) filter (where user_agent is not null))[1] as user_agent,
+        (array_agg(client order by created_at desc) filter (where client is not null))[1] as client
+      from sessions where user_id = ${userId} group by family_id, device_id
+      having bool_or(revoked_at is null and expires_at > now()) order by max(created_at) desc`)) as unknown as {
+      rows: { family_id: string; device_id: string | null; signed_in_at: Date | string; last_seen_at: Date | string; ip: string | null; user_agent: string | null; client: string | null }[];
+    };
+    const iso = (d: Date | string) => new Date(d).toISOString();
+    return r.rows.map((x) => ({
+      id: x.family_id, deviceId: x.device_id, signedInAt: iso(x.signed_in_at), lastSeenAt: iso(x.last_seen_at),
+      ip: x.ip, userAgent: x.user_agent, client: x.client, current: x.family_id === mine?.familyId,
+    }));
+  });
+
+  /** Recent login attempts (good and failed), and logins ended from the logins screen. */
+  app.get("/auth/logins", { preHandler: auth }, async (req) => {
+    const userId = await target(req, Who.parse(req.query).userId);
+    const rows = await db.select({ at: auditLog.at, action: auditLog.action, ip: auditLog.ip, deviceId: auditLog.deviceId, after: auditLog.after, by: users.displayName })
+      .from(auditLog).leftJoin(users, eq(users.id, auditLog.userId))
+      .where(or(
+        and(eq(auditLog.userId, userId), inArray(auditLog.action, ["auth.login", "auth.login_failed", "auth.refresh_reuse", "auth.password_change"])),
+        and(eq(auditLog.action, "auth.session_end"), eq(auditLog.entityId, userId)),
+      )).orderBy(desc(auditLog.at)).limit(100);
+    return rows.map((r) => {
+      const a = (r.after ?? {}) as { userAgent?: string | null; client?: string | null; deviceId?: string | null };
+      return { at: r.at, action: r.action, ip: r.ip, deviceId: r.action === "auth.session_end" ? a.deviceId ?? null : r.deviceId, userAgent: a.userAgent ?? null, client: a.client ?? null, by: r.action === "auth.session_end" ? r.by : null };
+    });
+  });
+
+  /** End one login on whatever device it is on: the device goes back to the login page on its next request. */
+  app.post("/auth/sessions/:id/end", { preHandler: auth }, async (req) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    const [s] = await db.select({ userId: sessions.userId, deviceId: sessions.deviceId }).from(sessions).where(eq(sessions.familyId, id)).limit(1);
+    if (!s) throw new AppError(404, "not_found", "تسجيل الدخول ده مش موجود.");
+    await target(req, s.userId);
+    const ended = await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "remote" })
+      .where(and(eq(sessions.familyId, id), isNull(sessions.revokedAt))).returning({ id: sessions.id });
+    if (ended.length) await audit(db, actorOf(req), "auth.session_end", "user", s.userId, null, { familyId: id, deviceId: s.deviceId });
+    return { ok: true };
+  });
+
+  /** End every login of the account except the one asking (or, for someone else's account, all of them). */
+  app.post("/auth/sessions/end-others", { preHandler: auth }, async (req) => {
+    const userId = await target(req, Who.parse(req.body ?? {}).userId);
+    const me = actorOf(req);
+    const [keep] = userId === me.id && me.sid ? await db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, me.sid)) : [];
+    const ended = await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "remote" })
+      .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date()), keep ? ne(sessions.familyId, keep.familyId) : undefined))
+      .returning({ familyId: sessions.familyId, deviceId: sessions.deviceId });
+    const families = [...new Map(ended.map((e) => [e.familyId, e.deviceId])).entries()];
+    for (const [familyId, deviceId] of families) await audit(db, me, "auth.session_end", "user", userId, null, { familyId, deviceId });
+    return { ended: families.length };
   });
 
   app.get("/auth/me", { preHandler: auth }, async (req) => {

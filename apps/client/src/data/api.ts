@@ -25,6 +25,14 @@ export const deviceId = (() => {
   return id;
 })();
 
+/** What this copy of the app is, for the logins screen («كمبيوتر ويندوز (البرنامج)», «موبايل أندرويد (التطبيق)»...). */
+const clientKind = (() => {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) return "windows";
+  const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } }).Capacitor;
+  if (cap?.isNativePlatform?.()) return cap.getPlatform?.() === "ios" ? "ios" : "android";
+  return "web";
+})();
+
 let accessToken: string | null = null;
 // shortcut: refresh token in localStorage; move to the OS keychain via Tauri in Phase 6 (D-60).
 export const hasStoredSession = () => !!store.get(REFRESH_KEY);
@@ -113,7 +121,7 @@ export function refreshSession(): Promise<boolean> {
   const token = store.get(REFRESH_KEY);
   if (!token) return Promise.resolve(false);
   refreshing ??= (async () => {
-    const res = await rawFetch("/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: token }) });
+    const res = await rawFetch("/auth/refresh", { method: "POST", headers: { "content-type": "application/json", "x-client": clientKind }, body: JSON.stringify({ refreshToken: token }) });
     if (!res.ok) { store.set(REFRESH_KEY, null); accessToken = null; return false; }
     const b = await res.json();
     accessToken = b.accessToken; store.set(REFRESH_KEY, b.refreshToken);
@@ -219,7 +227,7 @@ async function queueOnce<T>(method: Method, path: string, body: unknown, label: 
 async function serverCall<T>(path: string, opts: { method?: Method; body?: unknown }): Promise<T> {
   const init = (): RequestInit => ({
     method: opts.method ?? "GET",
-    headers: { ...(opts.body !== undefined ? { "content-type": "application/json" } : {}), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), "x-device-id": deviceId },
+    headers: { ...(opts.body !== undefined ? { "content-type": "application/json" } : {}), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), "x-device-id": deviceId, "x-client": clientKind },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   inFlight++; if (opts.method && opts.method !== "GET") setConn("syncing");

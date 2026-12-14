@@ -14,6 +14,7 @@ import { EmployeeFile, StaffEmployees } from "./screens/Employees";
 import { StaffSalaries } from "./screens/Salaries";
 import { PingsScreen } from "./screens/Pings";
 import { ActivityLog } from "./screens/ActivityLog";
+import { Logins } from "./screens/Logins";
 import { StockCounts } from "./screens/Counts";
 import { StockCountDetail } from "./screens/CountDetail";
 import { Reception } from "./screens/Reception";
@@ -42,6 +43,7 @@ const routes: Route[] = [
   { path: "/board", render: () => <Dashboard /> },
   { path: "/users", render: () => <UsersScreen />, perm: "settings.manage" },
   { path: "/activity", render: () => <ActivityLog />, perm: "audit.view" },
+  { path: "/devices", render: () => <Logins /> },
   { path: "/reception", render: () => <Reception /> },
   { path: "/intake", render: () => <Intake /> },
   { path: "/direct-sale", render: () => <DirectSale /> },

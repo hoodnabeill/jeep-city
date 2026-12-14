@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowRight, Bell, KeyRound, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
+  ArrowRight, Bell, KeyRound, MonitorSmartphone, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
   Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard, Eye, EyeOff,
 } from "lucide-react";
 import { Avatar, Dialog, GRADE_LABEL, Kbd, Money, useDigits, useFmt, When } from "@jc/ui";
@@ -259,6 +259,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
               <UiScalePicker />
               <ThemePicker />
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/change-password"); }}><KeyRound />تغيير كلمة المرور</button>
+              <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/devices"); }}><MonitorSmartphone />أجهزتي وتسجيلات الدخول</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/login?switch=1"); }}><UserRoundCog />تبديل المستخدم</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); signOut().then(() => go("/")); }}><LogOut />تسجيل الخروج</button>
             </div>

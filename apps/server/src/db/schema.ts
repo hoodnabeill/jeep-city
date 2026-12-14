@@ -67,8 +67,15 @@ export const sessions = pgTable("sessions", {
   tokenHash: text("token_hash").notNull(),
   expiresAt: ts("expires_at").notNull(),
   revokedAt: ts("revoked_at"),
+  /** Why the row stopped: rotated (a refresh replaced it), logout, remote (ended from the logins screen), password. */
+  revokedReason: text("revoked_reason"),
+  /** Where the row was issued from: the client address and its browser or app signature (the logins screen). */
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+  /** What the app says it is (x-client): windows | android | ios | web. Older apps send nothing; the screen reads the user agent. */
+  client: text("client"),
   createdAt: ts("created_at").notNull().defaultNow(),
-}, (t) => [uniqueIndex("sessions_token_uq").on(t.tokenHash), index("sessions_family_ix").on(t.familyId)]);
+}, (t) => [uniqueIndex("sessions_token_uq").on(t.tokenHash), index("sessions_family_ix").on(t.familyId), index("sessions_user_ix").on(t.userId)]);
 
 export const devices = pgTable("devices", {
   id: text("id").primaryKey(),

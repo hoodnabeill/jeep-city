@@ -7,7 +7,7 @@ import { PERMISSION_INFO, roleDefaults, SECTION_LABEL, westernDigits, type Actio
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
-import { useSession } from "../lib";
+import { go, useSession } from "../lib";
 import type { PaymentMethod, PlateType, User } from "../data/types";
 import { loadPlateTypes } from "../data/plates";
 import { CarPlate } from "./common";
@@ -337,7 +337,7 @@ function UsersSec() {
                 <td>{u.title && <><b>{u.title}</b> </>}{u.instapayNumber && <><Badge tone="outline">إنستاباي</Badge> </>}{u.owner ? <Badge tone="ink"><Lock size={12} aria-hidden /> مالك</Badge> : u.role === "admin" ? <Badge tone="ink">إدارة</Badge> : <Badge>مهندس</Badge>}{u.permissions && !u.owner && <> <Badge tone="outline">صلاحيات مخصصة</Badge></>}{u.priceHistoryLimit != null && !u.owner && <> <Badge tone="outline">أسعار قديمة: {f.n(u.priceHistoryLimit)}</Badge></>}</td>
                 {u.owner ? <td colSpan={2}><span className="subtle">مالك: كل الصلاحيات ثابتة{u.id === me?.id ? " · كلمة مرورك من قايمة اسمك" : ""}.</span>{me?.owner && <> <Button size="sm" variant="ghost" onClick={() => setNu({ id: u.id, displayName: u.displayName, role: u.role, perms: roleDefaults(u.role), history: "", title: u.title ?? "", instapay: u.instapayNumber ?? "", owner: true })}>البيانات</Button></>}</td> : <>
                 <td><Switch checked={!!u.active} onChange={(v) => run(() => api(`/users/${u.id}`, { method: "PATCH", body: { active: v } }), v ? "تم تفعيل الحساب." : "تم إيقاف الحساب.")}>{u.active ? "نشط" : "موقوف"}</Switch></td>
-                <td><Button size="sm" variant="ghost" onClick={() => setNu({ id: u.id, displayName: u.displayName, role: u.role, perms: (u.permissions as Action[] | null | undefined) ?? roleDefaults(u.role), history: u.priceHistoryLimit == null ? "" : String(u.priceHistoryLimit), title: u.title ?? "", instapay: u.instapayNumber ?? "" })}>الصلاحيات</Button><Button size="sm" variant="ghost" onClick={() => setPw({ id: u.id, name: u.displayName, password: "" })}>تغيير كلمة المرور</Button></td>
+                <td><Button size="sm" variant="ghost" onClick={() => setNu({ id: u.id, displayName: u.displayName, role: u.role, perms: (u.permissions as Action[] | null | undefined) ?? roleDefaults(u.role), history: u.priceHistoryLimit == null ? "" : String(u.priceHistoryLimit), title: u.title ?? "", instapay: u.instapayNumber ?? "" })}>الصلاحيات</Button><Button size="sm" variant="ghost" onClick={() => setPw({ id: u.id, name: u.displayName, password: "" })}>تغيير كلمة المرور</Button>{(u.role !== "admin" || me?.owner || u.id === me?.id) && <Button size="sm" variant="ghost" onClick={() => go(`/devices?user=${u.id}`)}>الأجهزة</Button>}</td>
                 </>}
               </tr>
             ))}
