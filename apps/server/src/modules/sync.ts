@@ -2,6 +2,8 @@
  * Sync (PLAN §5). The server is the source of truth.
  *  - pull:   rows changed after a cursor (`server_seq`), filtered for what a PC may keep (never cost, cash or ledgers, D-20;
  *            item selling prices only for a user who may bill, seesBillPrice; no statement amounts for a user with a price limit).
+ *            Each table follows the switch of the screen that shows it online (pullScope in @jc/core): a user who may not
+ *            open customers, jobs or items online gets none of them here. The cursor is the same for every user.
  *  - push:   writes queued on a PC while offline, replayed IN ORDER through the normal API (same validation,
  *            permissions and audit), each exactly once thanks to its mutation id.
  *  - events: Server-Sent Events: "something changed up to seq N"; the PC then pulls and refreshes its screens.
@@ -10,7 +12,7 @@ import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { z } from "zod";
-import { can, priceHistoryLimit, seesBillPrice, type PermissionHolder } from "@jc/core";
+import { can, priceHistoryLimit, pullScope, seesBillPrice, USER_PUBLIC_FIELDS, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
 import { trackStream, untrackStream } from "../auth/live";
 import type { Db } from "../db/client";
@@ -59,8 +61,15 @@ export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?:
   }
   if (!more) cursor = Math.max(since, await currentSeq(db));
   const out: Record<string, Row[]> = {};
-  for (const t of PULL) out[t.name] = raw[t.name].filter((r) => Number(r.serverSeq) <= cursor).map((r) => (t.map ? t.map(r) : r));
-  if (!seesBillPrice(who)) out.itemVariants = out.itemVariants.map((r) => omit(r, "sellPricePt"));
+  // Filtered after the cursor is fixed, so who pulls never changes where the next pull starts.
+  const scope = pullScope(who);
+  for (const t of PULL) out[t.name] = scope.includes(t.name) ? raw[t.name].filter((r) => Number(r.serverSeq) <= cursor).map((r) => (t.map ? t.map(r) : r)) : [];
+  if (!scope.includes("users.full")) out.users = out.users.map((r) => Object.fromEntries(USER_PUBLIC_FIELDS.filter((k) => k in r).map((k) => [k, r[k]])));
+  if (!scope.includes("customers.internalNotes")) out.customers = out.customers.map((r) => omit(r, "internalNotes"));
+  if (!seesBillPrice(who)) {
+    out.itemVariants = out.itemVariants.map((r) => omit(r, "sellPricePt"));
+    out.estimateApprovals = out.estimateApprovals.map((r) => omit(r, "oldPt", "newPt")); // the job online shows them as null
+  }
   // Old prices (phase L): a user with a price limit keeps no statement amounts on the device; online the server applies N.
   if (!can(who, "item.view")) out.stockLevels = []; // no stock on a device whose user cannot see the stock
   if (priceHistoryLimit(who) !== null || !seesBillPrice(who)) {
@@ -76,7 +85,7 @@ export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?:
   out.paymentMethods = await db.select().from(paymentMethods).orderBy(paymentMethods.sort); // tiny, always whole
   out.plateTypes = await db.select().from(plateTypes).orderBy(plateTypes.sort);
   const [id] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, "system.dbId"));
-  return { dbId: id?.value as string | undefined, cursor, more, rows: out };
+  return { dbId: id?.value as string | undefined, cursor, more, scope, rows: out };
 }
 
 /** Matched against `METHOD path`. Money and stock writes carry a body id (repeat.ts); PUT and PATCH set absolute values. */

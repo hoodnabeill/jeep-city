@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { api, authHeaders, forgetApiBase, isOnline, onConn, refreshSession, resolveApiBase, setFlushHook } from "./api";
 import { invalidateAll } from "./hooks";
-import { adoptDb, blockLeft, failures, getCursor, isCaughtUp, loadLocal, mergePull, onLocalChange, pending, setBlock, setPriceScope, settle, type Failed, type Mutation } from "./local";
+import { adoptDb, blockLeft, failures, getCursor, isCaughtUp, loadLocal, mergePull, onLocalChange, pending, setBlock, setDataScope, setPriceScope, settle, type Failed, type Mutation } from "./local";
 
 let running = false, userId = "", billPrice = true, allHistory = true, phones = true, stock = true;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
@@ -17,8 +17,10 @@ export function pullNow() {
   pulling ??= (async () => {
     try {
       for (let i = 0; i < 50; i++) {
-        const r = await api<{ dbId?: string; cursor: number; more: boolean; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${getCursor()}`);
+        const r = await api<{ dbId?: string; cursor: number; more: boolean; scope?: string[]; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${getCursor()}`);
         if (await adoptDb(r.dbId)) { invalidateAll(); continue; }
+        // This user may keep more than the copy holds (another user synced it): download again from 0.
+        if (await setDataScope(r.scope)) { invalidateAll(); continue; }
         await mergePull(r.rows, r.cursor, !r.more);
         if (!r.more) break;
       }

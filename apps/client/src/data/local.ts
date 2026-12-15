@@ -3,7 +3,7 @@
  * Online, screens read the server. Offline, reads come from here, and the counter's writes (receive a car,
  * add or change lines, hand over with a statement) are queued and applied to the local copy at once.
  */
-import { normalizePlate, plateKey, searchKey, uuidv7, westernDigits, makeRanker } from "@jc/core";
+import { jobWithoutPrices, normalizePlate, plateKey, PULL_TABLES, searchKey, USER_PUBLIC_FIELDS, uuidv7, westernDigits, makeRanker } from "@jc/core";
 import { kvClear, kvGet, kvSet } from "./store";
 import type { CatalogHit, History, Line, LookupHit, WorkOrder, WorkOrderRow } from "./types";
 
@@ -22,6 +22,8 @@ let outbox: Mutation[] = [];
 let failed: Failed[] = [];
 let block: { from: number; to: number; next: number } | null = null;
 let loaded: Promise<void> | null = null;
+/** The logged-in user may see bill prices (setPriceScope): a job answered from this copy shows none otherwise. */
+let billScope = true;
 
 const listeners = new Set<() => void>();
 export const onLocalChange = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
@@ -94,6 +96,7 @@ export async function mergePull(rows: Record<string, Row[]>, nextCursor: number,
  */
 export async function setPriceScope(canSee: boolean, allHistory = true, phones = true, stock = true) {
   await loadLocal();
+  billScope = canSee;
   const was = await kvGet<boolean>("priceScope"), wasAll = await kvGet<boolean>("historyScope");
   const wasPhones = await kvGet<boolean>("phoneScope"), wasStock = await kvGet<boolean>("stockScope");
   if (!canSee) for (const v of T("itemVariants")) delete v.sellPricePt;
@@ -108,6 +111,7 @@ export async function setPriceScope(canSee: boolean, allHistory = true, phones =
     for (const p of T("payments")) delete p.amountPt;
     for (const l of T("docLines")) if (l.statementId || !canSee) delete l.unitPricePt;
     if (!canSee) for (const w of T("workOrders")) delete w.estimatePt;
+    if (!canSee) for (const a of T("estimateApprovals")) { delete a.oldPt; delete a.newPt; }
   }
   if (!canSee || !allHistory || !phones || !stock) {
     await kvSet("mirror", mirror);
@@ -121,6 +125,31 @@ export async function setPriceScope(canSee: boolean, allHistory = true, phones =
   await kvSet("historyScope", allHistory);
   await kvSet("phoneScope", phones);
   await kvSet("stockScope", stock);
+}
+
+/**
+ * The tables (and two field scopes) the logged-in user may keep, as the server sends them with every pull (pullScope, S5).
+ * Fewer than the last user: what is now out of scope leaves this device. More: the copy downloads again from 0, as setPriceScope
+ * does. The outbox is not touched. Returns true when the pull must start again from 0.
+ */
+export async function setDataScope(scope: string[] | undefined) {
+  if (!scope) return false; // a server from before S5 sends everything
+  await loadLocal();
+  const was = await kvGet<string[]>("dataScope");
+  let wiped = false;
+  for (const t of PULL_TABLES) if (!scope.includes(t) && mirror[t]?.length) { mirror[t] = []; wiped = true; }
+  if (!scope.includes("customers.internalNotes")) for (const c of T("customers")) if ("internalNotes" in c) { delete c.internalNotes; wiped = true; }
+  if (!scope.includes("users.full")) {
+    const keep = new Set<string>(USER_PUBLIC_FIELDS);
+    for (const u of T("users")) for (const k of Object.keys(u)) if (!keep.has(k)) { delete u[k]; wiped = true; }
+  }
+  if (wiped) { await kvSet("mirror", mirror); changed(); }
+  await kvSet("dataScope", scope);
+  // No scope stored yet: the copy came from a server that sent everything, so nothing is missing.
+  if (!was || !scope.some((s) => !was.includes(s))) return false;
+  cursor = 0; caughtUp = false;
+  await kvSet("cursor", cursor); await kvSet("caughtUp", false);
+  return true;
 }
 
 export const pending = () => outbox;
@@ -182,8 +211,9 @@ export function buildWorkOrder(id: string): WorkOrder | null {
   const st = T("statements").find((s) => s.workOrderId === id && s.status === "final");
   const prev = T("odometerReadings").filter((o) => o.vehicleId === w.vehicleId && o.workOrderId !== id).sort((a, b) => String(b.readAt).localeCompare(String(a.readAt)))[0];
   // Old prices (phase L): a limited user's copy has no statement amounts, so a closed job shows none.
-  const off = !!st && !("amountDuePt" in st) && w.status !== "open" && w.status !== "ready";
-  return {
+  // A user who may not see bill prices sees none on any job, as online (no estimate, no approved amounts, no line prices).
+  const off = !billScope || (!!st && !("amountDuePt" in st) && w.status !== "open" && w.status !== "ready");
+  const wo: WorkOrder = {
     ...(w as WorkOrder), ...woRow(w), vehicle: v as WorkOrder["vehicle"],
     customer: { id: w.customerId, name: c?.name ?? "", mobile: c?.mobile ?? null, whatsapp: c?.whatsapp ?? null, internalNotes: c?.internalNotes ?? null },
     technicians: (w.technicianIds ?? []).map((t: string) => ({ id: t, name: techName(t) ?? "" })),
@@ -194,8 +224,8 @@ export function buildWorkOrder(id: string): WorkOrder | null {
     editable: w.status === "open" || w.status === "ready",
     lines: T("docLines").filter((l) => l.workOrderId === id && live(l)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
       .map((l) => ({ ...(l as Line), technician: techName(l.technicianId) })), // a hidden job's lines carry no unitPricePt here
-    ...(off ? { pricesHidden: true, estimatePt: null } : {}),
   };
+  return off ? jobWithoutPrices(wo) : wo;
 }
 
 function catalog(q: string, kind?: string | null): CatalogHit[] {
