@@ -23,6 +23,7 @@ import { Intake } from "./screens/Intake";
 import { WorkOrderScreen } from "./screens/WorkOrder";
 import { StatementScreen } from "./screens/Statement";
 import { Statements } from "./screens/Statements";
+import { SalesReturnScreen } from "./screens/SalesReturn";
 import { ConditionReport } from "./screens/ConditionReport";
 import { Items, ItemDetail } from "./screens/Items";
 import { Suppliers } from "./screens/Suppliers";
@@ -53,6 +54,7 @@ const routes: Route[] = [
   { path: "/statements", render: () => <Statements /> },
   { path: "/statements/new", render: () => <StatementScreen /> },
   { path: "/statements/:id", render: (p) => <StatementScreen id={p.id} /> },
+  { path: "/statements/:id/return", render: (p) => <SalesReturnScreen id={p.id} />, perm: "salesReturn.manage" },
   { path: "/items", render: () => <Items />, perm: "item.view" },
   { path: "/items/:id", render: (p) => <ItemDetail id={p.id} />, perm: "item.view" },
   { path: "/labels", render: () => <LabelMaker />, perm: "label.print" },

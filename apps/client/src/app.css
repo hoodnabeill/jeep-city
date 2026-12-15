@@ -1270,3 +1270,20 @@ a.strip__cell:hover { background: var(--surface-hover); }
 /* a save waiting on a weak connection says so, beside the buttons */
 .save-slow { margin-inline-end: auto; align-self: center; font-size: var(--fs-sm); font-weight: 700; color: var(--warn); }
 @media screen and (max-width: 760px) { .dialog__foot:has(.save-slow) { flex-wrap: wrap; } .save-slow { flex-basis: 100%; order: -1; text-align: center; } }
+
+/* Sales return (مرتجع المبيعات) */
+.sr-lines .cell-sub.lat { text-align: right; }
+.sr-qty { display: flex; gap: 6px; align-items: center; }
+.sr-qty .input { width: 90px; }
+.sr-done td { color: var(--text-muted); }
+.sr-confirm { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); }
+.sr-confirm li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; }
+.sr-confirm li + li { border-top: 1px solid var(--line); }
+.sr-list__lines, .sr-list__reason { white-space: normal; max-width: 280px; }
+@media screen and (max-width: 760px) {
+  /* The bottom bar carries the value and the save, so the side box keeps only the refund way and the reason. */
+  .sr-side .btn--primary, .sr-side .totals__due { display: none; }
+  .sr-qty { flex: 1; }
+  .sr-qty .input { flex: 1; width: auto; height: var(--touch, 48px); }
+  .sr-qty .btn { height: var(--touch, 48px); }
+}

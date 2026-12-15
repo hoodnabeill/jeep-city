@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, XCircle } from "lucide-react";
+import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, Undo2, XCircle } from "lucide-react";
 import { Badge, Button, DL, Dialog, Field, IconButton, Input, Menu, Money, Panel, Segmented, Select, Textarea, useFmt, useToast, When } from "@jc/ui";
 import { amountInWords, bpError, ptError, savedVatBp, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
@@ -10,6 +10,7 @@ import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Stat
 import { LinesTable, NO_VAT, totalsOf, wordsOf, type Vat } from "./lines";
 import { carName, CarPlate, WhatsAppButton } from "./common";
 import { ConfirmBadge, isInstapay, ReceiverPick, useReceivers } from "./Receiver";
+import { noReturnReason, ReturnsPanel, type StatementReturns } from "./SalesReturn";
 
 type Disc = { mode: "amount" | "pct"; value: string };
 type PayRow = { key: string; methodId: string; amount: string; reference: string; receiverId?: string };
@@ -42,6 +43,9 @@ export function StatementScreen({ id }: { id?: string }) {
 function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo?: WorkOrder; customer?: Customer; methods: PaymentMethod[] }) {
   const canEditSaved = useCan("statement.editSaved");
   const canCancel = useCan("statement.cancel");
+  const canReturn = useCan("salesReturn.manage");
+  // Sales returns on this statement: listed under it, and the money they paid back is no longer owed on it.
+  const rets = useApi<StatementReturns>(saved ? `/statements/${saved.id}/returns` : null).data;
   const vat = useSetting<Vat>("vat", NO_VAT);
   const discCats = useSetting<Category[]>("discounts.categories", ["labor", "part"]);
   const f = useFmt();
@@ -54,6 +58,9 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const [dParts, setDParts] = useState<Disc>(fromDiscount(saved?.discounts.part));
   const [dServices, setDServices] = useState<Disc>(fromDiscount(saved?.discounts.service));
   const [notDone, setNotDone] = useState(saved?.notDone ?? "");
+  /** Per method net of every payment row; a return refunded on a method the sale was not paid with leaves it below zero. */
+  const nets = new Map<string, number>();
+  for (const p of saved?.payments ?? []) nets.set(p.methodId, (nets.get(p.methodId) ?? 0) + (p.amountPt ?? 0));
   const netPaid = (() => {
     const m = new Map<string, { amount: number; reference: string; receiverId?: string }>();
     for (const p of saved?.payments ?? []) { const x = m.get(p.methodId) ?? { amount: 0, reference: "" }; m.set(p.methodId, { amount: x.amount + p.amountPt, reference: p.reference ?? x.reference, receiverId: p.confirm?.toUserId ?? x.receiverId }); }
@@ -72,6 +79,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const cancelled = saved?.status === "cancelled";
   // Old prices (phase L): the server sent no amounts; names and quantities stay, printing and sending are off.
   const hidden = !!saved?.pricesHidden;
+  // «مرتجع مبيعات» (salesReturn.manage): on a saved statement that is not being edited and still has something to give back.
+  const returnable = !!saved && canReturn && !editing && !!rets && !noReturnReason(saved, rets.returned);
   const discounts: Partial<Record<Category, Discount>> = {};
   const dl = toDiscount(dLabor), dp = toDiscount(dParts), ds = toDiscount(dServices);
   if (dl) discounts.labor = dl;
@@ -87,7 +96,11 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const isCredit = (id: string) => methods.find((m) => m.id === id)?.isCredit;
   const paid = pays.filter((p) => !isCredit(p.methodId)).reduce((a, p) => a + payPt(p), 0);
   const credit = pays.filter((p) => isCredit(p.methodId)).reduce((a, p) => a + payPt(p), 0);
-  const remaining = t.amountDuePt - paid - credit;
+  // What returns paid back is no longer owed (the server's edit asks for amount due less it). On the saved view, a refund on
+  // another method (its net below zero) counts against what was paid.
+  const paidBack = rets?.paidBackPt ?? 0;
+  const otherRefunds = locked ? [...nets.values()].filter((n) => n < 0).reduce((a, n) => a + n, 0) : 0;
+  const remaining = t.amountDuePt - paidBack - paid - otherRefunds - credit;
   const v = wo?.vehicle ?? null;
   // A counter buyer (phase L) shows the typed name and mobile; the hidden «عميل كاونتر» behind it has no page to open.
   const buyer = saved?.buyerName ? { name: saved.buyerName, mobile: saved.buyerMobile ?? null } : null;
@@ -138,7 +151,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
     if (r) { setReasonOpen(false); setEditing(false); }
   };
 
-  useHotkey("s", save, [locked, busy, pays, lines, dLabor, dParts, dServices, notDone]);
+  useHotkey("s", save, [locked, busy, pays, lines, dLabor, dParts, dServices, notDone, rets]);
   useHotkey("p", () => saved && !hidden && go(`/print/statement/${saved.id}`), [saved?.id, hidden]);
 
   return (
@@ -152,8 +165,9 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
         actions={<>
           {saved && c && !hidden && <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`مرحبًا ${c.name}، هذا بيان سيارتك رقم ${saved.number} من Jeep City. المطلوب ${f.ptReal(saved.amountDuePt)} جنيه. شكرًا لزيارتك.`} />}
           {saved && canEditSaved && locked && !cancelled && !hidden && saved.kind !== "byte" && <Button icon={<PenLine />} onClick={() => setEditing(true)}>تعديل</Button>}
-          {saved && (canEditSaved || !hidden || (canCancel && !cancelled && saved?.kind !== "byte")) && <Menu label="المزيد" icon={<MoreHorizontal />} items={[
+          {saved && (canEditSaved || !hidden || (canCancel && !cancelled && saved?.kind !== "byte") || returnable) && <Menu label="المزيد" icon={<MoreHorizontal />} items={[
             ...(canEditSaved ? [{ label: "سجل التعديلات", icon: <History />, onSelect: () => setHistOpen(true) }] : []),
+            ...(returnable ? [{ label: "مرتجع مبيعات", icon: <Undo2 />, onSelect: () => go(`/statements/${saved.id}/return`) }] : []),
             ...(hidden ? [] : [{ label: "إيصال حراري 80 مم", icon: <ReceiptText />, onSelect: () => go(`/print/receipt/${saved.id}`) }]),
             ...(canCancel && !cancelled && saved?.kind !== "byte" ? [{ label: "إلغاء البيان", icon: <XCircle />, danger: true, onSelect: () => setCancelOpen(true) }] : []),
           ]} />}
@@ -204,6 +218,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
               <LinesTable kind="services" hidePrices={hidden} lines={lines} technicians={techs} editable={!locked && !!saved} onChange={(l, p) => p.qtyMilli && setLines(lines.map((x) => (x.id === l.id ? { ...x, qtyMilli: p.qtyMilli! } : x)))} onRemove={(l) => setLines(lines.filter((x) => x.id !== l.id))} />
             </Panel>
           )}
+          {saved && !!rets?.returns.length && <ReturnsPanel ret={rets} methods={methods} />}
           {!saved && <p className="hint-line">لتعديل البنود ارجع إلى <Link to={`/work-orders/${wo!.id}`} className="link">أمر الشغل</Link>. البيان يأخذ البنود كما هي عند الحفظ.</p>}
 
           <Panel title="أعمال هامة لم تتم بالسيارة">
@@ -295,7 +310,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
                 </div>
               )}
             </div>
-            <div className="pay__sum" style={{ fontWeight: 600 }}><span>المدفوع</span><Money pt={paid} cur={false} /></div>
+            <div className="pay__sum" style={{ fontWeight: 600 }}><span>المدفوع</span><Money pt={paid + otherRefunds} cur={false} /></div>
+            {paidBack > 0 && <div className="pay__sum"><span>مرتجع اترد للعميل</span><Money pt={paidBack} cur={false} /></div>}
             {credit > 0 && <div className="pay__sum debt"><span>آجل على العميل</span><Money pt={credit} cur={false} /></div>}
             {remaining > 0 ? (
               <div className="pay__sum debt"><span><TriangleAlert size={16} style={{ display: "inline", verticalAlign: -3 }} /> متبقي بدون طريقة دفع</span><Money pt={remaining} cur={false} /></div>
