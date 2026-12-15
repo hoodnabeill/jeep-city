@@ -305,9 +305,10 @@ function SalesView({ r, prev, base, from, view, setView, hover, setHover, widen 
             <span className="strip__note">{f.n(share(x.v))}% من المبيعات</span>
           </div>
         ))}
-        <div className="strip__cell"><span className="strip__label">صافي الربح</span>
+        {/* No profit for a user without «يشوف سعر التكلفة والربح»: the server leaves it out of the summary. */}
+        {s.profitPt !== undefined && <div className="strip__cell"><span className="strip__label">صافي الربح</span>
           <Fig cur={s.profitPt ?? 0} prev={prev ? prev.summary?.profitPt ?? 0 : prev} tone={(s.profitPt ?? 0) < 0 ? "rpt-bad" : (s.profitPt ?? 0) > 0 ? "rpt-ok" : undefined} />
-          <span className="strip__note">تكلفة القطع <Money pt={s.cogsPt ?? 0} cur={false} /> · مصروفات <Money pt={s.expensesPt ?? 0} cur={false} /></span></div>
+          <span className="strip__note">تكلفة القطع <Money pt={s.cogsPt ?? 0} cur={false} /> · مصروفات <Money pt={s.expensesPt ?? 0} cur={false} /></span></div>}
       </div>
       {base && prev !== null && <p className="rpt-vs">{base[1] === shift(from, -1) ? "مقارنة بالفترة اللي قبلها بنفس الطول" : "مقارنة بآخر فترة فيها مبيعات بنفس الطول"}: من <span className="num">{f.date(base[0])}</span> إلى <span className="num">{f.date(base[1])}</span></p>}
       <Panel title="المبيعات اليومية" actions={days.length >= 3 &&

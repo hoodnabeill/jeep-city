@@ -6,8 +6,8 @@
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { cairoDay, type Action } from "@jc/core";
-import { requirePerm } from "../auth/auth";
+import { cairoDay, can, deniedMessage, type Action } from "@jc/core";
+import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { AppError } from "../errors";
 import { payrollSheet } from "./staff";
@@ -62,10 +62,18 @@ export async function profitSummary(db: Db, from: string, to: string) {
   return x;
 }
 
-/** perm: a report that lives on another screen (the staff screen) and needs that screen's permission instead of report.view. */
-export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Action; run: (db: Db, from: string, to: string) => Promise<Omit<Report, "title">> }> = {
+/**
+ * perm: a report that lives on another screen (the staff screen) and needs that screen's permission instead of report.view.
+ * needs: a second permission on top of report.view (the report is all cost or all balances); without it the report is refused and not listed.
+ * costKeys / costRow: the columns, totals and summary keys, and the rows, that are cost or profit: left out for a user without cost.view.
+ */
+type ReportDef = {
+  title: string; ranged: boolean; perm?: Action; needs?: Action; costKeys?: string[]; costRow?: (r: Record<string, unknown>) => boolean;
+  run: (db: Db, from: string, to: string) => Promise<Omit<Report, "title">>;
+};
+export const REPORTS: Record<string, ReportDef> = {
   sales: {
-    title: "المبيعات والربح", ranged: true,
+    title: "المبيعات والربح", ranged: true, costKeys: ["cogsPt", "returnedCostPt", "profitPt"],
     async run(db, from, to) {
       const net = (c: string) => sql.raw(`coalesce((s.totals->'net'->>'${c}')::bigint, 0)`);
       const rs = await rows(db, sql`select s.statement_date as date, count(*)::int as count,
@@ -85,7 +93,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     },
   },
   daily: {
-    title: "التقرير اليومي", ranged: true,
+    title: "التقرير اليومي", ranged: true, costRow: (r) => r.section === "الربح",
     /** One day (or any period) of money, section by section: sales, what was collected and how, what went out, the drawer, profit, debts, cars. */
     async run(db, from, to) {
       const inRange = (col: SQL) => sql`${day(col)} between ${from}::date and ${to}::date`;
@@ -180,7 +188,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     },
   },
   income: {
-    title: "قائمة الدخل", ranged: true,
+    title: "قائمة الدخل", ranged: true, needs: "cost.view",
     /** Profit and loss for the period, the same numbers as profitSummary laid out as an income statement (new-system statements only). */
     async run(db, from, to) {
       const net = (c: string) => sql.raw(`coalesce((s.totals->'net'->>'${c}')::bigint, 0)`);
@@ -228,7 +236,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     },
   },
   "stock-value": {
-    title: "قيمة المخزون", ranged: false,
+    title: "قيمة المخزون", ranged: false, costKeys: ["cost", "value"],
     async run(db) {
       const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, max(sl.avg_cost_pt) as cost, sum(sl.qty_milli * sl.avg_cost_pt / 1000) as value, sum(sl.qty_milli * v.sell_price_pt / 1000) as "sellValue"
         from stock_levels sl join item_variants v on v.id = sl.variant_id join items i on i.id = v.item_id
@@ -251,7 +259,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     },
   },
   "slow-movers": {
-    title: "الأصناف الراكدة (لم تُصرف 90 يومًا)", ranged: false,
+    title: "الأصناف الراكدة (لم تُصرف 90 يومًا)", ranged: false, costKeys: ["value"],
     async run(db) {
       const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, sum(sl.qty_milli * sl.avg_cost_pt / 1000) as value,
           (select max(${day(sql`m.created_at`)})::text from stock_movements m join item_variants v2 on v2.id = m.variant_id where v2.item_id = i.id and m.qty_milli < 0) as "lastOut"
@@ -265,7 +273,7 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
     },
   },
   debts: {
-    title: "مديونيات العملاء", ranged: false,
+    title: "مديونيات العملاء", ranged: false, needs: "customer.viewBalance",
     async run(db) {
       const rs = await rows(db, sql`select c.name, c.mobile, b.balance, (select max(s.statement_date) from statements s where s.customer_id = c.id and s.status = 'final') as "lastStatement"
         from (select customer_id, sum(amount_pt) as balance from customer_ledger group by customer_id having sum(amount_pt) > 0) b join customers c on c.id = b.customer_id
@@ -379,16 +387,33 @@ export const REPORTS: Record<string, { title: string; ranged: boolean; perm?: Ac
   },
 };
 
+const omitKeys = (o: Record<string, unknown> | undefined, keys: string[]) => o && Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+/** The report without its cost and profit (D-20: cost.view, «يشوف سعر التكلفة والربح»). */
+function withoutCost(r: ReportDef, rep: Omit<Report, "title">): Omit<Report, "title"> {
+  const keys = r.costKeys ?? [];
+  return {
+    ...rep,
+    columns: rep.columns.filter((c) => !keys.includes(c.key)),
+    rows: rep.rows.filter((x) => !r.costRow?.(x)).map((x) => omitKeys(x, keys)!),
+    totals: omitKeys(rep.totals, keys) as Record<string, number> | undefined,
+    summary: omitKeys(rep.summary, keys) as Record<string, number> | undefined,
+  };
+}
+
 export function reportRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
-  app.get("/reports", { preHandler: [auth, requirePerm("report.view")] }, async () => Object.entries(REPORTS).filter(([, r]) => !r.perm).map(([id, r]) => ({ id, title: r.title, ranged: r.ranged })));
+  app.get("/reports", { preHandler: [auth, requirePerm("report.view")] }, async (req) => Object.entries(REPORTS)
+    .filter(([, r]) => !r.perm && (!r.needs || can(actorOf(req), r.needs))).map(([id, r]) => ({ id, title: r.title, ranged: r.ranged })));
   app.get("/reports/:id", { preHandler: auth }, async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
     const r = REPORTS[id];
     if (!r) throw new AppError(404, "not_found", "هذا التقرير غير موجود.");
     await requirePerm(r.perm ?? "report.view")(req);
+    const actor = actorOf(req);
+    if (r.needs && !can(actor, r.needs)) throw new AppError(403, "forbidden", deniedMessage(r.needs));
     const { from, to } = Q.parse(req.query);
     if (from > to) throw new AppError(422, "bad_range", "تاريخ البداية بعد تاريخ النهاية.");
-    const rep = await r.run(db, from, to);
+    const full = await r.run(db, from, to);
+    const rep = can(actor, "cost.view") ? full : withoutCost(r, full);
     return { title: r.title, ...rep, rows: typed(rep.columns, rep.rows) };
   });
 }
