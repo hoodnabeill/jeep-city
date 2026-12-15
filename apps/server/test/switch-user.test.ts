@@ -44,6 +44,15 @@ describe("switch user on a shared PC", () => {
     expect(r.statusCode).toBe(200);
   });
 
+  it("a logout sent with the token a refresh just replaced still ends the login (the app does not wait for a refresh in flight)", async () => {
+    const u = await newUser("sw-u2");
+    const a = (await login(u, "pc-z")).json() as { refreshToken: string };
+    const b = (await refresh(a.refreshToken)).json() as { accessToken: string; refreshToken: string };
+    await t.app.inject({ method: "POST", url: "/auth/logout", payload: { refreshToken: a.refreshToken } });
+    expect((await refresh(b.refreshToken)).statusCode).toBe(401);
+    expect((await me(b.accessToken)).statusCode).toBe(401);
+  });
+
   it("a wrong password ends nothing", async () => {
     const owner = await newUser("sw-owner2"), clerk = await newUser("sw-clerk2");
     const a = (await login(owner, "pc-y")).json() as { accessToken: string; refreshToken: string };

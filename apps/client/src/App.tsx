@@ -92,13 +92,13 @@ const routes: Route[] = [
 
 export function App() {
   const path = useHashPath();
-  const { user, ready } = useSession();
+  const { user, ready, locking } = useSession();
   // The customer's status page (QR on prints) opens without a login.
   const pub = match("/s/:token", path);
   if (pub) return <PublicStatus token={pub.token} />;
   if (!ready) return null;
   // «تبديل المستخدم» ends the session (lib.tsx), so Back or any typed address lands here too, never in the last user's screens.
-  if (!user || path.startsWith("/login")) return <Login switching={path.startsWith("/login") && path.includes("switch=1")} />;
+  if (!user || locking || path.startsWith("/login")) return <Login switching={path.startsWith("/login") && path.includes("switch=1")} />;
   if (user.mustChangePassword) return <ChangePassword forced />;
   if (path === "/change-password") return <ChangePassword />;
   for (const r of routes) {

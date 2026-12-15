@@ -5,7 +5,7 @@ import { ApiError, isAppShell, recentUsers, serverList, setServerList } from "..
 import { go, useSession } from "../lib";
 
 export function Login({ switching }: { switching?: boolean }) {
-  const { switched, signIn } = useSession();
+  const { switched, locking, signIn } = useSession();
   const f = useFmt();
   const recent = recentUsers();
   const [username, setUsername] = useState(switching ? "" : recent[0]?.username ?? "");
@@ -20,7 +20,7 @@ export function Login({ switching }: { switching?: boolean }) {
     if (!username.trim()) err.u = "اكتب اسم المستخدم.";
     if (!password) err.p = "اكتب كلمة المرور.";
     setError(err);
-    if (err.u || err.p) return;
+    if (err.u || err.p || locking) return;
     setBusy(true);
     try {
       await signIn(username.trim(), password);
@@ -45,7 +45,8 @@ export function Login({ switching }: { switching?: boolean }) {
       <form className="login__form" onSubmit={submit} noValidate>
         <div>
           <h1>{switching ? "تبديل المستخدم" : "تسجيل الدخول"}</h1>
-          {switching && switched && <p className="hint-line" style={{ marginTop: 6 }}>
+          {locking && <p className="hint-line" style={{ marginTop: 6 }}>بنرفع آخر تغييرات {locking} وبنقفل الجلسة…</p>}
+          {!locking && switching && switched && <p className="hint-line" style={{ marginTop: 6 }}>
             جلسة {switched.name} اتقفلت. أي عمل غير محفوظ يبقى كمسودة على هذا الجهاز.
             {switched.waiting > 0 && <> فيه {f.n(switched.waiting)} تغيير لسه مترفعش، هيترفع أول ما {switched.name} يدخل تاني على الجهاز ده.</>}
           </p>}
@@ -74,7 +75,7 @@ export function Login({ switching }: { switching?: boolean }) {
             </span>
           </div>
         </Field>
-        <Button type="submit" variant="primary" size="lg" block disabled={busy}>{busy ? "جاري الدخول…" : "دخول"}</Button>
+        <Button type="submit" variant="primary" size="lg" block disabled={busy || !!locking}>{busy ? "جاري الدخول…" : "دخول"}</Button>
         <p className="hint-line">نسيت كلمة المرور؟ اطلب من الإدارة تعيين كلمة جديدة من الإعدادات ← المستخدمون.</p>
         {isAppShell && <ServerAddresses />}
       </form>

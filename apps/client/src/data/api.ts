@@ -120,6 +120,8 @@ let currentUserId = "";
 let cacheOwner = "";
 const ownerListeners = new Set<() => void>();
 export const onCacheOwnerChange = (f: () => void) => { ownerListeners.add(f); return () => { ownerListeners.delete(f); }; };
+/** Drop every cached page on this device (nobody is logged in). */
+export const clearPageCache = () => kvDeletePrefix(PAGE_CACHE_PREFIX);
 export function setApiUser(u: PageCacheUser | null) {
   currentUserId = u?.id ?? "";
   const owner = pageCacheOwner(u);
@@ -133,17 +135,24 @@ export const isOnline = () => conn !== "offline";
 export const authHeaders = (): Record<string, string> => ({ ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), "x-device-id": deviceId });
 
 let refreshing: Promise<boolean> | null = null;
+/** Counts logins and logouts on this device: a refresh answer that arrives after one of them belongs to a login that is over. */
+let sessionEpoch = 0;
 export function refreshSession(): Promise<boolean> {
   const token = store.get(REFRESH_KEY);
   if (!token) return Promise.resolve(false);
-  refreshing ??= (async () => {
+  const epoch = sessionEpoch;
+  if (refreshing) return refreshing;
+  const p: Promise<boolean> = (async () => {
     const res = await rawFetch("/auth/refresh", { method: "POST", headers: { "content-type": "application/json", "x-client": clientKind }, body: JSON.stringify({ refreshToken: token }) });
+    if (epoch !== sessionEpoch) return false; // logged out (or in again) meanwhile: never save the old login's token
     if (!res.ok) { store.set(REFRESH_KEY, null); accessToken = null; return false; }
     const b = await res.json();
+    if (epoch !== sessionEpoch) return false;
     accessToken = b.accessToken; store.set(REFRESH_KEY, b.refreshToken);
     return true;
-  })().finally(() => { refreshing = null; });
-  return refreshing;
+  })().finally(() => { if (refreshing === p) refreshing = null; });
+  refreshing = p;
+  return p;
 }
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
@@ -287,18 +296,24 @@ export async function login(username: string, password: string): Promise<LoginRe
   const prev = store.get(REFRESH_KEY);
   const ending = [...new Set([...endedLogins(), ...(prev && prev.length >= 20 && prev.length <= 200 ? [prev] : [])])].slice(-5);
   const r = await api<LoginResult & { accessToken: string; refreshToken: string; deviceKey?: string }>("/auth/login", { method: "POST", body: { username, password, deviceId, deviceKey, ...(ending.length ? { endRefreshTokens: ending } : {}) } });
-  setEndedLogins([]);
+  sessionEpoch++; refreshing = null;
+  setEndedLogins(endedLogins().filter((x) => !ending.includes(x)));
   accessToken = r.accessToken; store.set(REFRESH_KEY, r.refreshToken);
   if (r.deviceKey) store.set(devKeyName(username), r.deviceKey);
   return { user: r.user };
 }
-export async function logout() {
-  if (refreshing) await refreshing.catch(() => false); // a refresh in flight must not save a new token after the logout
+/**
+ * Ends the login on this device at once and never waits on the network (a slow server must not keep the session open).
+ * The server is told in the background; until it confirms, the token stays on the list the next login here hands over,
+ * so a call that never arrives (no connection, app closed) still ends it. A refresh in flight cannot bring it back (refreshSession).
+ */
+export function logout() {
   const t = store.get(REFRESH_KEY);
+  if (t) setEndedLogins([...endedLogins().filter((x) => x !== t), t]);
+  sessionEpoch++; refreshing = null;
   store.set(REFRESH_KEY, null); accessToken = null;
   if (!t) return;
-  // Not reached (no connection, server down): the next login on this device ends it.
-  await api("/auth/logout", { method: "POST", body: { refreshToken: t } }).catch(() => setEndedLogins([...endedLogins().filter((x) => x !== t), t]));
+  void api("/auth/logout", { method: "POST", body: { refreshToken: t } }).then(() => setEndedLogins(endedLogins().filter((x) => x !== t)), () => {});
 }
 
 const RECENT_KEY = "jc.recentUsers";

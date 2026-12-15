@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { api, ApiError, hasStoredSession, isOnline, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
+import { api, ApiError, clearPageCache, hasStoredSession, isOnline, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
 import { pending } from "./data/local";
 import { flush, startSync, stopSync } from "./data/sync";
 import { onInvalidate } from "./data/hooks";
@@ -62,6 +62,8 @@ export type SessionUser = { id: string; name: string; username: string; role: "a
 export type Switched = { name: string; waiting: number };
 type Session = {
   user: SessionUser | null; ready: boolean; sync: Conn; switched: Switched | null;
+  /** The name of the user whose session is being locked right now (their last changes are being sent): no screen of theirs shows. */
+  locking: string | null;
   signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void>; switchUser: () => Promise<void>; reload: () => Promise<void>;
 };
 const SessionCtx = createContext<Session>(null!);
@@ -71,9 +73,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(!hasStoredSession());
   const [sync, setSync] = useState<Conn>("online");
   const [switched, setSwitched] = useState<Switched | null>(null);
+  const [locking, setLocking] = useState<string | null>(null);
   const current = useRef(user);
   // The api layer learns the user before the screens render: their first requests read and write only this user's cached pages.
-  const setUser = (u: SessionUser | null) => { current.current = u; setApiUser(u); setUserState(u); };
+  // Saved for an offline start with the same rights, so it finds this user's cached pages (they are filed by user and rights).
+  const setUser = (u: SessionUser | null) => {
+    current.current = u; setApiUser(u); setUserState(u);
+    if (u && !u.mustChangePassword) saveLastUser(u);
+  };
   useEffect(() => onConn(setSync), []);
   useEffect(() => onSessionEnded(() => setUser(null)), []);
   // Permissions changed by an admin on another PC apply here live: menus and buttons follow without a reload.
@@ -82,7 +89,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     api<SessionUser>("/auth/me").then((u) => { const prev = current.current; if (prev && prev.id === u.id && JSON.stringify(prev) !== JSON.stringify(u)) setUser(u); }).catch(() => {});
   }), []);
   useEffect(() => {
-    if (!hasStoredSession()) return;
+    // The app was closed while a session was being locked: finish the lock, never reopen that session.
+    if (localStorage.getItem(LOCKING)) { logout(); localStorage.removeItem(LAST_USER); localStorage.removeItem(LOCKING); }
+    // Nobody logged in: no page of an earlier user stays on this device (a logout cut short by closing the app).
+    if (!hasStoredSession()) { void clearPageCache(); setReady(true); return; }
     refreshSession()
       .then((ok) => (ok ? api<SessionUser>("/auth/me").then(setUser) : undefined))
       // Started without a connection: keep working as the last user of this PC; writes queue (D-21).
@@ -95,7 +105,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const phones = !user || can(user, "customer.viewPhone"), stock = !user || can(user, "item.view");
   useEffect(() => {
     // Nothing syncs until a temporary password is replaced (the server refuses it anyway).
-    if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice, allHistory, phones, stock); } else stopSync();
+    if (user && !user.mustChangePassword) { void startSync(user.id, billPrice, allHistory, phones, stock); } else stopSync();
   }, [user?.id, billPrice, allHistory, phones, stock, user?.mustChangePassword]);
   const signIn = async (u: string, p: string) => {
     const r = await login(u, p);
@@ -105,24 +115,34 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
   /**
    * Logout and «تبديل المستخدم» both end the session for real: the server ends the login (or the next login here does, when
-   * there is no connection), the token leaves this device, and the cached pages go with it. This user's waiting changes are
-   * sent first while there is a connection (a few seconds at most); what is left stays on this device under their name and
-   * goes out at their next login here (the top bar keeps showing it with their name).
+   * there is no connection), the token leaves this device, and the cached pages go with it. This user's screens are hidden
+   * at once; their waiting changes are sent first while there is a connection (5 s at most); what is left stays on this
+   * device under their name and goes out at their next login here (the top bar keeps showing it with their name).
+   * Nothing here waits on the server past those 5 s: a slow connection must not keep the session open.
    */
   const endSession = async (): Promise<Switched | null> => {
     const prev = current.current;
-    if (prev && isOnline()) await Promise.race([flush().then(flush), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
-    await logout();
+    if (prev) {
+      setLocking(prev.name);
+      try { localStorage.setItem(LOCKING, "1"); } catch { /* private mode */ }
+      if (isOnline()) await Promise.race([flush().then(flush), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    }
+    logout();
     localStorage.removeItem(LAST_USER);
     setUser(null);
+    setLocking(null);
+    localStorage.removeItem(LOCKING);
     return prev ? { name: prev.name, waiting: pending().filter((m) => m.userId === prev.id).length } : null;
   };
   const signOut = async () => { await endSession(); };
-  const switchUser = async () => { setSwitched(await endSession()); go("/login?switch=1"); };
+  // The login page shows at once, while the last changes are sent: Back or a typed address shows it too (App checks `locking`).
+  const switchUser = async () => { go("/login?switch=1"); setSwitched(await endSession()); };
   const reload = async () => { setUser(await api<SessionUser>("/auth/me")); };
-  return <SessionCtx.Provider value={{ user, ready, sync, switched, signIn, signOut, switchUser, reload }}>{children}</SessionCtx.Provider>;
+  return <SessionCtx.Provider value={{ user, ready, sync, switched, locking, signIn, signOut, switchUser, reload }}>{children}</SessionCtx.Provider>;
 }
 const LAST_USER = "jc.lastUser";
+/** Set while a session is being locked (its last changes are being sent), so closing the app then does not leave it open. */
+const LOCKING = "jc.locking";
 const saveLastUser = (u: SessionUser) => { try { localStorage.setItem(LAST_USER, JSON.stringify(u)); } catch { /* private mode */ } };
 const lastUser = (): SessionUser | null => { try { return JSON.parse(localStorage.getItem(LAST_USER) ?? "null"); } catch { return null; } };
 export const useSession = () => useContext(SessionCtx);
