@@ -34,7 +34,7 @@ describe("auth", () => {
     }
   });
 
-  it("rate-limits login per username, whatever the X-Forwarded-For", async () => {
+  it("rate-limits wrong logins on one account from any address (more in auth-limits.test.ts)", async () => {
     const codes: number[] = [];
     for (let i = 0; i < 6; i++) codes.push((await t.app.inject({ method: "POST", url: "/auth/login", payload: { username: i % 2 ? "Karim" : "karim", password: "x" }, headers: { "x-forwarded-for": `10.3.0.${i + 1}` } })).statusCode);
     expect(codes.slice(0, 5).every((c) => c === 401)).toBe(true);

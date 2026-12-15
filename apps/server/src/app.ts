@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -26,8 +27,25 @@ function hidePhones(x: unknown): unknown {
 // Auth is a Bearer token, not a cookie, so no other site can act as a logged-in user.
 const APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "capacitor://localhost", "https://localhost", "http://localhost"];
 
+// Who may tell us the client's address: only the nginx container in front of the API (Docker network) or this machine.
+// The API port is not published, so in the shop only nginx, cloudflared and the backup job can reach it directly.
+const PROXIES = new BlockList();
+for (const [net, bits] of [["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16]] as const) PROXIES.addSubnet(net, bits, "ipv4");
+PROXIES.addAddress("::1", "ipv6");
+PROXIES.addSubnet("fc00::", 7, "ipv6");
+const localPeer = (addr: string) => {
+  const a = addr.startsWith("::ffff:") ? addr.slice(7) : addr;
+  const v = isIP(a);
+  return v !== 0 && PROXIES.check(a, v === 4 ? "ipv4" : "ipv6");
+};
+/**
+ * One hop only: if the request came straight from nginx, the client is the last X-Forwarded-For entry (the one nginx
+ * wrote); anything a client put before it is ignored. A client that reaches the API directly is its own address.
+ */
+export const trustProxy = (addr: string, hop: number) => hop === 0 && localPeer(addr);
+
 export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } = {}) {
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 2 * 1024 * 1024 });
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy, bodyLimit: 2 * 1024 * 1024 });
   await app.register(rateLimit, { global: false });
   // Newer Chromium (Windows WebView2, Android WebView) asks before an app reaches a private address like 192.168.1.24:
   // say yes, so the shop LAN works and the apps need not fall back to the tunnel.

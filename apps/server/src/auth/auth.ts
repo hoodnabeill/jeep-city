@@ -10,6 +10,7 @@ import type { Config } from "../config";
 import type { Db } from "../db/client";
 import { auditLog, pushSubscriptions, sessions, users } from "../db/schema";
 import { closeStreams } from "./live";
+import { loginLimiter } from "./login-limit";
 import { AppError } from "../errors";
 
 /** Only the sync push handler knows this, so only its internal replays can claim to be offline writes. */
@@ -17,6 +18,10 @@ export const REPLAY_SECRET = randomBytes(24).toString("hex");
 
 export const hashPassword = (pw: string) => hash(pw); // @node-rs/argon2 defaults to argon2id
 export const verifyPassword = (stored: string, pw: string) => verify(stored, pw).catch(() => false);
+/** Checked when there is no such user, so a wrong username takes as long as a wrong password (no guessing names). */
+let dummyHash: Promise<string> | undefined;
+const NO_USER = "00000000-0000-0000-0000-000000000000";
+const noUserHash = () => (dummyHash ??= hashPassword(randomBytes(24).toString("hex")));
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -123,23 +128,28 @@ const Refresh = z.object({ refreshToken: z.string().min(20).max(200) });
 export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   const auth = authenticate(db, cfg);
 
-  app.post("/auth/login", {
-    config: {
-      rateLimit: {
-        // Per username from any IP (X-Forwarded-For is trusted, so an IP key is easy to rotate); preHandler so the body is parsed.
-        max: cfg.loginPerMin, timeWindow: "1 minute", hook: "preHandler",
-        keyGenerator: (req: FastifyRequest) => String((req.body as { username?: unknown } | undefined)?.username ?? "").trim().toLowerCase(),
-      },
-    },
-  }, async (req) => {
+  // Wrong-password limits: see login-limit.ts (per account + address, per address, per account unless a known device).
+  const limits = loginLimiter(cfg.loginPerMin);
+  void noUserHash(); // ready before the first login, so that one is not slower either
+  const TOO_MANY = () => new AppError(429, "too_many_attempts", "محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى.");
+
+  app.post("/auth/login", async (req) => {
     const body = Login.parse(req.body);
     const username = body.username.toLowerCase();
+    if (!limits.tryFrom(username, req.ip)) throw TOO_MANY();
     const [u] = await db.select().from(users).where(and(eq(users.username, username), isNull(users.archivedAt)));
-    const ok = !!u && u.active && (await verifyPassword(u.passwordHash, body.password));
+    // Has this device logged in to this account before? (Asked for unknown usernames too, so both take the same time.)
+    const knownDevice = !!body.deviceId && (await db.select({ id: sessions.id }).from(sessions)
+      .where(and(eq(sessions.userId, u?.id ?? NO_USER), eq(sessions.deviceId, body.deviceId))).limit(1)).length > 0 && !!u;
+    if (!knownDevice && !limits.tryAccount(username)) throw TOO_MANY();
+    // Always one argon2 check, whether or not the user exists or is active.
+    const passwordOk = await verifyPassword(u?.passwordHash ?? (await noUserHash()), body.password);
+    const ok = !!u && u.active && passwordOk;
     if (!ok) {
       await audit(db, { id: u?.id, ip: req.ip, deviceId: body.deviceId }, "auth.login_failed", "user", username, null, (({ userAgent, client }) => ({ userAgent, client }))(originOf(req)));
       throw new AppError(401, "bad_credentials", "اسم المستخدم أو كلمة المرور غير صحيحة.");
     }
+    limits.succeeded(username, req.ip, !knownDevice);
     const origin = originOf(req);
     const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null, origin);
     await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id, null, { userAgent: origin.userAgent, client: origin.client });
@@ -269,7 +279,11 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   });
 
   /** Every user changes their own password here (forced after an admin typed it, or by choice). */
-  app.post("/auth/change-password", { preHandler: auth, config: { rateLimit: { max: cfg.loginPerMin, timeWindow: "1 minute" } } }, async (req) => {
+  app.post("/auth/change-password", {
+    preHandler: auth,
+    // Per user (runs after auth): colleagues behind one shop address do not share it, and a new address does not reset it.
+    config: { rateLimit: { max: cfg.loginPerMin, timeWindow: "1 minute", hook: "preHandler", keyGenerator: (req: FastifyRequest) => `u:${req.actor?.id ?? req.ip}` } },
+  }, async (req) => {
     const a = actorOf(req);
     const p = z.object({ currentPassword: z.string().min(1).max(256), newPassword: z.string().min(8, "كلمة المرور الجديدة 8 حروف على الأقل.").max(128) }).parse(req.body);
     const [u] = await db.select().from(users).where(eq(users.id, a.id));
