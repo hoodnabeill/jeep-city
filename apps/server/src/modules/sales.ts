@@ -12,7 +12,8 @@ import {
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
-import { hiddenStatements } from "./prices";
+import { hiddenStatements, statementHidden } from "./prices";
+import { once } from "./repeat";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { insertCash } from "./cash";
@@ -177,12 +178,18 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.post("/sales-returns", { preHandler: [auth, requirePerm("salesReturn.manage")] }, async (req, reply) => {
     const r = Return.parse(req.body);
     const actor = actorOf(req);
-    const res = await db.transaction(async (tx) => {
+    // A repeat of the same return id (double tap, lost answer) gets the saved return back and moves nothing again.
+    const { body: res } = await once(db, actor, salesReturns, r.id, async (tx) => {
       const [st] = await tx.select().from(statements).where(eq(statements.id, r.statementId)).for("update");
       if (!st) throw notFound("البيان");
+      if (st.kind === "byte") throw new AppError(409, "byte_statement", "هذا بيان قديم من بايت للأرشيف فقط، ولا يُعمل منه مرتجع.");
       if (st.status === "cancelled") throw new AppError(409, "cancelled", "البيان ملغي. لا يمكن عمل مرتجع منه.");
+      // The return's value is an amount of the statement: a user who may not see its prices cannot make one.
+      if (await statementHidden(tx, actor, st.id)) throw new AppError(403, "prices_hidden", "الأسعار القديمة مخفية لحسابك. المرتجع من البيان ده يعمله حد يشوف أسعاره.");
       const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, r.refundMethodId));
       if (!m || !m.active) throw new AppError(422, "bad_method", "اختر طريقة رد المبلغ.");
+      // The hidden «عميل كاونتر» has no account to hold a credit: a counter buyer gets the money back.
+      if (m.isCredit && st.customerId === WALK_IN_CUSTOMER_ID) throw new AppError(422, "counter_credit", "عميل الكاونتر بياخد فلوسه. اختار طريقة رد غير الآجل.");
       const totals = (st.totals ?? {}) as Partial<Totals>;
       let total = 0;
       const out: { lineId: string; variantId: string | null; qtyMilli: number; valuePt: number }[] = [];
@@ -213,8 +220,38 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       }
       await audit(tx, actor, "salesReturn.create", "statement", st.id, null, { number, totalPt: total, lines: out, reason: r.reason });
       return { id: r.id, number, totalPt: total };
-    });
+    }, (prev) => ({ id: prev.id, number: prev.number, totalPt: prev.totalPt }));
     reply.status(201);
     return res;
+  });
+
+  /**
+   * The returns of one statement, for its screen and the return screen: quantity returned per line, each return with its
+   * lines, who made it and how the money went back, and how much of it went back through a payment method (not credit).
+   * Old prices (phase L): the quantities stay, every amount is null.
+   */
+  app.get("/statements/:id/returns", { preHandler: auth }, async (req) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    const [st] = await db.select({ id: statements.id }).from(statements).where(eq(statements.id, id));
+    if (!st) throw notFound("البيان");
+    const heads = await db.select({ r: salesReturns, by: users.displayName, isCredit: paymentMethods.isCredit }).from(salesReturns)
+      .innerJoin(paymentMethods, eq(paymentMethods.id, salesReturns.refundMethodId)).leftJoin(users, eq(users.id, salesReturns.createdBy))
+      .where(eq(salesReturns.statementId, id)).orderBy(salesReturns.createdAt, salesReturns.number);
+    const lines = heads.length ? await db.select({ returnId: salesReturnLines.returnId, lineId: salesReturnLines.lineId, name: docLines.name, qtyMilli: salesReturnLines.qtyMilli, valuePt: salesReturnLines.valuePt })
+      .from(salesReturnLines).innerJoin(docLines, eq(docLines.id, salesReturnLines.lineId)).where(inArray(salesReturnLines.returnId, heads.map((h) => h.r.id))).orderBy(salesReturnLines.createdAt) : [];
+    const off = await statementHidden(db, actorOf(req), id);
+    const amt = (pt: number) => (off ? null : pt);
+    const returned: Record<string, number> = {};
+    for (const l of lines) returned[l.lineId] = (returned[l.lineId] ?? 0) + l.qtyMilli;
+    return {
+      returned,
+      totalPt: amt(heads.reduce((a, h) => a + h.r.totalPt, 0)),
+      paidBackPt: amt(heads.filter((h) => !h.isCredit).reduce((a, h) => a + h.r.totalPt, 0)),
+      returns: heads.map(({ r, by }) => ({
+        id: r.id, number: r.number, createdAt: r.createdAt, by, refundMethodId: r.refundMethodId, totalPt: amt(r.totalPt), reason: r.reason,
+        lines: lines.filter((l) => l.returnId === r.id).map((l) => ({ lineId: l.lineId, name: l.name, qtyMilli: l.qtyMilli, valuePt: amt(l.valuePt) })),
+      })),
+      ...(off ? { pricesHidden: true as const } : {}),
+    };
   });
 }
