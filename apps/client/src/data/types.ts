@@ -29,7 +29,7 @@ export type Line = {
   customerSupplied?: boolean;
 };
 export type Mark = { id: string; x: number; y: number; kind: "scratch" | "dent" | "damage"; note: string | null };
-export type Approval = { id: string; oldPt: number | null; newPt: number; approvedByName: string; method: string; approvedAt: string };
+export type Approval = { id: string; oldPt: number | null; newPt: number | null; approvedByName: string; method: string; approvedAt: string };
 export type WorkOrder = WorkOrderRow & {
   odometerIn: number | null; representative: string | null; comeback: boolean; faultType: string | null; repairType: string | null; booking: string | null;
   customerNotes: string | null; internalNotes: string | null; fuelLevel: number | null; belongings: string[] | null; estimatePt: number | null;

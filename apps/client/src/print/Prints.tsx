@@ -419,8 +419,8 @@ export function PrintJobCard({ id }: { id: string }) {
           </div>
         </section>
         <section className="p-grid p-grid--4">
-          <Cell l="التكلفة التقديرية" en="Estimate" v={<span className="lat">{wo.approvals[0] ? f.pt(wo.approvals[0].newPt) : wo.estimatePt ? f.pt(wo.estimatePt) : ""}</span>} />
-          <Cell l="تقدير جديد" en="New estimate" v={<span className="lat">{lastApproval ? f.pt(lastApproval.newPt) : ""}</span>} />
+          <Cell l="التكلفة التقديرية" en="Estimate" v={<span className="lat">{wo.approvals[0]?.newPt != null ? f.pt(wo.approvals[0].newPt) : wo.estimatePt ? f.pt(wo.estimatePt) : ""}</span>} />
+          <Cell l="تقدير جديد" en="New estimate" v={<span className="lat">{lastApproval?.newPt != null ? f.pt(lastApproval.newPt) : ""}</span>} />
           <Cell l="وافق عليه" en="Approved by" v={lastApproval?.approvedByName ?? ""} />
           <Cell l="التاريخ" en="Date" v={<span className="lat">{lastApproval ? f.date(lastApproval.approvedAt) : ""}</span>} />
         </section>

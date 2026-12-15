@@ -214,7 +214,8 @@ export function Panel({ title, sub, hint, icon, actions, children, footer, raise
 }
 
 /* ---------- Money, plate, avatar, kbd ---------- */
-export function Money({ pt, cur = true, className, strong }: { pt: number; cur?: boolean; className?: string; strong?: boolean }) {
+/** pt null or missing (an amount hidden from this user, or not on this device): a dash, never «NaN». */
+export function Money({ pt, cur = true, className, strong }: { pt: number | null | undefined; cur?: boolean; className?: string; strong?: boolean }) {
   const f = useFmt();
   const [peek, setPeek] = useState(false);
   useEffect(() => {
@@ -222,6 +223,7 @@ export function Money({ pt, cur = true, className, strong }: { pt: number; cur?:
     const t = setTimeout(() => setPeek(false), 10_000);
     return () => clearTimeout(t);
   }, [peek]);
+  if (pt == null || !Number.isFinite(pt)) return <span className={cx("money", "subtle", className)}>—</span>;
   const masked = f.hidden && !peek;
   return (
     <span className={cx("money", masked && "money--hidden", className)} style={strong ? { fontWeight: 700 } : undefined}>
