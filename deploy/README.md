@@ -88,12 +88,14 @@ Run the drill again once a month. Results are kept in `deploy/restore-drill.log`
 
 ## Daily checks (30 seconds)
 
-- `curl http://127.0.0.1/api/health` → `"ok":true` and `"backupAgeHours"` under 26.
+- `curl http://127.0.0.1/api/health` → `"ok":true` and `"backupAgeHours"` under 26. It answers 503 (`"db":false`) within 2 seconds if the database is stuck or down.
 - The cloud folder has yesterday's `jeepcity-….dump`.
 
 ## Recovery
 
-**A service misbehaves:** `docker compose ps`, `docker compose logs --tail=100 api`, then `docker compose restart api`.
+**A service misbehaves:** `docker compose ps`, `docker compose logs --tail=100 api`, then `docker compose restart api`. The web container finds the restarted API by itself within a few seconds; there is no need to restart web.
+
+**Never publish the API port (8787).** Only nginx may reach it: the API trusts the client address nginx sends, so a published API port would let anyone choose their own address (D-94).
 
 **Restore last night's data on this server:**
 
