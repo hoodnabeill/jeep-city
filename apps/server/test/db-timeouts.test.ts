@@ -9,7 +9,7 @@ import { setup } from "./helpers";
 async function silentServer() {
   const sockets: Socket[] = [];
   const received: Buffer[] = [];
-  const server: Server = createServer((s) => { sockets.push(s); s.on("data", (d) => received.push(d)); s.on("error", () => {}); });
+  const server: Server = createServer((s) => { sockets.push(s); s.on("data", (d: Buffer) => received.push(d)); s.on("error", () => {}); });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const port = (server.address() as AddressInfo).port;
   return {
