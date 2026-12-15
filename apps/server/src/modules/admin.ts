@@ -21,6 +21,9 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   });
   app.put("/settings/:key", { preHandler: admin }, async (req) => {
     const { key } = z.object({ key: z.string().regex(/^[a-z][a-zA-Z0-9.]{1,63}$/) }).parse(req.params);
+    // system.* belongs to the server: system.dbId tells every device which database it syncs with (D-79), and a new
+    // value would send every device's unsent work to «failed».
+    if (key.startsWith("system.")) throw new AppError(403, "setting_reserved", "الإعداد ده بيحدده السيستم ومينفعش يتعدل.");
     const { value } = z.object({ value: z.unknown() }).parse(req.body);
     // VAT rates feed every statement's totals: a rate that is not 0–100% would break them.
     if (key === "vat") z.looseObject({ enabled: z.boolean(), rateBp: z.partialRecord(z.enum(CATEGORIES), bpIn) }).parse(value);
