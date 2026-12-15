@@ -248,9 +248,16 @@ async function serverCall<T>(path: string, opts: { method?: Method; body?: unkno
 }
 
 export type LoginResult = { user: { id: string; name: string; username: string; role: "admin" | "engineer" } };
+/**
+ * The key the server gave this device for each account at its last login there. Sent with the next login, it lets this
+ * device past the account's wrong-password ceiling when strangers are guessing from many addresses. Kept on logout.
+ */
+const devKeyName = (username: string) => `jc.devkey.${username.trim().toLowerCase()}`;
 export async function login(username: string, password: string): Promise<LoginResult> {
-  const r = await api<LoginResult & { accessToken: string; refreshToken: string }>("/auth/login", { method: "POST", body: { username, password, deviceId } });
+  const deviceKey = store.get(devKeyName(username)) ?? undefined;
+  const r = await api<LoginResult & { accessToken: string; refreshToken: string; deviceKey?: string }>("/auth/login", { method: "POST", body: { username, password, deviceId, deviceKey } });
   accessToken = r.accessToken; store.set(REFRESH_KEY, r.refreshToken);
+  if (r.deviceKey) store.set(devKeyName(username), r.deviceKey);
   return { user: r.user };
 }
 export async function logout() {

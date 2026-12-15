@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -20,7 +20,6 @@ export const hashPassword = (pw: string) => hash(pw); // @node-rs/argon2 default
 export const verifyPassword = (stored: string, pw: string) => verify(stored, pw).catch(() => false);
 /** Checked when there is no such user, so a wrong username takes as long as a wrong password (no guessing names). */
 let dummyHash: Promise<string> | undefined;
-const NO_USER = "00000000-0000-0000-0000-000000000000";
 const noUserHash = () => (dummyHash ??= hashPassword(randomBytes(24).toString("hex")));
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -90,6 +89,24 @@ async function familyLive(db: Db, sid: string): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+/**
+ * A device's pass past the per-account login ceiling, given to it at each good login. Device ids are no secret (every
+ * synced row carries the one that wrote it), so the pass is a server-made key only that device was given: HMAC of the
+ * account and device under a key derived from the server secret. Nothing is stored; ending the device's login takes the
+ * pass away (deviceTrusted), and a new server secret takes every pass away.
+ */
+const deviceKeys = (cfg: Config) => {
+  const k = createHmac("sha256", cfg.jwtSecret).update("jc login device keys v1").digest();
+  const make = (userId: string, deviceId: string) => createHmac("sha256", k).update(`${userId}\0${deviceId}`).digest("base64url");
+  return {
+    make,
+    ok(userId: string, deviceId: string, key: string) {
+      const a = Buffer.from(key), b = Buffer.from(make(userId, deviceId));
+      return a.length === b.length && timingSafeEqual(a, b);
+    },
+  };
+};
+
 /** The device's latest login to this account: true unless it was ended remotely, as stolen, or by a password change. */
 async function deviceTrusted(db: Db, userId: string, deviceId: string): Promise<boolean> {
   const r = (await db.execute(sql`select bool_and(coalesce(revoked_reason, '') not in ('remote', 'reuse', 'password')) as ok
@@ -129,7 +146,7 @@ export function requirePerm(action: Action) {
   };
 }
 
-const Login = z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256), deviceId: z.string().max(64).optional() });
+const Login = z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256), deviceId: z.string().max(64).optional(), deviceKey: z.string().max(128).optional() });
 const Refresh = z.object({ refreshToken: z.string().min(20).max(200) });
 
 export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
@@ -137,6 +154,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   // Wrong-password limits: see login-limit.ts (per account + address, per address, per account unless a known device).
   const limits = loginLimiter(cfg.loginPerMin);
+  const keys = deviceKeys(cfg);
   void noUserHash(); // ready before the first login, so that one is not slower either
   const TOO_MANY = () => new AppError(429, "too_many_attempts", "محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى.");
 
@@ -145,10 +163,11 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const username = body.username.toLowerCase();
     if (!limits.tryFrom(username, req.ip)) throw TOO_MANY();
     const [u] = await db.select().from(users).where(and(eq(users.username, username), isNull(users.archivedAt)));
-    // Has this device logged in to this account before, and was its latest login not ended against it (logins screen,
-    // stolen token, password change)? Asked for unknown usernames too, so both take the same time.
-    const knownDevice = !!body.deviceId && await deviceTrusted(db, u?.id ?? NO_USER, body.deviceId) && !!u;
-    if (!knownDevice && !limits.tryAccount(username)) throw TOO_MANY();
+    // Does this device hold the key this account gave it at an earlier login, and was that login not ended against it
+    // (logins screen, stolen token, password change)?
+    const knownDevice = !!u && !!body.deviceId && !!body.deviceKey && keys.ok(u.id, body.deviceId, body.deviceKey)
+      && await deviceTrusted(db, u.id, body.deviceId);
+    if (!knownDevice && !limits.tryAccount(username)) { limits.refund(username, req.ip); throw TOO_MANY(); }
     // Always one argon2 check, whether or not the user exists or is active.
     const passwordOk = await verifyPassword(u?.passwordHash ?? (await noUserHash()), body.password);
     const ok = !!u && u.active && passwordOk;
@@ -160,7 +179,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const origin = originOf(req);
     const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null, origin);
     await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id, null, { userAgent: origin.userAgent, client: origin.client });
-    return { ...tokens, user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword, priceHistoryLimit: u.priceHistoryLimit, title: u.title } };
+    return { ...tokens, ...(body.deviceId ? { deviceKey: keys.make(u.id, body.deviceId) } : {}), user: { id: u.id, name: u.displayName, username: u.username, role: u.role, permissions: u.permissions, owner: u.isOwner, mustChangePassword: u.mustChangePassword, priceHistoryLimit: u.priceHistoryLimit, title: u.title } };
   });
 
   app.post("/auth/refresh", async (req) => {
