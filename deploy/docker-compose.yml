@@ -39,12 +39,18 @@ services:
       retries: 3
 
   # The web app for browsers on the LAN, and /api for every client. The LAN address and the tunnel both point here.
+  # On the LAN it is https on LAN_HOSTNAME (port 443) once the certs service has a certificate; HTTP only until then.
   web:
     build: { context: .., dockerfile: deploy/web.Dockerfile }
     restart: unless-stopped
     depends_on: [api]
+    environment:
+      LAN_HOSTNAME: ${LAN_HOSTNAME:-lan.jeepcity-system.com}
+    volumes:
+      - certs:/etc/letsencrypt:ro
     ports:
       - "80:80"
+      - "443:443"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/health"]
       interval: 30s
@@ -70,6 +76,21 @@ services:
       - files:/data/files:ro
       - ./rclone:/config/rclone
 
+  # HTTPS on the shop network (S7a): a free Let's Encrypt certificate for LAN_HOSTNAME, proved through Cloudflare DNS
+  # (nothing opened on the router), renewed by itself. Stock image, no build. Without CLOUDFLARE_DNS_API_TOKEN it only
+  # logs that HTTPS is off and waits; the rest of the stack runs as before.
+  certs:
+    image: certbot/dns-cloudflare:v5.11.0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/jc/run.sh"]
+    environment:
+      LAN_HOSTNAME: ${LAN_HOSTNAME:-lan.jeepcity-system.com}
+      CLOUDFLARE_DNS_API_TOKEN: ${CLOUDFLARE_DNS_API_TOKEN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - certs:/etc/letsencrypt
+      - ./certs/run.sh:/jc/run.sh:ro
+
   # Outside access with no open router ports. The public hostname is set in the Cloudflare dashboard → http://web:80.
   cloudflared:
     image: cloudflare/cloudflared:2025.9.1
@@ -83,3 +104,4 @@ volumes:
   db:
   files:
   backups:
+  certs:
