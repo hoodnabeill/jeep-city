@@ -21,6 +21,7 @@ import type { Db } from "../db/client";
 import { pings, pushSubscriptions, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { Id } from "../http";
+import { isPushEndpoint } from "./push-endpoint";
 import { tellUser } from "./sync";
 
 export const PING_TEXT = { register_car: "سجّل العربية اللي استلمتها على السيستم دلوقتي." } as const;
@@ -63,6 +64,8 @@ async function send(db: Db, cfg: Config, p: Ping, now = new Date()) {
   const keys = await vapidKeys(cfg);
   const payload: PushPayload = { title: p.kind === "payment_confirm" ? `تأكيد استلام · من ${from}` : `تنبيه من ${from}`, body: p.message, tag: `ping-${p.id}`, url: p.kind === "register_car" ? "/#/intake" : "/#/" };
   await Promise.all(subs.map(async (s) => {
+    // Saved before endpoints were checked, or put in by hand: never called, just removed.
+    if (!isPushEndpoint(s.endpoint)) { await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id)); return; }
     const status = await pushSender(s, payload, keys).catch((e: { statusCode?: number }) => e.statusCode ?? 0);
     if (status === 404 || status === 410) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
   }));
@@ -100,6 +103,7 @@ export function pingRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
   /** This device's push address now belongs to the logged-in user (a shared phone moves with the login). */
   app.post("/push/subscribe", { preHandler: auth }, async (req) => {
     const b = Subscribe.parse(req.body);
+    if (!isPushEndpoint(b.endpoint)) throw new AppError(422, "push_endpoint", "عنوان الإشعارات ده مش من خدمة إشعارات معروفة.");
     const a = actorOf(req);
     await db.insert(pushSubscriptions).values({ id: uuidv7(), userId: a.id, endpoint: b.endpoint, p256dh: b.keys.p256dh, auth: b.keys.auth, deviceId: a.deviceId ?? null })
       .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId: a.id, p256dh: b.keys.p256dh, auth: b.keys.auth, deviceId: a.deviceId ?? null } });

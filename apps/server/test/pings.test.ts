@@ -19,16 +19,16 @@ const sub = (endpoint: string) => ({ endpoint, keys: { p256dh: "BNcRdreALRFXTkOO
 describe("pings", () => {
   it("only ping.send may ping; the person sees it, gets push, and acks it", async () => {
     expect((await call("POST", "/pings", t.engineerToken, { toUserId: t.adminId, kind: "register_car" })).statusCode).toBe(403);
-    expect((await call("POST", "/push/subscribe", t.engineerToken, sub("https://push.example/eng-phone"))).statusCode).toBe(200);
-    expect((await call("POST", "/push/subscribe", t.engineerToken, sub("https://push.example/gone"))).statusCode).toBe(200);
+    expect((await call("POST", "/push/subscribe", t.engineerToken, sub("https://fcm.googleapis.com/fcm/send/eng-phone"))).statusCode).toBe(200);
+    expect((await call("POST", "/push/subscribe", t.engineerToken, sub("https://fcm.googleapis.com/fcm/send/gone"))).statusCode).toBe(200);
 
     const r = await call("POST", "/pings", t.adminToken, { toUserId: t.engineerId, kind: "register_car", everyMin: 2 });
     expect(r.statusCode).toBe(200);
     const id = r.json().id as string;
-    expect(sent.filter((s) => s.payload.tag === `ping-${id}`).map((s) => s.endpoint).sort()).toEqual(["https://push.example/eng-phone", "https://push.example/gone"]);
+    expect(sent.filter((s) => s.payload.tag === `ping-${id}`).map((s) => s.endpoint).sort()).toEqual(["https://fcm.googleapis.com/fcm/send/eng-phone", "https://fcm.googleapis.com/fcm/send/gone"]);
     expect(sent[0].payload.url).toBe("/#/intake");
     // A 410 from the push service removes that dead device.
-    expect((await t.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, "https://push.example/gone"))).length).toBe(0);
+    expect((await t.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, "https://fcm.googleapis.com/fcm/send/gone"))).length).toBe(0);
 
     const mine = (await call("GET", "/pings/mine", t.engineerToken)).json() as { id: string; message: string }[];
     expect(mine.map((m) => m.id)).toEqual([id]);
