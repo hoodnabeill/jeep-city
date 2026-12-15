@@ -2,9 +2,10 @@
  * Old prices (phase L). A user with a limit N (users.price_history_limit; null = all, owners always all) sees the prices
  * of a car's N newest saved statements before today only. A statement with no car counts per customer, so every counter sale shares one.
  * A statement saved today always shows, so whoever closes a job can still print it and collect.
+ * A user who cannot see bill prices at all (seesBillPrice: reception only) sees no statement amounts, today's included.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { cairoDay, priceHistoryLimit } from "@jc/core";
+import { cairoDay, priceHistoryLimit, seesBillPrice } from "@jc/core";
 import type { Actor } from "../audit";
 import type { Db } from "../db/client";
 import { statements } from "../db/schema";
@@ -13,6 +14,7 @@ type StRow = { id: string; vehicleId: string | null; customerId: string; stateme
 
 /** The ids among `rows` whose prices `actor` may not see. */
 export async function hiddenStatements(db: Db, actor: Actor, rows: StRow[]): Promise<Set<string>> {
+  if (!seesBillPrice(actor)) return new Set(rows.map((r) => r.id));
   const limit = priceHistoryLimit(actor);
   const today = cairoDay();
   const old = rows.filter((r) => r.statementDate !== today);
@@ -33,7 +35,7 @@ export async function hiddenStatements(db: Db, actor: Actor, rows: StRow[]): Pro
 
 /** One statement: true when its prices are hidden from `actor`. */
 export async function statementHidden(db: Db, actor: Actor, statementId: string | null | undefined): Promise<boolean> {
-  if (!statementId || priceHistoryLimit(actor) === null) return false;
+  if (!statementId || (priceHistoryLimit(actor) === null && seesBillPrice(actor))) return false;
   const [st] = await db.select({ id: statements.id, vehicleId: statements.vehicleId, customerId: statements.customerId, statementDate: statements.statementDate })
     .from(statements).where(eq(statements.id, statementId));
   return !!st && (await hiddenStatements(db, actor, [st])).has(st.id);
@@ -41,7 +43,7 @@ export async function statementHidden(db: Db, actor: Actor, statementId: string 
 
 /** Load the rows behind a list of statement ids, then hide; for lists that only carry ids. */
 export async function hiddenByIds(db: Db, actor: Actor, ids: string[]): Promise<Set<string>> {
-  if (!ids.length || priceHistoryLimit(actor) === null) return new Set();
+  if (!ids.length || (priceHistoryLimit(actor) === null && seesBillPrice(actor))) return new Set();
   const rows = await db.select({ id: statements.id, vehicleId: statements.vehicleId, customerId: statements.customerId, statementDate: statements.statementDate })
     .from(statements).where(and(inArray(statements.id, ids)));
   return hiddenStatements(db, actor, rows);

@@ -6,11 +6,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { and, desc, eq, isNull } from "drizzle-orm";
-import { firstName, uuidv7 } from "@jc/core";
+import { firstName, seesBillPrice, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
 import type { Db } from "../db/client";
-import { customers, docLines, payments, paymentMethods, shareTokens, statements, vehicles, workOrders } from "../db/schema";
+import { customers, docLines, payments, paymentMethods, shareTokens, statements, users, vehicles, workOrders } from "../db/schema";
 import { getSetting } from "./settings";
 import { statementHidden } from "./prices";
 import { AppError } from "../errors";
@@ -23,9 +23,10 @@ export function shareRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const { workOrderId } = z.object({ workOrderId: z.uuid() }).parse(req.body);
     const [wo] = await db.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.id, workOrderId));
     if (!wo) throw new AppError(404, "not_found", "أمر الشغل غير موجود.");
-    // The public page shows the job's statement amounts: no link for someone who may not see that statement's prices (phase L).
+    // The public page shows the job's statement amounts: no link for someone who may not see that statement's old prices (phase L).
+    // Someone who may not see bill prices at all still makes the link (it prints on the Job Card); its page shows no amounts.
     const [st] = await db.select({ id: statements.id }).from(statements).where(and(eq(statements.workOrderId, wo.id), eq(statements.status, "final")));
-    if (await statementHidden(db, actorOf(req), st?.id)) throw new AppError(403, "prices_hidden", "الأسعار القديمة مخفية لحسابك.");
+    if (seesBillPrice(actorOf(req)) && await statementHidden(db, actorOf(req), st?.id)) throw new AppError(403, "prices_hidden", "الأسعار القديمة مخفية لحسابك.");
     const days = Number(await getSetting(db, "share.days"));
     const token = randomBytes(24).toString("base64url");
     const actor = actorOf(req);
@@ -46,6 +47,9 @@ export function shareRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const lines = await db.select({ name: docLines.name, category: docLines.category }).from(docLines).where(and(eq(docLines.workOrderId, t.docId), isNull(docLines.archivedAt)));
     const paid = st ? (await db.select({ amountPt: payments.amountPt, credit: paymentMethods.isCredit }).from(payments).innerJoin(paymentMethods, eq(paymentMethods.id, payments.methodId)).where(eq(payments.statementId, st.id)))
       .filter((p) => !p.credit).reduce((a, p) => a + p.amountPt, 0) : 0;
+    // A link made by someone who may not see bill prices (reception only) must not show them the amounts: it shows none.
+    const [by] = t.createdBy ? await db.select({ role: users.role, permissions: users.permissions, owner: users.isOwner }).from(users).where(eq(users.id, t.createdBy)) : [];
+    const amounts = !!by && seesBillPrice(by);
     const phones = await getSetting(db, "shop.phones");
     const { wo, v, c } = row;
     return {
@@ -54,7 +58,7 @@ export function shareRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       workOrder: { number: wo.number, status: wo.status, enteredAt: wo.enteredAt, expectedAt: wo.expectedAt, odometerIn: wo.odometerIn },
       vehicle: v ? { make: v.make, model: v.model, year: v.year, plateType: v.plateType, plateLetters: v.plateLetters, plateDigits: v.plateDigits } : null,
       work: lines.map((l) => ({ name: l.name, category: l.category })),
-      statement: st ? { number: st.number, kind: st.kind, date: st.statementDate, amountDuePt: st.amountDuePt, paidPt: paid } : null,
+      statement: st ? { number: st.number, kind: st.kind, date: st.statementDate, amountDuePt: amounts ? st.amountDuePt : null, paidPt: amounts ? paid : null } : null,
       expiresAt: t.expiresAt,
     };
   });

@@ -10,7 +10,8 @@ type Status = {
   workOrder: { number: number; status: WOStatus; enteredAt: string; expectedAt: string | null; odometerIn: number | null };
   vehicle: { make: string | null; model: string | null; year: number | null; plateType: string; plateLetters: string | null; plateDigits: string | null } | null;
   work: { name: string; category: string }[];
-  statement: { number: number; kind: string; date: string; amountDuePt: number; paidPt: number } | null;
+  /** Amounts are null on a link made by someone who may not see bill prices. */
+  statement: { number: number; kind: string; date: string; amountDuePt: number | null; paidPt: number | null } | null;
   expiresAt: string;
 };
 
@@ -26,7 +27,7 @@ export function PublicStatus({ token }: { token: string }) {
   if (err) return <main className="public"><div className="public__card"><img src="/brand/horizontal-black.svg" alt="Jeep City" className="public__logo" /><p>{err}</p></div></main>;
   if (!d) return <main className="public"><div className="public__card"><p className="subtle">جاري التحميل…</p></div></main>;
   const st = WO_STATUS[d.workOrder.status];
-  const due = d.statement ? d.statement.amountDuePt - d.statement.paidPt : 0;
+  const due = d.statement?.amountDuePt != null ? d.statement.amountDuePt - (d.statement.paidPt ?? 0) : 0;
   return (
     <main className="public">
       <div className="public__card">
@@ -50,8 +51,8 @@ export function PublicStatus({ token }: { token: string }) {
         {d.statement && (
           <dl className="public__dl">
             <div><dt>البيان</dt><dd className="num">{f.s(d.statement.number)} · {f.date(d.statement.date)}</dd></div>
-            <div><dt>المطلوب</dt><dd><Money pt={d.statement.amountDuePt} /></dd></div>
-            <div><dt>المدفوع</dt><dd><Money pt={d.statement.paidPt} /></dd></div>
+            {d.statement.amountDuePt != null && <div><dt>المطلوب</dt><dd><Money pt={d.statement.amountDuePt} /></dd></div>}
+            {d.statement.paidPt != null && <div><dt>المدفوع</dt><dd><Money pt={d.statement.paidPt} /></dd></div>}
             {due > 0 && <div><dt>المتبقي</dt><dd><Money pt={due} strong /></dd></div>}
           </dl>
         )}
