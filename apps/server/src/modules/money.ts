@@ -61,7 +61,8 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     await db.transaction(async (tx) => {
       await lockDrawer(tx);
       if (await openSession(tx)) throw new AppError(409, "already_open", "يومية الصندوق مفتوحة بالفعل.");
-      await tx.insert(cashSessions).values({ id, openedAt: new Date(), openingPt, createdBy: actorOf(req).id });
+      // The same database clock as closedAt and every cash movement (see cash.ts), so a session never starts before the close it follows.
+      await tx.insert(cashSessions).values({ id, openedAt: await dbNow(tx), openingPt, createdBy: actorOf(req).id });
       await audit(tx, actorOf(req), "cash.open", "cash_session", id, null, { openingPt });
     });
     reply.status(201);
