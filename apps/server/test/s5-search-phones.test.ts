@@ -40,4 +40,18 @@ describe("search without customer.viewPhone", () => {
     expect(((await call("GET", `/customers?q=${MOBILE.slice(2, 9)}`, t.engineerToken)).json().rows as { id: string }[]).map((c) => c.id)).toContain(customerId);
     expect(((await call("GET", `/direct-sales?q=${BUYER.slice(0, 8)}`, t.engineerToken)).json() as object[]).length).toBe(1);
   });
+
+  it("a number already on file does not tell a user without the switch whose it is", async () => {
+    const rec = await userWith(t, ["customer.manage"]);
+    const r = await call("POST", "/customers", rec.token, { name: "عميل جديد", mobile: MOBILE });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error.code).toBe("mobile_exists");
+    expect(r.body).not.toContain(NAME);
+    expect(r.body).not.toContain(customerId);
+    // with the switch the warning names the customer and links to them
+    const e = await call("POST", "/customers", t.engineerToken, { name: "عميل جديد", mobile: MOBILE });
+    expect(e.statusCode).toBe(409);
+    expect(e.body).toContain(NAME);
+    expect(e.json().error.details?.customerId).toBe(customerId);
+  });
 });

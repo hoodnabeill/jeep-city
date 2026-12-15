@@ -361,7 +361,8 @@ export function Intake() {
             <div className="pay" style={{ borderTop: "1px solid var(--line)" }}>
               {ask && (() => {
                 const again = (o: typeof over.current) => { over.current = { ...over.current, ...o }; void submit(lastPrint.current); };
-                if (ask.code === "mobile_exists") return <ConflictNote conflict={ask} openLabel={`سجّل العربية على ${String(ask.details.name)}`} onOpen={() => again({ useCustomer: String(ask.details.customerId) })} anywayLabel="عميل جديد بنفس الرقم" onAnyway={() => again({ allowDupMobile: true })} />;
+                // No customerId: this user may not see numbers, so the server named no one; only "new customer" is offered.
+                if (ask.code === "mobile_exists") return <ConflictNote conflict={ask} openLabel={ask.details.customerId ? `سجّل العربية على ${String(ask.details.name)}` : undefined} onOpen={ask.details.customerId ? () => again({ useCustomer: String(ask.details.customerId) }) : undefined} anywayLabel="عميل جديد بنفس الرقم" onAnyway={() => again({ allowDupMobile: true })} />;
                 if (ask.code === "plate_exists") return <ConflictNote conflict={ask} openLabel="افتح العربية دي" onOpen={() => go(`/cars/${String(ask.details.vehicleId)}`)} anywayLabel="سجلها عربية جديدة برضه" onAnyway={() => again({ allowDupPlate: true })} />;
                 return <ConflictNote conflict={ask} openLabel={`افتح أمر الشغل ${String(ask.details.number)}`} onOpen={() => go(`/work-orders/${String(ask.details.workOrderId)}`)} anywayLabel="افتح أمر تاني" onAnyway={() => again({ allowSecond: true })} />;
               })()}

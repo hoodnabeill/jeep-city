@@ -149,6 +149,8 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     await once(db, actor, customers, c.id, async (tx) => {
       if (c.mobile && !allowDuplicate) {
         const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.mobile, c.mobile), isNull(customers.archivedAt)));
+        // Without customer.viewPhone the answer names no one: typing a number must not tell whose it is.
+        if (dup && !seesPhones(actor)) throw new AppError(409, "mobile_exists", "الموبايل ده مسجل لعميل تاني. دوّر عليه بالاسم أو برقم العربية.");
         if (dup) throw new AppError(409, "mobile_exists", `الموبايل ده مسجل للعميل «${dup.name}».`, { customerId: dup.id, name: dup.name });
       }
       await tx.insert(customers).values({ ...c, id, whatsapp: wa ?? c.whatsapp ?? null, nameKey: searchKey(c.name), openingBalancePt: c.openingBalancePt ?? 0, createdBy: actor.id, deviceId: actor.deviceId ?? null });

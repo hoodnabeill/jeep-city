@@ -93,7 +93,7 @@ export function Customers() {
           <Field label="الاسم" required><Input ref={nameRef} value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></Field>
           <Field label="الموبايل" hint="يُستخدم للواتساب"><Input num value={nc.mobile} onChange={(e) => { setNc({ ...nc, mobile: e.target.value }); setNcDup(null); }} placeholder="010xxxxxxxx" /></Field>
           <Field label="العنوان" className="span-all"><Input value={nc.address} onChange={(e) => setNc({ ...nc, address: e.target.value })} /></Field>
-          {ncDup && <ConflictNote conflict={ncDup} openLabel="افتح ملفه" onOpen={() => { setNewOpen(false); go(`/customers/${ncDup.details.customerId}`); }} anywayLabel="احفظه عميل منفصل" onAnyway={() => saveNew(true)} />}
+          {ncDup && <ConflictNote conflict={ncDup} openLabel="افتح ملفه" onOpen={ncDup.details.customerId ? () => { setNewOpen(false); go(`/customers/${ncDup.details.customerId}`); } : undefined} anywayLabel="احفظه عميل منفصل" onAnyway={() => saveNew(true)} />}
         </div>
         </form>
       </Dialog>
