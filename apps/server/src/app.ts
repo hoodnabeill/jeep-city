@@ -35,9 +35,14 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } =
   // @fastify/cors 11 allows only GET/HEAD/POST by default: the apps' PATCH/PUT/DELETE were refused and looked like "no connection".
   await app.register(cors, { origin: APP_ORIGINS, methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], allowedHeaders: ["authorization", "content-type", "x-device-id", "x-client"], maxAge: 86400 });
   app.setErrorHandler(errorHandler);
-  /** Health check for Docker and the README: database reachable, age of the last good backup. */
+  /** Health check for Docker and the README: database reachable, age of the last good backup. A database that does not
+   * answer within 2 s counts as down, so the check says 503 instead of hanging. */
   app.get("/health", async (_req, reply) => {
-    const dbOk = await db.execute(sql`select 1`).then(() => true, () => false);
+    let timer: NodeJS.Timeout | undefined;
+    const dbOk = await Promise.race([
+      db.execute(sql`select 1`).then(() => true, () => false),
+      new Promise<false>((ok) => { timer = setTimeout(() => ok(false), 2_000); }),
+    ]).finally(() => clearTimeout(timer));
     const last = cfg.backupDir ? await readFile(join(cfg.backupDir, "last-ok"), "utf8").then((s) => s.trim(), () => null) : undefined;
     const backupAgeHours = last ? Math.round((Date.now() - Date.parse(last)) / 36e5) : null;
     if (!dbOk) reply.status(503);
