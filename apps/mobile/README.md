@@ -15,8 +15,9 @@ shop Wi-Fi (LAN address) or anywhere through the Cloudflare Tunnel (D-88).
   job can produce an `.ipa` for TestFlight.
 - **After changing the client:** `npm run sync -w @jc/mobile` copies the new build into both native projects.
 - **Server addresses:** login screen → «عنوان الخادم», or baked in with the repository variable `SERVER_URLS`.
-- **LAN over http:** Android allows cleartext (`usesCleartextTraffic`), iOS allows local networking
-  (`NSAllowsLocalNetworking`). The tunnel is https.
+- **https only:** the shop server answers https on the LAN under its own name (deploy/README.md), and the tunnel is
+  https. Android refuses cleartext (`usesCleartextTraffic="false"`, `allowMixedContent: false`) and iOS has no
+  plain-http exception, so passwords and login tokens never cross the Wi-Fi in the clear.
 - **Icons:** `assets/icon.png` (1024×1024), already copied into both projects.
 - Next (Phase 7): phone-first screens for the work the phone is used for (car lookup, photos, status), camera
   for intake photos, push notifications.

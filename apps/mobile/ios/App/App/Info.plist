@@ -64,12 +64,7 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
-	<!-- The shop server on the LAN is plain http (D-88); outside the shop the tunnel is https. -->
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<!-- No plain-http exception: the shop server is https on the LAN too (its own name), and the tunnel is https (S7a). -->
 	<key>NSCameraUsageDescription</key>
 	<string>لتصوير السيارة ومسح ملصقات الأصناف</string>
 	<key>NSMicrophoneUsageDescription</key>

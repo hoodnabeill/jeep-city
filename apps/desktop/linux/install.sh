@@ -9,7 +9,7 @@ version="$(node -p "require('$desktop/package.json').version")"
 cd "$repo"
 [ -d node_modules ] || npm ci --no-audit --no-fund
 # Same server addresses as the CI builds; each device can still change them on the login screen.
-export VITE_SERVER_URLS="${VITE_SERVER_URLS:-http://192.168.1.24/api,https://app.jeepcity-system.com/api}"
+export VITE_SERVER_URLS="${VITE_SERVER_URLS:-https://lan.jeepcity-system.com/api,https://app.jeepcity-system.com/api}"
 # A mise "cargo" shim with no Rust version set fails, so run the build through mise when it is there.
 if command -v mise >/dev/null; then
   mise install -q rust@stable

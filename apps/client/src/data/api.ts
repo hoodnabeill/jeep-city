@@ -2,7 +2,7 @@
  * The only door to the server. Screens call `api()` and the `useApi()` hook (hooks.ts), never fetch directly,
  * so the local copy and the outbox sit behind the same calls (local.ts, sync.ts).
  */
-import { PAGE_CACHE_PREFIX, pageCacheKey, pageCacheOwner, uuidv7, type PageCacheUser } from "@jc/core";
+import { appServers, PAGE_CACHE_PREFIX, pageCacheKey, pageCacheOwner, uuidv7, type PageCacheUser } from "@jc/core";
 import { enqueue, isCaughtUp, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
 import { kvDeletePrefix, kvGet, kvSet } from "./store";
 
@@ -51,12 +51,12 @@ export const onSessionEnded = (f: () => void) => { sessionListeners.add(f); retu
 // shop's LAN address first and fall back to the Cloudflare Tunnel address. Set per device, defaults from the build.
 const SERVERS_KEY = "jc.servers";
 const BUILT_IN = String(import.meta.env.VITE_SERVER_URLS || import.meta.env.VITE_API_URL || "/api").split(",").map((s) => s.trim()).filter(Boolean);
-const DEFAULT_SERVERS = BUILT_IN.length ? BUILT_IN : ["/api"];
 export const isAppShell = !!import.meta.env.VITE_APP_SHELL;
 export function serverList(): string[] {
-  // A list saved during testing that only points at temporary trycloudflare.com tunnels is stale: use the built-in addresses.
-  try { const l = JSON.parse(store.get(SERVERS_KEY) ?? "null"); if (Array.isArray(l) && l.length && !l.every((s) => /trycloudflare\.com/.test(String(s)))) return l; } catch { /* default */ }
-  return DEFAULT_SERVERS;
+  // A saved list with a plain-http address (passwords in the clear) or only stale trycloudflare.com tunnels is not used.
+  let saved: unknown = null;
+  try { saved = JSON.parse(store.get(SERVERS_KEY) ?? "null"); } catch { /* default */ }
+  return appServers(saved, BUILT_IN);
 }
 export const setServerList = (l: string[]) => { store.set(SERVERS_KEY, l.length ? JSON.stringify(l.map((s) => s.trim().replace(/\/+$/, ""))) : null); base = null; checkedAt = 0; };
 

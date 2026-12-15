@@ -11,7 +11,7 @@
 #              which signs it with the phone owner's free Apple ID (no paid developer account)
 # Runs on pushes to main, on version tags (v*) and by hand. A tag also attaches the files to a GitHub Release.
 # Server addresses baked in as defaults: repository variable SERVER_URLS, e.g.
-#   default http://192.168.1.24/api,https://app.jeepcity-system.com/api (each device can still change them on the login screen)
+#   default https://lan.jeepcity-system.com/api,https://app.jeepcity-system.com/api (each device can still change them on the login screen)
 name: Apps
 on:
   push:
@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 env:
-  VITE_SERVER_URLS: ${{ vars.SERVER_URLS || 'http://192.168.1.24/api,https://app.jeepcity-system.com/api' }}
+  VITE_SERVER_URLS: ${{ vars.SERVER_URLS || 'https://lan.jeepcity-system.com/api,https://app.jeepcity-system.com/api' }}
 
 jobs:
   windows:

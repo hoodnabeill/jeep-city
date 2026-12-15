@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { Avatar, Button, Field, Input, useFmt } from "@jc/ui";
+import { isSafeServer, SERVER_ADDRESS_MSG } from "@jc/core";
 import { ApiError, isAppShell, recentUsers, serverList, setServerList } from "../data/api";
 import { go, useSession } from "../lib";
 
@@ -89,12 +90,14 @@ function ServerAddresses() {
   const [lan, setLan] = useState(serverList()[0] ?? "");
   const [out, setOut] = useState(serverList()[1] ?? "");
   const [saved, setSaved] = useState(false);
+  // Only https (or this same machine): a plain-http address would send passwords in the clear over the Wi-Fi (S7a).
+  const bad = (x: string) => (x.trim() && !isSafeServer(x) ? SERVER_ADDRESS_MSG : undefined);
   if (!open) return <button type="button" className="link" style={{ border: 0, background: "none", padding: 0 }} onClick={() => setOpen(true)}>عنوان الخادم</button>;
   return (
     <div className="stack" style={{ gap: 10, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
-      <Field label="عنوان الخادم داخل المحل" hint="مثال: http://192.168.1.10/api"><Input className="lat" dir="ltr" value={lan} onChange={(e) => { setLan(e.target.value); setSaved(false); }} /></Field>
-      <Field label="عنوان الخادم من خارج المحل" hint="مثال: https://jc.example.com/api"><Input className="lat" dir="ltr" value={out} onChange={(e) => { setOut(e.target.value); setSaved(false); }} /></Field>
-      <Button onClick={() => { setServerList([lan, out].filter((x) => /^https?:\/\//.test(x.trim()))); setSaved(true); }}>حفظ العناوين</Button>
+      <Field label="عنوان الخادم داخل المحل" hint="مثال: https://lan.example.com/api" error={bad(lan)}><Input className="lat" dir="ltr" value={lan} onChange={(e) => { setLan(e.target.value); setSaved(false); }} /></Field>
+      <Field label="عنوان الخادم من خارج المحل" hint="مثال: https://jc.example.com/api" error={bad(out)}><Input className="lat" dir="ltr" value={out} onChange={(e) => { setOut(e.target.value); setSaved(false); }} /></Field>
+      <Button disabled={!!(bad(lan) || bad(out))} onClick={() => { setServerList([lan, out].map((x) => x.trim()).filter(Boolean)); setSaved(true); }}>حفظ العناوين</Button>
       {saved && <p className="hint-line">تم الحفظ. يجرب التطبيق عنوان المحل أولًا ثم العنوان الخارجي.</p>}
     </div>
   );
