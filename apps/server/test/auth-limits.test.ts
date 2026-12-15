@@ -49,17 +49,42 @@ describe("login limits", () => {
     expect((await login(u.username, PW, { xff: "198.51.100.20", deviceId: "pc-victim" })).statusCode).toBe(200);
   });
 
+  it("one address's wrong tries do not block the real user on a new device either", async () => {
+    const u = await newUser("victim3");
+    for (let i = 0; i < 5; i++) expect((await login(u.username, "wrong", { xff: "198.51.100.67" })).statusCode).toBe(401);
+    expect((await login(u.username, PW, { xff: "198.51.100.21", deviceId: "pc-brand-new" })).statusCode).toBe(200);
+  });
+
   it("rotating addresses still hits a per-account ceiling, but a device that logged in before is let through", async () => {
     const u = await newUser("victim2");
     expect((await login(u.username, PW, { xff: "198.51.100.30", deviceId: "pc-known" })).statusCode).toBe(200);
     const codes: number[] = [];
-    for (let i = 0; i < 7; i++) codes.push((await login(u.username, "wrong", { xff: `203.0.113.${100 + i}`, deviceId: `pc-guess-${i}` })).statusCode);
-    expect(codes.slice(0, 5)).toEqual([401, 401, 401, 401, 401]);
-    expect(codes.slice(5)).toEqual([429, 429]);
+    for (let i = 0; i < 17; i++) codes.push((await login(u.username, "wrong", { xff: `203.0.113.${100 + i}`, deviceId: `pc-guess-${i}` })).statusCode);
+    expect(codes.slice(0, 15).every((c) => c === 401)).toBe(true);
+    expect(codes.slice(15)).toEqual([429, 429]);
     // The known device, even from a new address (phone off the shop Wi-Fi), still gets in...
     expect((await login(u.username, PW, { xff: "198.51.100.31", deviceId: "pc-known" })).statusCode).toBe(200);
     // ...a device this account never logged in from waits out the minute (the trade-off, see DECISIONS).
     expect((await login(u.username, PW, { xff: "198.51.100.32", deviceId: "pc-new" })).statusCode).toBe(429);
+  });
+
+  it("a device whose login was ended from the logins screen is no longer trusted past the ceiling", async () => {
+    const u = await newUser("victim4");
+    const { accessToken } = (await login(u.username, PW, { xff: "198.51.100.33", deviceId: "pc-stolen" })).json();
+    const [s] = await t.db.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.userId, u.id));
+    const end = await t.app.inject({ method: "POST", url: `/auth/sessions/${s.familyId}/end`, headers: { authorization: `Bearer ${accessToken}` } });
+    expect(end.statusCode).toBe(200);
+    const codes: number[] = [];
+    for (let i = 0; i < 16; i++) codes.push((await login(u.username, "wrong", { xff: `203.0.113.${150 + i}`, deviceId: "pc-stolen" })).statusCode);
+    expect(codes.slice(0, 15).every((c) => c === 401)).toBe(true);
+    expect(codes[15]).toBe(429);
+    expect((await login(u.username, PW, { xff: "203.0.113.170", deviceId: "pc-stolen" })).statusCode).toBe(429);
+  });
+
+  it("IPv6 addresses in one /64 count as one address", async () => {
+    const u = await newUser("v6user");
+    for (let i = 0; i < 5; i++) expect((await login(u.username, "wrong", { xff: `2001:db8:1:2::${i + 1}` })).statusCode).toBe(401);
+    expect((await login(u.username, "wrong", { xff: "2001:db8:1:2::99" })).statusCode).toBe(429);
   });
 
   it("one address trying many usernames is capped", async () => {

@@ -90,6 +90,13 @@ async function familyLive(db: Db, sid: string): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+/** The device's latest login to this account: true unless it was ended remotely, as stolen, or by a password change. */
+async function deviceTrusted(db: Db, userId: string, deviceId: string): Promise<boolean> {
+  const r = (await db.execute(sql`select bool_and(coalesce(revoked_reason, '') not in ('remote', 'reuse', 'password')) as ok
+    from sessions where family_id = (select family_id from sessions where user_id = ${userId} and device_id = ${deviceId} order by created_at desc limit 1)`)) as unknown as { rows: { ok: boolean | null }[] };
+  return r.rows[0]?.ok === true;
+}
+
 /**
  * After logins were ended on purpose: their open live-update streams close, and a device the user is no longer logged in on
  * stops getting their notifications (pings, payment checks). Logging in again there claims the notifications back.
@@ -138,9 +145,9 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const username = body.username.toLowerCase();
     if (!limits.tryFrom(username, req.ip)) throw TOO_MANY();
     const [u] = await db.select().from(users).where(and(eq(users.username, username), isNull(users.archivedAt)));
-    // Has this device logged in to this account before? (Asked for unknown usernames too, so both take the same time.)
-    const knownDevice = !!body.deviceId && (await db.select({ id: sessions.id }).from(sessions)
-      .where(and(eq(sessions.userId, u?.id ?? NO_USER), eq(sessions.deviceId, body.deviceId))).limit(1)).length > 0 && !!u;
+    // Has this device logged in to this account before, and was its latest login not ended against it (logins screen,
+    // stolen token, password change)? Asked for unknown usernames too, so both take the same time.
+    const knownDevice = !!body.deviceId && await deviceTrusted(db, u?.id ?? NO_USER, body.deviceId) && !!u;
     if (!knownDevice && !limits.tryAccount(username)) throw TOO_MANY();
     // Always one argon2 check, whether or not the user exists or is active.
     const passwordOk = await verifyPassword(u?.passwordHash ?? (await noUserHash()), body.password);
