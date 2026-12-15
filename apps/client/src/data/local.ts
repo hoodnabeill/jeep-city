@@ -338,11 +338,17 @@ export function withWaitingCounts<T>(path: string, sheet: T): T {
   return sheet;
 }
 
+/**
+ * The device key of a cached page for the user logged in now (api.ts: pages are filed under their owner), or null when this
+ * page is not kept for them.
+ */
+export type PageKey = (path: string) => string | null;
+
 /** Patch the cached count sheet (the last one loaded online) with a typed number. */
-async function setCountLine(countId: string, variantId: string, countedQtyMilli: number) {
-  const key = `cache:/stock-counts/${countId}`;
-  const sheet = await kvGet<{ status: string; lines: Row[] }>(key);
-  if (!sheet) throw new Error("افتح الجرد ده مرة والنت شغال، علشان الجهاز يحفظ نسخة منه.");
+async function setCountLine(pageKey: PageKey, countId: string, variantId: string, countedQtyMilli: number) {
+  const key = pageKey(`/stock-counts/${countId}`);
+  const sheet = key ? await kvGet<{ status: string; lines: Row[] }>(key) : undefined;
+  if (!key || !sheet) throw new Error("افتح الجرد ده مرة والنت شغال، علشان الجهاز يحفظ نسخة منه.");
   if (sheet.status !== "open") throw new Error("الجرد ده اتقفل.");
   const line = patchCountLine(sheet, variantId, countedQtyMilli);
   if (!line) throw refuse(404, "not_found", "الصنف غير موجود في النسخة المحلية على هذا الجهاز.");
@@ -363,7 +369,7 @@ function scanVariant(code: string) {
 }
 
 /** Apply an offline write to the local copy and return what the server would have answered (marked queued). */
-export async function localWrite(method: string, path: string, body: any, userId: string): Promise<{ body: any; result: any; method?: "PUT"; path?: string }> {
+export async function localWrite(method: string, path: string, body: any, userId: string, pageKey: PageKey): Promise<{ body: any; result: any; method?: "PUT"; path?: string }> {
   const now = new Date().toISOString();
   body = body && typeof body === "object" ? { ...body } : body;
   let m: RegExpMatchArray | null;
@@ -434,12 +440,13 @@ export async function localWrite(method: string, path: string, body: any, userId
       const variantId = body.code ? scanVariant(String(body.code).trim()) : body.variantId;
       // The number shown: this device's newest waiting number for the item, else the cached sheet (a refetch may not have it yet).
       const waiting = [...outbox].reverse().find((x) => x.method === "PUT" && x.path === `/stock-counts/${m![1]}/lines` && x.body?.variantId === variantId);
-      const sheet = await kvGet<{ lines: Row[] }>(`cache:/stock-counts/${m[1]}`);
+      const sheetKey = pageKey(`/stock-counts/${m[1]}`);
+      const sheet = sheetKey ? await kvGet<{ lines: Row[] }>(sheetKey) : undefined;
       const shown = waiting?.body.countedQtyMilli ?? sheet?.lines.find((l) => l.variantId === variantId)?.countedQtyMilli ?? 0;
       countedQtyMilli = Math.max(0, shown + (body.delta ?? 1) * 1000);
       body = { variantId, countedQtyMilli };
     }
-    const line = await setCountLine(m[1], body.variantId, countedQtyMilli);
+    const line = await setCountLine(pageKey, m[1], body.variantId, countedQtyMilli);
     changed();
     return { body, method: "PUT", path: `/stock-counts/${m[1]}/lines`, result: { variantId: line.variantId, countedQtyMilli, systemQtyMilli: line.systemQtyMilli, queued: true } };
   }

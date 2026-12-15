@@ -245,7 +245,7 @@ async function queue<T>(method: Method, path: string, body: unknown, label: stri
 }
 
 async function queueOnce<T>(method: Method, path: string, body: unknown, label: string): Promise<T> {
-  const r = await localWrite(method, path, body, currentUserId).catch((e: Error & { status?: number; code?: string; details?: unknown }) => {
+  const r = await localWrite(method, path, body, currentUserId, (p) => pageCacheKey(cacheOwner, p)).catch((e: Error & { status?: number; code?: string; details?: unknown }) => {
     throw new ApiError(e.status ?? 0, e.code ?? "offline", e.message, e.details);
   });
   await enqueue({ id: uuidv7(), method: r.method ?? method as Exclude<Method, "GET">, path: r.path ?? path, body: r.body, createdAt: new Date().toISOString(), userId: currentUserId, label });
