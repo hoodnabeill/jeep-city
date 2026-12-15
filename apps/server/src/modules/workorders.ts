@@ -179,8 +179,14 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     await db.transaction(async (tx) => {
       const wo = await lockOpen(tx, id);
       const { technicianIds, expectedAt, ...rest } = p;
-      // Closing without a statement is for inquiries and condition reports only.
-      if (p.status === "closed" && wo.type === "repair") throw new AppError(422, "close_repair", "أمر الإصلاح يُقفل بتحويله إلى بيان عميل.");
+      // Closing without a statement is for inquiries and condition reports only: a job's type is fixed once it has lines,
+      // and no job closes with parts still issued on it (they would leave the shelf on no bill).
+      if ((p.type && p.type !== wo.type) || p.status === "closed") {
+        const [l] = await tx.select({ n: sql<number>`count(*)::int`, stocked: sql<boolean>`coalesce(bool_or(${docLines.stockQtyMilli} > 0), false)` }).from(docLines).where(and(eq(docLines.workOrderId, id), isNull(docLines.archivedAt)));
+        if (p.type && p.type !== wo.type && l.n > 0) throw new AppError(422, "type_locked", "مينفعش تغيّر نوع أمر الشغل بعد ما اتضاف عليه بنود.");
+        if (p.status === "closed" && (p.type ?? wo.type) === "repair") throw new AppError(422, "close_repair", "أمر الإصلاح يُقفل بتحويله إلى بيان عميل.");
+        if (p.status === "closed" && l.stocked) throw new AppError(422, "parts_issued", "فيه قطع متصرفة على أمر الشغل. رجّعها للمخزن أو حوّله لبيان عميل الأول.");
+      }
       if ((p.status === "ready" || p.status === "closed") && p.status !== wo.status) await requireReport(tx as unknown as Db, wo);
       await tx.update(workOrders).set({ ...rest, ...(expectedAt !== undefined ? { expectedAt: expectedAt ? new Date(expectedAt) : null } : {}), updatedAt: new Date() }).where(eq(workOrders.id, id));
       if (technicianIds) await setTechnicians(tx, id, technicianIds);

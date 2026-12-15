@@ -55,3 +55,32 @@ describe("cash drawer: movements count when the cash really moves", () => {
     for (const m of moves) expect(new Date(m.movedAt).getTime()).toBeGreaterThanOrEqual(new Date(prev.closedAt).getTime());
   });
 });
+
+describe("work orders: a repair job closes only through a statement", () => {
+  it("refuses switching the type of a job that has lines, and closing any job with issued parts", async () => {
+    const part = await makeItem(t.db, { code: "S3C-1", name: "طلمبة بنزين", type: "part", pricePt: egp(900) });
+    await stockIn(t.db, part.variantId, 5, egp(500));
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    expect((await call("POST", `/work-orders/${wo.id}/lines`, t.engineerToken, { variantId: part.variantId, qtyMilli: qty(2) })).statusCode).toBe(201);
+
+    expect((await call("PATCH", `/work-orders/${wo.id}`, t.engineerToken, { type: "inquiry" })).statusCode).toBe(422);
+    expect((await call("PATCH", `/work-orders/${wo.id}`, t.engineerToken, { type: "inquiry", status: "closed" })).statusCode).toBe(422);
+    expect((await call("PATCH", `/work-orders/${wo.id}`, t.engineerToken, { status: "closed" })).statusCode).toBe(422);
+    const [row] = await t.db.select().from(workOrders).where(eq(workOrders.id, wo.id));
+    expect(row).toMatchObject({ type: "repair", status: "open" });
+
+    // An inquiry with parts issued on it cannot be closed either: the parts would leave the shelf with no bill.
+    const inq = await makeWorkOrder(t.db, t.engineerId);
+    await t.db.update(workOrders).set({ type: "inquiry" }).where(eq(workOrders.id, inq.id));
+    expect((await call("POST", `/work-orders/${inq.id}/lines`, t.engineerToken, { variantId: part.variantId, qtyMilli: qty(1) })).statusCode).toBe(201);
+    const shut = await call("PATCH", `/work-orders/${inq.id}`, t.engineerToken, { status: "closed" });
+    expect(shut.statusCode).toBe(422);
+    expect(shut.json().error.code).toBe("parts_issued");
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(2));
+
+    // Unchanged: an inquiry with no lines still closes, and a job with no lines can still change its type.
+    const empty = await makeWorkOrder(t.db, t.engineerId);
+    expect((await call("PATCH", `/work-orders/${empty.id}`, t.engineerToken, { type: "inquiry" })).statusCode).toBe(200);
+    expect((await call("PATCH", `/work-orders/${empty.id}`, t.engineerToken, { status: "closed" })).statusCode).toBe(200);
+  });
+});
