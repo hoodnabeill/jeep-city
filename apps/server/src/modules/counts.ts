@@ -12,7 +12,7 @@ import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { itemCategories, items, itemVariants, stockCountLines, stockCounts, stockLevels, stockMovements, users } from "../db/schema";
 import { AppError, notFound } from "../errors";
-import { Id, int } from "../http";
+import { Id, int, qtyIn } from "../http";
 import { level, lockLevel, mainWarehouseId, move } from "./stock";
 
 async function openCount(db: Db, id: string, lock?: "share") {
@@ -146,7 +146,7 @@ export function countRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   /** Type a quantity for a variant (replaces what was counted). */
   app.put("/stock-counts/:id/lines", { preHandler: enter }, async (req) => {
     const { id } = Id.parse(req.params);
-    const b = z.object({ variantId: z.uuid(), countedQtyMilli: int.nonnegative() }).parse(req.body);
+    const b = z.object({ variantId: z.uuid(), countedQtyMilli: qtyIn.nonnegative() }).parse(req.body);
     return setLine(db, id, b.variantId, () => b.countedQtyMilli, actorOf(req).id);
   });
 

@@ -12,7 +12,7 @@ import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { cashMovements, employees, paymentMethods, salaryPayments, staffEntries, users } from "../db/schema";
 import { AppError, notFound } from "../errors";
-import { Id, int } from "../http";
+import { Id, int, ptIn } from "../http";
 import { findEmployee, oneOf, owed } from "./employees";
 import { once } from "./repeat";
 
@@ -110,7 +110,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.post("/staff/entries", { preHandler: manage }, async (req, reply) => {
     const e = z.object({
       id: z.uuid().optional(), employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), kind: z.enum(STAFF_KINDS),
-      amountPt: int.positive(), at: z.iso.date().optional(), fromCash: z.boolean().default(false), note: z.string().trim().max(300).optional(),
+      amountPt: ptIn.positive(), at: z.iso.date().optional(), fromCash: z.boolean().default(false), note: z.string().trim().max(300).optional(),
       /** Who approved it (default: whoever records it) and how it was paid (money kinds only, default cash). */
       approvedById: z.uuid().optional(), paymentMethodId: z.string().min(1).max(40).optional(),
     }).refine(oneOf, "اختار موظف واحد.").parse(req.body);
@@ -147,7 +147,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   /** Pay one employee's month: everything but the two deductions is recomputed here from the DB. */
   app.post("/staff/salaries", { preHandler: manage }, async (req, reply) => {
     const b = z.object({
-      id: z.uuid().optional(), employeeId: z.uuid(), month: Month, advancePt: int.nonnegative().default(0), debtPt: int.nonnegative().default(0),
+      id: z.uuid().optional(), employeeId: z.uuid(), month: Month, advancePt: ptIn.nonnegative().default(0), debtPt: ptIn.nonnegative().default(0),
       paidAt: z.iso.date().optional(), fromCash: z.boolean().default(true), note: z.string().trim().max(300).optional(),
       /** The net the screen showed: a stale sheet (or an offline payment) is refused when the live net differs. */
       netPt: int.optional(),

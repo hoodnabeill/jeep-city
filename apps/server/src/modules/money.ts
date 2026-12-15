@@ -10,7 +10,7 @@ import {
   bonuses, cashMovements, cashSessions, customerLedger, docLines, employees, expenseCategories, expenses, itemVariants, items, paymentMethods, statements, stockLevels, technicians, users, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
-import { int } from "../http";
+import { int, ptIn } from "../http";
 import { findEmployee, oneOf } from "./employees";
 import { once } from "./repeat";
 
@@ -55,7 +55,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   });
 
   app.post("/cash/open", { preHandler: cash }, async (req, reply) => {
-    const { openingPt } = z.object({ openingPt: int.nonnegative() }).parse(req.body);
+    const { openingPt } = z.object({ openingPt: ptIn.nonnegative() }).parse(req.body);
     const id = uuidv7();
     await db.transaction(async (tx) => {
       await lockDrawer(tx);
@@ -68,7 +68,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   });
 
   app.post("/cash/close", { preHandler: cash }, async (req) => {
-    const p = z.object({ countedPt: int.nonnegative(), note: z.string().trim().max(500).optional() }).parse(req.body);
+    const p = z.object({ countedPt: ptIn.nonnegative(), note: z.string().trim().max(500).optional() }).parse(req.body);
     return db.transaction(async (tx) => {
       await lockDrawer(tx);
       const s = await openSession(tx);
@@ -86,7 +86,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/cash/sessions", { preHandler: cash }, async () => db.select().from(cashSessions).orderBy(desc(cashSessions.openedAt)).limit(60));
 
   app.post("/cash/movements", { preHandler: cash }, async (req, reply) => {
-    const m = z.object({ id: z.uuid().optional(), kind: z.enum(["deposit", "withdrawal"]), amountPt: int.positive(), note: z.string().trim().min(2).max(300) }).parse(req.body);
+    const m = z.object({ id: z.uuid().optional(), kind: z.enum(["deposit", "withdrawal"]), amountPt: ptIn.positive(), note: z.string().trim().min(2).max(300) }).parse(req.body);
     const actor = actorOf(req);
     const id = m.id ?? uuidv7();
     const r = await once(db, actor, cashMovements, m.id, async (tx) => {
@@ -117,9 +117,9 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   });
   app.post("/expenses", { preHandler: cash }, async (req, reply) => {
     const e = z.object({
-      id: z.uuid().optional(), categoryId: z.uuid(), amountPt: int.positive(), spentAt: z.iso.datetime().optional(), paidBy: z.string().trim().max(60).optional(), notes: z.string().max(500).optional(), fromCash: z.boolean().default(true), fileId: z.uuid().optional(),
+      id: z.uuid().optional(), categoryId: z.uuid(), amountPt: ptIn.positive(), spentAt: z.iso.datetime().optional(), paidBy: z.string().trim().max(60).optional(), notes: z.string().max(500).optional(), fromCash: z.boolean().default(true), fileId: z.uuid().optional(),
       /** Phase K outside costs: the car it was spent on, who was paid, how, and the price billed to the customer on that work order. */
-      workOrderId: z.uuid().optional(), supplier: z.string().trim().max(100).optional(), paymentMethodId: z.string().min(1).max(40).optional(), billPricePt: int.positive().optional(),
+      workOrderId: z.uuid().optional(), supplier: z.string().trim().max(100).optional(), paymentMethodId: z.string().min(1).max(40).optional(), billPricePt: ptIn.positive().optional(),
     }).parse(req.body);
     const actor = actorOf(req);
     const id = e.id ?? uuidv7();
@@ -169,7 +169,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     return { rows: rows.map((r) => ({ ...r.b, person: r.emp ?? r.user ?? r.tech })), totals: [...totals].map(([person, amountPt]) => ({ person, amountPt })) };
   });
   app.post("/bonuses", { preHandler: [auth, requirePerm("bonus.manage")] }, async (req, reply) => {
-    const b = z.object({ employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), amountPt: int.positive(), givenAt: z.iso.date().optional(), reason: z.string().trim().min(2).max(200), statementId: z.uuid().optional() })
+    const b = z.object({ employeeId: z.uuid().optional(), userId: z.uuid().optional(), technicianId: z.uuid().optional(), amountPt: ptIn.positive(), givenAt: z.iso.date().optional(), reason: z.string().trim().min(2).max(200), statementId: z.uuid().optional() })
       .refine(oneOf, "اختر موظفًا واحدًا.").parse(req.body);
     const id = uuidv7();
     const f = await findEmployee(db, b);

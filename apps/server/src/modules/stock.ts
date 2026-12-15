@@ -7,7 +7,7 @@
  * when goods arrive, the average resets to the new cost.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { can, deniedMessage, divRound, uuidv7 } from "@jc/core";
+import { can, deniedMessage, uuidv7, weightedAvg } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import { docLines, items, itemVariants, stockLevels, stockMovements, warehouses, workOrders } from "../db/schema";
@@ -43,9 +43,10 @@ export async function move(tx: Db, actor: Actor | null, m: {
   if (INBOUND_WITH_COST.includes(m.kind)) {
     if (m.unitCostPt === undefined || m.unitCostPt < 0) throw new AppError(422, "cost_required", "اكتب تكلفة الوحدة.");
     unitCostPt = m.unitCostPt;
-    avg = lvl.qtyMilli <= 0 ? m.unitCostPt : divRound(lvl.qtyMilli * lvl.avgCostPt + m.qtyMilli * m.unitCostPt, lvl.qtyMilli + m.qtyMilli);
+    avg = lvl.qtyMilli <= 0 ? m.unitCostPt : weightedAvg(lvl.qtyMilli, lvl.avgCostPt, m.qtyMilli, m.unitCostPt);
   }
   const qtyAfter = lvl.qtyMilli + m.qtyMilli;
+  if (!Number.isSafeInteger(qtyAfter)) throw new AppError(422, "qty_too_big", "رصيد الصنف في المخزن أكبر من المسموح. راجع الكمية.");
   await tx.update(stockLevels).set({ qtyMilli: qtyAfter, avgCostPt: avg })
     .where(and(eq(stockLevels.variantId, m.variantId), eq(stockLevels.warehouseId, warehouseId)));
   const id = m.id ?? uuidv7();

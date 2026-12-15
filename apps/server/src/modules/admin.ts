@@ -2,13 +2,13 @@
 import { and, desc, eq, gte, isNull, lt, lte, max, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { ACTIONS, can, uuidv7, type Action } from "@jc/core";
+import { ACTIONS, can, CATEGORIES, uuidv7, type Action } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, hashPassword, requirePerm, revokeSessions } from "../auth/auth";
 import type { Db } from "../db/client";
 import { auditLog, employees, numberSeries, paymentMethods, plateTypes, purchases, settings, statements, technicians, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
-import { Id } from "../http";
+import { bpIn, Id } from "../http";
 
 
 export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
@@ -22,6 +22,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.put("/settings/:key", { preHandler: admin }, async (req) => {
     const { key } = z.object({ key: z.string().regex(/^[a-z][a-zA-Z0-9.]{1,63}$/) }).parse(req.params);
     const { value } = z.object({ value: z.unknown() }).parse(req.body);
+    // VAT rates feed every statement's totals: a rate that is not 0–100% would break them.
+    if (key === "vat") z.looseObject({ enabled: z.boolean(), rateBp: z.partialRecord(z.enum(CATEGORIES), bpIn) }).parse(value);
     const [old] = await db.select().from(settings).where(eq(settings.key, key));
     await db.insert(settings).values({ key, value: value ?? null, updatedBy: actorOf(req).id })
       .onConflictDoUpdate({ target: settings.key, set: { value: value ?? null, updatedAt: new Date(), updatedBy: actorOf(req).id } });

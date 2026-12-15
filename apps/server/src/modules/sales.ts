@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, deniedMessage, divRound, searchKey, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits } from "@jc/core";
+import { amountInWords, cairoDay, can, deniedMessage, lineValuePt, mulDivRound, searchKey, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -15,7 +15,7 @@ import { nextNumber } from "./numbering";
 import { hiddenStatements } from "./prices";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { lineCategory, move } from "./stock";
-import { int } from "../http";
+import { int, ptIn, qtyIn } from "../http";
 
 
 export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
@@ -51,8 +51,8 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
    * on the hidden «عميل كاونتر». A counter buyer pays in full, never آجل. A typed line «بند حر» needs labor.free, as on work orders.
    */
   const COUNTER_NAME = "عميل كاونتر";
-  const CatalogLine = z.object({ variantId: z.uuid(), qtyMilli: int.positive() });
-  const FreeLine = z.object({ name: z.string().trim().min(2, "اكتب اسم البند.").max(80), category: z.enum(["service", "part", "labor"]), qtyMilli: int.positive(), unitPricePt: int.nonnegative() });
+  const CatalogLine = z.object({ variantId: z.uuid(), qtyMilli: qtyIn.positive() });
+  const FreeLine = z.object({ name: z.string().trim().min(2, "اكتب اسم البند.").max(80), category: z.enum(["service", "part", "labor"]), qtyMilli: qtyIn.positive(), unitPricePt: ptIn.nonnegative() });
   const DirectSale = z.object({
     id: z.uuid(),
     customerId: z.uuid().optional(),
@@ -162,7 +162,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   const Return = z.object({
     id: z.uuid(),
     statementId: z.uuid(),
-    lines: z.array(z.object({ lineId: z.uuid(), qtyMilli: int.positive() })).min(1).max(50),
+    lines: z.array(z.object({ lineId: z.uuid(), qtyMilli: qtyIn.positive() })).min(1).max(50),
     refundMethodId: z.string(),
     reason: z.string().trim().min(3, "اكتب سبب المرتجع.").max(300),
   });
@@ -183,9 +183,9 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         if (!line) throw notFound("بند البيان");
         const [{ done }] = await tx.select({ done: sql<string>`coalesce(sum(${salesReturnLines.qtyMilli}), 0)` }).from(salesReturnLines).where(eq(salesReturnLines.lineId, line.id));
         if (rl.qtyMilli > line.qtyMilli - Number(done)) throw new AppError(422, "over_return", `الكمية المرتجعة من «${line.name}» أكبر من المباع.`);
-        const gross = divRound(rl.qtyMilli * line.unitPricePt, 1000);
+        const gross = lineValuePt(rl.qtyMilli, line.unitPricePt);
         const g = totals.gross[line.category] ?? 0, dsc = totals.discount[line.category] ?? 0;
-        const value = g ? gross - divRound(gross * dsc, g) : gross;
+        const value = g ? gross - mulDivRound(gross, dsc, g) : gross;
         total += value;
         out.push({ lineId: line.id, variantId: line.variantId, qtyMilli: rl.qtyMilli, valuePt: value });
         if (line.stockQtyMilli && line.variantId) await move(tx, actor, { variantId: line.variantId, qtyMilli: rl.qtyMilli, kind: "sales_return", refType: "sales_return", refId: r.id, reason: r.reason });

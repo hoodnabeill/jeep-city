@@ -17,7 +17,7 @@ import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { statementHidden } from "./prices";
 import { guardOverIssue, issueToWorkOrder, lockLevel, mainWarehouseId, move } from "./stock";
-import { Id, int, opt } from "../http";
+import { Id, int, opt, ptIn, qtyIn } from "../http";
 import { once } from "./repeat";
 import { requireReport } from "./condition";
 
@@ -29,7 +29,7 @@ const Header = z.object({
   faultType: opt(80), repairType: opt(80), booking: z.enum(["booked", "walk_in"]).nullable().optional(), insuranceCompany: opt(80),
   complaint: opt(2000), engineerNotes: opt(2000), customerNotes: opt(2000), internalNotes: opt(2000),
   fuelLevel: z.number().int().min(1).max(4).nullable().optional(), belongings: z.array(z.string().max(40)).max(20).optional(),
-  estimatePt: int.nonnegative().nullable().optional(), technicianIds: z.array(z.uuid()).max(10).optional(),
+  estimatePt: ptIn.nonnegative().nullable().optional(), technicianIds: z.array(z.uuid()).max(10).optional(),
   receptionUserId: z.uuid().optional(),
 });
 /** A car never reads more than this; more than ODO_JUMP since the last visit is almost always a typo, so it asks first. */
@@ -234,13 +234,13 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
   const LineIn = z.object({
     id: z.uuid().optional(),
     variantId: z.uuid().optional(),
-    qtyMilli: int.positive(),
+    qtyMilli: qtyIn.positive(),
     reason: z.string().max(300).optional(),
     technicianId: z.uuid().optional(),
     // free line (no catalog item): Admin only, because it sets a price; a labor line also with labor.free
     category: z.enum(["labor", "part", "oil", "material", "paint", "service"]).optional(),
     name: z.string().trim().min(2).max(120).optional(),
-    unitPricePt: int.nonnegative().optional(),
+    unitPricePt: ptIn.nonnegative().optional(),
     /** «قطعة العميل»: the customer brought the part (name and quantity only); price 0, no item, no stock */
     customerSupplied: z.boolean().optional(),
   });
@@ -272,7 +272,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
 
   app.patch("/work-orders/:id/lines/:lineId", { preHandler: edit }, async (req) => {
     const { id, lineId } = LineParams.parse(req.params);
-    const p = z.object({ qtyMilli: int.positive().optional(), technicianId: z.uuid().nullable().optional(), finishedAt: z.iso.datetime().nullable().optional(), unitPricePt: int.nonnegative().optional(), reason: z.string().max(300).optional() }).parse(req.body);
+    const p = z.object({ qtyMilli: qtyIn.positive().optional(), technicianId: z.uuid().nullable().optional(), finishedAt: z.iso.datetime().nullable().optional(), unitPricePt: ptIn.nonnegative().optional(), reason: z.string().max(300).optional() }).parse(req.body);
     const actor = actorOf(req);
     if (p.unitPricePt !== undefined && !can(actor, "item.manage")) throw new AppError(403, "forbidden", "تغيير السعر من صلاحية الإدارة.");
     await db.transaction(async (tx) => {
@@ -341,7 +341,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
 
   app.post("/work-orders/:id/approvals", { preHandler: [auth, requirePerm("estimate.approve")] }, async (req, reply) => {
     const { id } = Id.parse(req.params);
-    const a = z.object({ newPt: int.positive(), approvedByName: z.string().trim().min(2).max(80), method: z.enum(["phone", "whatsapp", "in_person"]), note: z.string().max(300).optional() }).parse(req.body);
+    const a = z.object({ newPt: ptIn.positive(), approvedByName: z.string().trim().min(2).max(80), method: z.enum(["phone", "whatsapp", "in_person"]), note: z.string().max(300).optional() }).parse(req.body);
     const actor = actorOf(req);
     const res = await db.transaction(async (tx) => {
       const wo = await lockOpen(tx, id);

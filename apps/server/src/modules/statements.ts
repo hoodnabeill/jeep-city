@@ -5,7 +5,7 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, uuidv7, type Category, type Discount } from "@jc/core";
+import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, LIMIT_MSG, totalsInRange, uuidv7, type Category, type Discount } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import {
@@ -17,17 +17,17 @@ import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { lineCategory, move } from "./stock";
 import { repeatOf } from "./repeat";
-import { int } from "../http";
+import { bpIn, int, ptIn, qtyIn } from "../http";
 import { requireReport } from "./condition";
 import { askPaymentConfirm, checkReceiver, confirmationsFor, stopPaymentConfirms } from "./confirm";
 
 const DiscountIn = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("amount"), valuePt: int.nonnegative() }),
-  z.object({ mode: z.literal("percent"), valueBp: int.min(0).max(10_000) }),
+  z.object({ mode: z.literal("amount"), valuePt: ptIn.nonnegative() }),
+  z.object({ mode: z.literal("percent"), valueBp: bpIn }),
 ]);
 const DiscountsIn = z.partialRecord(z.enum(CATEGORIES), DiscountIn);
 export const PaymentIn = z.object({
-  methodId: z.string().min(1), amountPt: int.positive(), reference: z.string().trim().max(64).optional(),
+  methodId: z.string().min(1), amountPt: ptIn.positive(), reference: z.string().trim().max(64).optional(),
   /** InstaPay to a staff member: who received it (they are asked to confirm). */
   receiverId: z.uuid().optional(),
 });
@@ -44,8 +44,8 @@ export const FinalizeIn = z.object({
 const LineEdit = z.object({
   id: z.uuid().optional(),
   variantId: z.uuid().optional(),
-  qtyMilli: int.positive().optional(),
-  unitPricePt: int.nonnegative().optional(),
+  qtyMilli: qtyIn.positive().optional(),
+  unitPricePt: ptIn.nonnegative().optional(),
   remove: z.boolean().optional(),
 });
 export const EditIn = z.object({
@@ -67,6 +67,7 @@ export async function totalsFor(tx: Db, statementLines: { category: Category; qt
   }
   const vat = await getSetting<{ enabled: boolean; rateBp: Partial<Record<Category, number>> }>(tx, "vat");
   const totals = computeTotals({ lines: statementLines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined, taxExempt });
+  if (!totalsInRange(totals)) throw new AppError(422, "total_too_big", LIMIT_MSG.statementTotal);
   // A discount bigger than its own section is a typo (an extra zero), never a real discount.
   for (const c of Object.keys(discounts) as Category[]) {
     const d = discounts[c];

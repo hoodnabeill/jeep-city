@@ -15,14 +15,14 @@ import { customerBalancePt } from "./ledger";
 import { hiddenStatements } from "./prices";
 import { once } from "./repeat";
 import { getSetting } from "./settings";
-import { Id, opt } from "../http";
+import { Id, opt, ptIn } from "../http";
 
 const CustomerIn = z.object({
   id: z.uuid().optional(),
   name: z.string().trim().min(2, "اكتب اسم العميل.").max(120),
   mobile: opt(30), officePhone: opt(30), homePhone: opt(30), whatsapp: opt(30),
   governorate: opt(40), address: opt(200), occupation: opt(60), notes: opt(1000), internalNotes: opt(1000),
-  openingBalancePt: z.number().int().safe().optional(),
+  openingBalancePt: ptIn.optional(),
   /** The person saw "this mobile belongs to X" and still wants a separate customer. */
   allowDuplicate: z.boolean().optional(),
 });
@@ -319,7 +319,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
 
   app.post("/customers/:id/payments", { preHandler: [auth, requirePerm("payment.collectDebt")] }, async (req, reply) => {
     const { id } = Id.parse(req.params);
-    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: z.number().int().positive(), reference: z.string().trim().max(64).optional(), receiverId: z.uuid().optional() }).parse(req.body);
+    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: ptIn.positive(), reference: z.string().trim().max(64).optional(), receiverId: z.uuid().optional() }).parse(req.body);
     const actor = actorOf(req);
     const r = await once(db, actor, payments, p.id, async (tx) => {
       const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, p.methodId));

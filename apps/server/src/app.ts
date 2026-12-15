@@ -8,7 +8,8 @@ import { sql } from "drizzle-orm";
 import { authRoutes } from "./auth/auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
-import { errorHandler } from "./errors";
+import { AppError, errorHandler } from "./errors";
+import { hasNul } from "./http";
 import { routes } from "./routes";
 import { activityLog } from "./activity";
 import { PHONE_KEYS, seesPhones } from "@jc/core";
@@ -53,6 +54,9 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } =
   // @fastify/cors 11 allows only GET/HEAD/POST by default: the apps' PATCH/PUT/DELETE were refused and looked like "no connection".
   await app.register(cors, { origin: APP_ORIGINS, methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], allowedHeaders: ["authorization", "content-type", "x-device-id", "x-client"], maxAge: 86400 });
   app.setErrorHandler(errorHandler);
+  app.addHook("preValidation", async (req) => {
+    if (hasNul(req.body) || hasNul(req.query) || hasNul(req.params)) throw new AppError(422, "bad_text", "في حرف مخفي غير مسموح في الكلام المكتوب. امسح الخانة واكتبها تاني.");
+  });
   /** Health check for Docker and the README: database reachable, age of the last good backup. A database that does not
    * answer within 2 s counts as down, so the check says 503 instead of hanging. */
   app.get("/health", async (_req, reply) => {

@@ -2,13 +2,13 @@
 import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { BP, divRound, uuidv7 } from "@jc/core";
+import { BP, percentOf, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { cashMovements, partners, partnerWithdrawals } from "../db/schema";
 import { AppError, notFound } from "../errors";
-import { int } from "../http";
+import { int, ptIn } from "../http";
 import { profitSummary } from "./reports";
 
 const Month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "الشهر بالشكل 2026-11.");
@@ -44,7 +44,7 @@ export function partnerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHook
 
   app.post("/partners/withdrawals", { preHandler: manage }, async (req, reply) => {
     const w = z.object({
-      partnerId: z.uuid(), amountPt: int.refine((n) => n !== 0, "اكتب المبلغ."), takenAt: z.iso.date().optional(),
+      partnerId: z.uuid(), amountPt: ptIn.refine((n) => n !== 0, "اكتب المبلغ."), takenAt: z.iso.date().optional(),
       fromCash: z.boolean().default(true), note: z.string().trim().max(300).optional(),
     }).parse(req.body);
     const actor = actorOf(req);
@@ -80,8 +80,8 @@ export function partnerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHook
         const t = taken.find((x) => x.partnerId === p.id);
         const monthTakenPt = Number(t?.monthPt ?? 0), allTakenPt = Number(t?.allPt ?? 0);
         // shortcut: the running balance applies today's shares to all past profit; fine while shares never change, revisit if they do.
-        const earnedPt = divRound(total.profitPt * p.shareBp, BP);
-        return { id: p.id, name: p.name, shareBp: p.shareBp, sharePt: divRound(profit.profitPt * p.shareBp, BP), monthTakenPt, earnedPt, allTakenPt, balancePt: earnedPt - allTakenPt };
+        const earnedPt = percentOf(total.profitPt, p.shareBp);
+        return { id: p.id, name: p.name, shareBp: p.shareBp, sharePt: percentOf(profit.profitPt, p.shareBp), monthTakenPt, earnedPt, allTakenPt, balancePt: earnedPt - allTakenPt };
       }),
       withdrawals: withdrawals.map((r) => ({ ...r.w, partner: r.name })),
     };

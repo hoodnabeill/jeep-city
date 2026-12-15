@@ -12,7 +12,7 @@ import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { employees, technicians, users } from "../db/schema";
 import { AppError, notFound } from "../errors";
-import { Id, int, opt } from "../http";
+import { Id, int, opt, ptIn } from "../http";
 
 /** What one staff entry adds to «عليه». Each kind is named: expense and deduction are 0. */
 export const owed = (a: string) => sql.raw(`case ${a}.kind when 'advance' then ${a}.amount_pt when 'debt' then ${a}.amount_pt when 'repayment' then -${a}.amount_pt else 0 end`);
@@ -49,7 +49,7 @@ const FILE = sql`
 
 const Fields = z.object({
   name: z.string().trim().min(2).max(80), job: opt(40), phone: opt(30), hireDate: z.iso.date().nullable().optional(),
-  baseSalaryPt: int.nonnegative(), notes: opt(500), userId: z.uuid().nullable().optional(), technicianId: z.uuid().nullable().optional(),
+  baseSalaryPt: ptIn.nonnegative(), notes: opt(500), userId: z.uuid().nullable().optional(), technicianId: z.uuid().nullable().optional(),
   /**
    * Works on cars (shows on the work-order pickers): true makes and links a technician when the file has none, or switches
    * the linked one back on; false switches it off and keeps the link, so old work orders keep his name.
@@ -100,7 +100,7 @@ export function employeeRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
   });
 
   app.post("/employees", { preHandler: manage }, async (req, reply) => {
-    const b = Fields.extend({ baseSalaryPt: int.nonnegative().default(0) }).parse(req.body);
+    const b = Fields.extend({ baseSalaryPt: ptIn.nonnegative().default(0) }).parse(req.body);
     const actor = actorOf(req);
     const id = await db.transaction(async (tx) => {
       const values = { name: b.name, job: b.job ?? null, phone: b.phone ?? null, hireDate: b.hireDate ?? null, baseSalaryPt: b.baseSalaryPt, notes: b.notes ?? null, userId: b.userId ?? null };

@@ -2,7 +2,7 @@
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { can, deniedMessage, egyptMobile, lineValuePt, searchKey, uuidv7 } from "@jc/core";
+import { can, deniedMessage, egyptMobile, LIMIT_MSG, lineValuePt, searchKey, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -12,9 +12,9 @@ import { nextNumber } from "./numbering";
 import { move } from "./stock";
 import { supplierBalancePt } from "./ledger";
 import { once } from "./repeat";
-import { Id, int, opt } from "../http";
+import { Id, int, opt, ptIn, qtyIn } from "../http";
 
-const SupplierIn = z.object({ id: z.uuid().optional(), name: z.string().trim().min(2).max(120), contact: opt(80), phone: opt(30), whatsapp: opt(30), address: opt(200), notes: opt(1000), openingBalancePt: int.optional(), paymentMethodId: z.string().max(40).nullable().optional(), paymentDetails: opt(300) });
+const SupplierIn = z.object({ id: z.uuid().optional(), name: z.string().trim().min(2).max(120), contact: opt(80), phone: opt(30), whatsapp: opt(30), address: opt(200), notes: opt(1000), openingBalancePt: ptIn.optional(), paymentMethodId: z.string().max(40).nullable().optional(), paymentDetails: opt(300) });
 
 /** The usual method of a supplier: an active real (non-credit) payment method, or none. */
 async function checkUsualMethod(tx: Db, methodId: string | null | undefined) {
@@ -110,7 +110,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
 
   app.post("/suppliers/:id/payments", { preHandler: [auth, requirePerm("supplier.manage"), requirePerm("cash.manage")] }, async (req, reply) => {
     const { id } = Id.parse(req.params);
-    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: int.positive(), reference: z.string().trim().max(64).optional(), paidAt: z.iso.date().optional(), note: z.string().trim().max(300).optional(), fromCash: z.boolean().optional() }).parse(req.body);
+    const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: ptIn.positive(), reference: z.string().trim().max(64).optional(), paidAt: z.iso.date().optional(), note: z.string().trim().max(300).optional(), fromCash: z.boolean().optional() }).parse(req.body);
     const actor = actorOf(req);
     const r = await once(db, actor, supplierLedger, p.id, async (tx) => {
       const [s] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, id));
@@ -131,11 +131,11 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     purchaseDate: z.iso.date(),
     supplierRef: z.string().trim().max(40).optional(),
     payment: z.enum(["paid", "credit", "partial"]),
-    paidPt: int.positive().optional(),
+    paidPt: ptIn.positive().optional(),
     paidMethodId: z.string().default("cash"),
     paidReference: z.string().trim().max(64).optional(),
     fromCash: z.boolean().optional(),
-    lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: int.positive(), unitCostPt: int.nonnegative() })).min(1).max(200),
+    lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: qtyIn.positive(), unitCostPt: ptIn.nonnegative() })).min(1).max(200),
   });
   app.post("/purchases", { preHandler: manage }, async (req, reply) => {
     const p = PurchaseIn.parse(req.body);
@@ -145,6 +145,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
       if (!s) throw notFound("المورد");
       const number = await nextNumber(tx, "purchase");
       const total = p.lines.reduce((a, l) => a + lineValuePt(l.qtyMilli, l.unitCostPt), 0);
+      if (!Number.isSafeInteger(total)) throw new AppError(422, "total_too_big", LIMIT_MSG.invoiceTotal);
       if (p.payment === "partial" && (p.paidPt === undefined || p.paidPt < 1 || p.paidPt > total - 1)) throw new AppError(422, "bad_paid", "المبلغ المدفوع لازم يكون أكبر من صفر وأقل من إجمالي الفاتورة.");
       const paidPt = p.payment === "paid" ? total : p.payment === "partial" ? p.paidPt! : 0;
       await tx.insert(purchases).values({ id: p.id, number, kind: "invoice", supplierId: p.supplierId, purchaseDate: p.purchaseDate, payment: p.payment, totalPt: total, paidPt, supplierRef: p.supplierRef ?? null, createdBy: actor.id });
@@ -163,8 +164,8 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
 
   /** An invoice from before the system: money only (no lines, no stock). It can come already part-paid. */
   const OldIn = z.object({
-    id: z.uuid(), supplierRef: z.string().trim().max(40).optional(), invoiceDate: z.iso.date(), dueDate: z.iso.date().optional(), amountPt: int.positive(),
-    note: z.string().trim().max(300).optional(), paidPt: int.nonnegative().optional(), methodId: z.string().default("cash"), reference: z.string().trim().max(64).optional(), fromCash: z.boolean().optional(),
+    id: z.uuid(), supplierRef: z.string().trim().max(40).optional(), invoiceDate: z.iso.date(), dueDate: z.iso.date().optional(), amountPt: ptIn.positive(),
+    note: z.string().trim().max(300).optional(), paidPt: ptIn.nonnegative().optional(), methodId: z.string().default("cash"), reference: z.string().trim().max(64).optional(), fromCash: z.boolean().optional(),
   });
   app.post("/suppliers/:id/old-invoices", { preHandler: manage }, async (req, reply) => {
     const { id: supplierId } = Id.parse(req.params);
@@ -188,7 +189,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
   });
 
   /** Edit an old invoice. The ledger is append-only: a changed amount adds one `old_invoice_fix` row (new - old). */
-  const OldPatch = z.object({ supplierRef: z.string().trim().max(40).optional(), invoiceDate: z.iso.date().optional(), dueDate: z.iso.date().nullable().optional(), note: z.string().trim().max(300).nullable().optional(), amountPt: int.positive().optional() });
+  const OldPatch = z.object({ supplierRef: z.string().trim().max(40).optional(), invoiceDate: z.iso.date().optional(), dueDate: z.iso.date().nullable().optional(), note: z.string().trim().max(300).nullable().optional(), amountPt: ptIn.positive().optional() });
   app.patch("/suppliers/:id/old-invoices/:pid", { preHandler: manage }, async (req) => {
     const { id: supplierId, pid } = z.object({ id: z.uuid(), pid: z.uuid() }).parse(req.params);
     const o = OldPatch.parse(req.body);
@@ -211,7 +212,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
   /** Purchase return: stock out at the current average; the supplier owes us (or refunds cash). */
   const ReturnIn = z.object({
     id: z.uuid(), supplierId: z.uuid(), purchaseDate: z.iso.date(), refund: z.enum(["credit", "cash"]), reason: z.string().trim().min(3).max(300),
-    lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: int.positive(), unitCostPt: int.nonnegative() })).min(1).max(200),
+    lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: qtyIn.positive(), unitCostPt: ptIn.nonnegative() })).min(1).max(200),
   });
   app.post("/purchase-returns", { preHandler: manage }, async (req, reply) => {
     const r = ReturnIn.parse(req.body);
@@ -219,6 +220,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
     const res = await once(db, actor, purchases, r.id, async (tx) => {
       const number = await nextNumber(tx, "purchase_return");
       const total = r.lines.reduce((a, l) => a + lineValuePt(l.qtyMilli, l.unitCostPt), 0);
+      if (!Number.isSafeInteger(total)) throw new AppError(422, "total_too_big", LIMIT_MSG.invoiceTotal);
       await tx.insert(purchases).values({ id: r.id, number, kind: "return", supplierId: r.supplierId, purchaseDate: r.purchaseDate, payment: r.refund === "cash" ? "paid" : "credit", totalPt: total, supplierRef: r.reason, createdBy: actor.id });
       for (const l of r.lines) {
         const [lvl] = await tx.select().from(stockLevels).where(eq(stockLevels.variantId, l.variantId));

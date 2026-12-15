@@ -10,21 +10,21 @@ import { docLines, itemCategories, items, itemVariants, packageLines, payments, 
 import { AppError, notFound } from "../errors";
 import { move } from "./stock";
 import { once } from "./repeat";
-import { Id, int } from "../http";
+import { Id, int, ptIn, qtyIn } from "../http";
 
 const VariantIn = z.object({
   id: z.uuid().optional(),
   grade: z.enum(["original", "copy", "used"]).nullable().default(null),
-  sellPricePt: int.nonnegative(),
+  sellPricePt: ptIn.nonnegative(),
   barcode: z.string().trim().max(64).nullable().optional(),
-  minQtyMilli: int.nonnegative().default(0),
+  minQtyMilli: qtyIn.nonnegative().default(0),
   active: z.boolean().default(true),
   /** opening stock when the variant is created (import / first setup) */
-  openingQtyMilli: int.nonnegative().optional(),
-  openingCostPt: int.nonnegative().optional(),
+  openingQtyMilli: qtyIn.nonnegative().optional(),
+  openingCostPt: ptIn.nonnegative().optional(),
 });
 /** On PATCH an omitted variant field means "keep it"; the creation defaults would silently reset grade, minimum and active. */
-const VariantPatch = VariantIn.extend({ grade: VariantIn.shape.grade.removeDefault().optional(), minQtyMilli: int.nonnegative().optional(), active: z.boolean().optional() });
+const VariantPatch = VariantIn.extend({ grade: VariantIn.shape.grade.removeDefault().optional(), minQtyMilli: qtyIn.nonnegative().optional(), active: z.boolean().optional() });
 const ItemIn = z.object({
   id: z.uuid().optional(),
   /** optional on create: the next free N-<n> is generated */
@@ -214,7 +214,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     return pks.map((p) => ({ ...p, lines: lines.filter((l) => l.packageId === p.id) }));
   });
   app.post("/packages", { preHandler: manage }, async (req, reply) => {
-    const p = z.object({ name: z.string().trim().min(2).max(80), lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: int.positive() })).min(1).max(20) }).parse(req.body);
+    const p = z.object({ name: z.string().trim().min(2).max(80), lines: z.array(z.object({ variantId: z.uuid(), qtyMilli: qtyIn.positive() })).min(1).max(20) }).parse(req.body);
     const id = uuidv7();
     await db.transaction(async (tx) => {
       await tx.insert(servicePackages).values({ id, name: p.name, createdBy: actorOf(req).id });

@@ -10,6 +10,7 @@ import { can, seesBillPrice, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
 import { audit } from "../audit";
+import { ptIn } from "../http";
 import type { Db } from "../db/client";
 import { conditionItems, conditionReports, docLines, users, workOrders } from "../db/schema";
 import { getSetting } from "./settings";
@@ -22,7 +23,7 @@ const Item = z.object({
   status: z.enum(["unchecked", "good", "watch", "urgent"]),
   note: z.string().trim().max(300).nullable().optional(),
   recommendedText: z.string().trim().max(200).nullable().optional(),
-  recommendedPricePt: z.number().int().nonnegative().safe().nullable().optional(),
+  recommendedPricePt: ptIn.nonnegative().nullable().optional(),
   photoId: z.uuid().nullable().optional(),
 });
 
