@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, deniedMessage, lineValuePt, mulDivRound, searchKey, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits } from "@jc/core";
+import { amountInWords, cairoDay, can, deniedMessage, returnValuePt, searchKey, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -157,7 +157,8 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
 
   /**
    * Sales return (Admin). Value per line = qty × unit price, less the line's share of its category discount
-   * (proportional, D-59, to confirm with Aslam). Parts go back to stock; refund in cash or as customer credit.
+   * (proportional, D-59, to confirm with Aslam), plus its share of the tax paid. Parts go back to stock; refund in cash or as customer credit.
+   * The line keeps its quantity: what was returned is counted from the return lines (cancel, edit and reopen leave it alone).
    */
   const Return = z.object({
     id: z.uuid(),
@@ -175,20 +176,22 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       if (st.status === "cancelled") throw new AppError(409, "cancelled", "البيان ملغي. لا يمكن عمل مرتجع منه.");
       const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, r.refundMethodId));
       if (!m || !m.active) throw new AppError(422, "bad_method", "اختر طريقة رد المبلغ.");
-      const totals = st.totals as { gross: Record<string, number>; discount: Record<string, number> };
+      const totals = (st.totals ?? {}) as Partial<Totals>;
       let total = 0;
       const out: { lineId: string; variantId: string | null; qtyMilli: number; valuePt: number }[] = [];
       for (const rl of r.lines) {
         const [line] = await tx.select().from(docLines).where(and(eq(docLines.id, rl.lineId), eq(docLines.statementId, st.id), isNull(docLines.archivedAt)));
         if (!line) throw notFound("بند البيان");
-        const [{ done }] = await tx.select({ done: sql<string>`coalesce(sum(${salesReturnLines.qtyMilli}), 0)` }).from(salesReturnLines).where(eq(salesReturnLines.lineId, line.id));
-        if (rl.qtyMilli > line.qtyMilli - Number(done)) throw new AppError(422, "over_return", `الكمية المرتجعة من «${line.name}» أكبر من المباع.`);
-        const gross = lineValuePt(rl.qtyMilli, line.unitPricePt);
-        const g = totals.gross[line.category] ?? 0, dsc = totals.discount[line.category] ?? 0;
-        const value = g ? gross - mulDivRound(gross, dsc, g) : gross;
+        const [{ saved }] = await tx.select({ saved: sql<string>`coalesce(sum(${salesReturnLines.qtyMilli}), 0)` }).from(salesReturnLines).where(eq(salesReturnLines.lineId, line.id));
+        // The same line twice in one return counts as one.
+        const done = Number(saved) + out.filter((o) => o.lineId === line.id).reduce((a, o) => a + o.qtyMilli, 0);
+        if (rl.qtyMilli > line.qtyMilli - done) throw new AppError(422, "over_return", `الكمية المرتجعة من «${line.name}» أكبر من المباع.`);
+        const value = returnValuePt(totals, line, done, rl.qtyMilli);
         total += value;
         out.push({ lineId: line.id, variantId: line.variantId, qtyMilli: rl.qtyMilli, valuePt: value });
-        if (line.stockQtyMilli && line.variantId) await move(tx, actor, { variantId: line.variantId, qtyMilli: rl.qtyMilli, kind: "sales_return", refType: "sales_return", refId: r.id, reason: r.reason });
+        // Only what is still out for the line comes back to the shelf.
+        const back = line.stockQtyMilli && line.variantId ? Math.min(rl.qtyMilli, line.stockQtyMilli - done) : 0;
+        if (back > 0) await move(tx, actor, { variantId: line.variantId!, qtyMilli: back, kind: "sales_return", refType: "sales_return", refId: r.id, reason: r.reason });
       }
       const number = await nextNumber(tx, "sales_return");
       await tx.insert(salesReturns).values({ id: r.id, number, statementId: st.id, customerId: st.customerId, totalPt: total, refundMethodId: m.id, reason: r.reason, createdBy: actor.id });

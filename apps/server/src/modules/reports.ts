@@ -33,6 +33,8 @@ const finalIn = (from: string, to: string) => sql`s.status = 'final' and s.state
 /**
  * Net profit for a date range, on new-system statements only (Byte statements carry no cost, D-80):
  * sales without VAT - cost of parts sold - expenses (staff expenses included) - technician bonuses - (sales returns - cost of the returned stock).
+ * A cancelled statement drops out whole: its sales, its parts cost and its returns.
+ * Returns count without the VAT given back with them, as sales count without VAT.
  */
 export async function profitSummary(db: Db, from: string, to: string) {
   const [p] = await rows(db, sql`select
@@ -47,10 +49,13 @@ export async function profitSummary(db: Db, from: string, to: string) {
         + (select coalesce(sum(se.amount_pt), 0) from staff_entries se where se.kind = 'expense' and ${day(sql`se.at`)} between ${from}::date and ${to}::date)
         + (select coalesce(sum(sp.base_pt - sp.deduction_pt), 0) from salary_payments sp where ${day(sql`sp.paid_at`)} between ${from}::date and ${to}::date) as "expensesPt",
       (select coalesce(sum(b.amount_pt), 0) from bonuses b where ${day(sql`b.given_at`)} between ${from}::date and ${to}::date) as "bonusesPt",
-      (select coalesce(sum(r.total_pt), 0) from sales_returns r join statements s3 on s3.id = r.statement_id
-         where s3.kind <> 'byte' and ${day(sql`r.created_at`)} between ${from}::date and ${to}::date) as "returnsPt",
+      (select coalesce(sum(case when k.n + k.tx > 0 then round(rl.value_pt::numeric * k.n / (k.n + k.tx)) else rl.value_pt end), 0)
+         from sales_return_lines rl join sales_returns r on r.id = rl.return_id join doc_lines l on l.id = rl.line_id join statements s3 on s3.id = r.statement_id
+         cross join lateral (select coalesce((s3.totals->'net'->>l.category::text)::bigint, 0) as n, coalesce((s3.totals->'tax'->>l.category::text)::bigint, 0) as tx) k
+         where s3.status = 'final' and s3.kind <> 'byte' and ${day(sql`r.created_at`)} between ${from}::date and ${to}::date) as "returnsPt",
       (select coalesce(sum(m.qty_milli * m.unit_cost_pt / 1000), 0) from stock_movements m
-         where m.kind = 'sales_return' and ${day(sql`m.created_at`)} between ${from}::date and ${to}::date) as "returnedCostPt"
+         join sales_returns r on m.ref_type = 'sales_return' and r.id = m.ref_id join statements s3 on s3.id = r.statement_id
+         where m.kind = 'sales_return' and s3.status = 'final' and s3.kind <> 'byte' and ${day(sql`m.created_at`)} between ${from}::date and ${to}::date) as "returnedCostPt"
     from statements s where ${finalIn(from, to)}`);
   const x = Object.fromEntries(Object.entries(p).map(([k, v]) => [k, Number(v)])) as Record<string, number>;
   x.profitPt = x.newSalesPt - x.taxPt - x.cogsPt - x.expensesPt - x.bonusesPt - (x.returnsPt - x.returnedCostPt);

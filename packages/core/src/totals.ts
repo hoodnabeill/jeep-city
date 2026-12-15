@@ -18,7 +18,7 @@
  * A line's category comes from its item type unless the line overrides it (D-08: the real statement
  * entered engine oil and materials as parts lines).
  */
-import { mulDivRoundBig } from "./money";
+import { lineValuePt, mulDivRound, mulDivRoundBig } from "./money";
 
 export const CATEGORIES = ["labor", "part", "oil", "material", "paint", "service"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -29,7 +29,7 @@ export type TotalsInput = {
   lines: TotalsLine[];
   discounts?: Partial<Record<Category, Discount>>;
   /** VAT rate per category in basis points; omitted or 0 = no tax (the default, D-11). */
-  vatBp?: Partial<Record<Category, number>>;
+  vatBp?: VatRates;
   taxExempt?: boolean;
 };
 type PerCat = Record<Category, number>;
@@ -50,7 +50,10 @@ export type Totals = {
   statementGrossPt: number;  // إجمالي بيان
   taxPt: number;
   amountDuePt: number;       // أجمالي المطلوب
+  /** The VAT rates the statement was saved with (null = no VAT); the server adds it so an edit keeps them. */
+  vatBp?: VatRates | null;
 };
+export type VatRates = Partial<Record<Category, number>>;
 
 const zero = (): PerCat => ({ labor: 0, part: 0, oil: 0, material: 0, paint: 0, service: 0 });
 
@@ -116,7 +119,36 @@ export function computeTotals(input: TotalsInput): Totals {
 /** Every number of the totals is exact (≤ 2^53). A document whose totals are not is refused with LIMIT_MSG.statementTotal. */
 export function totalsInRange(t: Totals): boolean {
   for (const v of Object.values(t)) {
+    if (v == null) continue; // vatBp: null = saved without VAT
     if (typeof v === "number" ? !Number.isSafeInteger(v) : !Object.values(v).every(Number.isSafeInteger)) return false;
   }
   return true;
+}
+
+/**
+ * The VAT rates to recompute a saved statement with: the ones it was saved with. An older statement saved before the
+ * rates were kept had no VAT if it shows no tax; otherwise undefined = not known, use the current setting.
+ */
+export function savedVatBp(totals: Partial<Pick<Totals, "vatBp" | "taxPt">> | null | undefined): VatRates | null | undefined {
+  if (totals && "vatBp" in totals) return totals.vatBp ?? null;
+  return totals?.taxPt ? undefined : null;
+}
+
+/**
+ * Value of a sales return (مرتجع) from one saved line: qty × price, less the line's share of its category discount
+ * (proportional, D-59), plus its share of the category tax. Counted on the running quantity returned from the line
+ * (`doneMilli` already returned), so returning a line bit by bit adds up to returning it at once.
+ */
+export function returnValuePt(
+  totals: { gross?: Partial<PerCat>; discount?: Partial<PerCat>; net?: Partial<PerCat>; tax?: Partial<PerCat> },
+  line: { category: Category; unitPricePt: number }, doneMilli: number, qtyMilli: number,
+): number {
+  const c = line.category;
+  const g = totals.gross?.[c] ?? 0, d = totals.discount?.[c] ?? 0, n = totals.net?.[c] ?? g - d, tax = totals.tax?.[c] ?? 0;
+  const upTo = (q: number) => {
+    const gross = lineValuePt(q, line.unitPricePt);
+    const net = g > 0 ? gross - mulDivRound(gross, d, g) : gross;
+    return net + (n > 0 && tax ? mulDivRound(net, tax, n) : 0);
+  };
+  return upTo(doneMilli + qtyMilli) - upTo(doneMilli);
 }

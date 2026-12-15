@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, XCircle } from "lucide-react";
 import { Badge, Button, DL, Dialog, Field, IconButton, Input, Menu, Money, Panel, Segmented, Select, Textarea, useFmt, useToast, When } from "@jc/ui";
-import { bpError, ptError, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
+import { amountInWords, bpError, ptError, savedVatBp, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, useHotkey, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
@@ -79,7 +79,10 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   if (ds) discounts.service = ds;
   // «الخدمات» shows only on statements that have service lines, so older ones look as before.
   const hasServices = lines.some((l) => l.category === "service");
-  const t = hidden ? totalsOf([], {}, vat) : locked ? saved!.totals : totalsOf(lines, discounts, vat);
+  // An edit keeps the VAT the statement was saved with, as the server does; a new statement takes today's setting.
+  const kept = saved ? savedVatBp(saved.totals) : undefined;
+  const vatOf: Vat = kept === undefined ? vat : kept ? { enabled: true, rateBp: kept } : NO_VAT;
+  const t = hidden ? totalsOf([], {}, vat) : locked ? saved!.totals : totalsOf(lines, discounts, vatOf);
   const payPt = (p: PayRow) => toPt(p.amount) || 0;
   const isCredit = (id: string) => methods.find((m) => m.id === id)?.isCredit;
   const paid = pays.filter((p) => !isCredit(p.methodId)).reduce((a, p) => a + payPt(p), 0);

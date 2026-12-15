@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords, salaryLine, suggestedAdvance,
   cairoDay, fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, seesBillPrice, seesShelfPrice, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
+  returnValuePt, savedVatBp,
 } from "./index";
 
 describe("money", () => {
@@ -98,6 +99,34 @@ describe("totals: discount and tax rules", () => {
     expect(computeTotals({ lines, vatBp: { labor: 1400, service: 500 } }).tax.service).toBe(egp(5));
     expect(computeTotals({ lines, vatBp: { part: 1400 } }).taxPt).toBe(0);
     expect(computeTotals({ lines: [{ category: "oil", qtyMilli: qty(1), unitPricePt: egp(100) }], vatBp: { labor: 1400 } }).taxPt).toBe(0);
+  });
+});
+
+describe("sales return value", () => {
+  it("is the price less the line's discount share, plus its tax share", () => {
+    const t = computeTotals({ lines: [{ category: "part", qtyMilli: qty(2), unitPricePt: egp(420) }], discounts: { part: { mode: "percent", valueBp: 1000 } }, vatBp: { part: 1400 } });
+    const line = { category: "part" as const, unitPricePt: egp(420) };
+    expect(returnValuePt(t, line, 0, qty(1))).toBe(egp(378 * 1.14));
+    expect(returnValuePt(t, line, 0, qty(2))).toBe(t.amountDuePt);
+  });
+  it("returning bit by bit adds up to the whole line", () => {
+    const lines: TotalsLine[] = [{ category: "part", qtyMilli: qty(3), unitPricePt: egp(333.33) }, { category: "part", qtyMilli: qty(1), unitPricePt: egp(100) }];
+    const t = computeTotals({ lines, discounts: { part: { mode: "amount", valuePt: egp(77.77) } }, vatBp: { part: 1400 } });
+    const line = { category: "part" as const, unitPricePt: egp(333.33) };
+    const once = returnValuePt(t, line, 0, qty(3));
+    expect(returnValuePt(t, line, 0, qty(1)) + returnValuePt(t, line, qty(1), qty(1)) + returnValuePt(t, line, qty(2), qty(1))).toBe(once);
+  });
+  it("with no discount or tax it is just qty × price", () => {
+    expect(returnValuePt({}, { category: "labor", unitPricePt: egp(250) }, 0, qty(2))).toBe(egp(500));
+  });
+});
+
+describe("saved VAT rates", () => {
+  it("keeps the rates a statement was saved with, and none for an older statement without tax", () => {
+    expect(savedVatBp({ vatBp: { part: 1400 }, taxPt: 1 })).toEqual({ part: 1400 });
+    expect(savedVatBp({ vatBp: null, taxPt: 0 })).toBeNull();
+    expect(savedVatBp({ taxPt: 0 })).toBeNull();
+    expect(savedVatBp({ taxPt: 500 })).toBeUndefined();
   });
 });
 

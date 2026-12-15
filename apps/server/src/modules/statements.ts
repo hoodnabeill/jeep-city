@@ -5,11 +5,11 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, LIMIT_MSG, totalsInRange, uuidv7, type Category, type Discount } from "@jc/core";
+import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, LIMIT_MSG, savedVatBp, totalsInRange, uuidv7, type Category, type Discount, type Totals, type VatRates } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import {
-  cashMovements, customerLedger, docLines, items, itemVariants, paymentMethods, payments, statementRevisions, statements, workOrders,
+  cashMovements, customerLedger, docLines, items, itemVariants, paymentMethods, payments, salesReturnLines, salesReturns, statementRevisions, statements, workOrders,
 } from "../db/schema";
 import { getSetting } from "./settings";
 import { statementHidden } from "./prices";
@@ -59,15 +59,20 @@ export const EditIn = z.object({
 /** reopen: the job goes back to «جاهز للتسليم» with copies of the lines, to fix and invoice again; the parts stay on it. */
 export const CancelIn = z.object({ reason: z.string().trim().min(3, "اكتب سبب الإلغاء.").max(500), expectedVersion: int.positive().optional(), reopen: z.boolean().optional() });
 
-export async function totalsFor(tx: Db, statementLines: { category: Category; qtyMilli: number; unitPricePt: number }[], discounts: Partial<Record<Category, Discount>>, taxExempt: boolean, saved: Partial<Record<Category, Discount>> = {}) {
+/** vatBp: the rates to use (null = no VAT); left out = the current VAT setting. The rates used are kept in the totals. */
+export async function totalsFor(tx: Db, statementLines: { category: Category; qtyMilli: number; unitPricePt: number }[], discounts: Partial<Record<Category, Discount>>, taxExempt: boolean, saved: Partial<Record<Category, Discount>> = {}, vatBp?: VatRates | null) {
   const enabled = await getSetting<Category[]>(tx, "discounts.categories");
   for (const c of Object.keys(discounts) as Category[]) {
     // A discount already on the saved statement stays editable after its category is switched off in Settings.
     if (!enabled.includes(c) && JSON.stringify(discounts[c]) !== JSON.stringify(saved[c])) throw new AppError(422, "discount_disabled", "هذا النوع من الخصم غير مفعّل في الإعدادات.");
   }
-  const vat = await getSetting<{ enabled: boolean; rateBp: Partial<Record<Category, number>> }>(tx, "vat");
-  const totals = computeTotals({ lines: statementLines, discounts, vatBp: vat.enabled ? vat.rateBp : undefined, taxExempt });
-  if (!totalsInRange(totals)) throw new AppError(422, "total_too_big", LIMIT_MSG.statementTotal);
+  if (vatBp === undefined) {
+    const vat = await getSetting<{ enabled: boolean; rateBp: VatRates }>(tx, "vat");
+    vatBp = vat.enabled ? vat.rateBp : null;
+  }
+  const computed = computeTotals({ lines: statementLines, discounts, vatBp: vatBp ?? undefined, taxExempt });
+  if (!totalsInRange(computed)) throw new AppError(422, "total_too_big", LIMIT_MSG.statementTotal);
+  const totals: Totals = { ...computed, vatBp };
   // A discount bigger than its own section is a typo (an extra zero), never a real discount.
   for (const c of Object.keys(discounts) as Category[]) {
     const d = discounts[c];
@@ -107,10 +112,50 @@ export async function recordPayments(tx: Db, actor: Actor, st: { id: string; cus
   }
 }
 
-/** Net paid per method for a statement (payments minus refunds). */
+/** Net paid per method for a statement (payments minus refunds), only the methods still holding money: the revision record. */
 async function netPayments(tx: Db, statementId: string) {
   const rows = await tx.select({ methodId: payments.methodId, net: sql<string>`sum(${payments.amountPt})` }).from(payments).where(eq(payments.statementId, statementId)).groupBy(payments.methodId);
   return rows.map((r) => ({ methodId: r.methodId, amountPt: Number(r.net) })).filter((r) => r.amountPt > 0);
+}
+
+/** Signed net per method of every payment row on a statement: payments, refunds, and the refunds of its sales returns. */
+async function methodNets(tx: Db, statementId: string) {
+  const rows = await tx.select({ methodId: payments.methodId, net: sql<string>`sum(${payments.amountPt})` }).from(payments).where(eq(payments.statementId, statementId)).groupBy(payments.methodId);
+  return rows.map((r) => ({ methodId: r.methodId, amountPt: Number(r.net) }));
+}
+
+/**
+ * The refunds that undo what is still paid on a statement: the signed total of all its payment rows, taken back method by
+ * method, credit (آجل) first since no money moved there, never more than a method holds. A sales return already refunded
+ * (on any method) is in that total, so it is never paid back a second time.
+ */
+async function undoPaid(tx: Db, statementId: string, methods: (typeof paymentMethods.$inferSelect)[]) {
+  const nets = await methodNets(tx, statementId);
+  let left = nets.reduce((a, n) => a + n.amountPt, 0);
+  const credit = (id: string) => (methods.find((m) => m.id === id)?.isCredit ? 1 : 0);
+  const out: { methodId: string; amountPt: number }[] = [];
+  for (const n of nets.filter((x) => x.amountPt > 0).sort((a, b) => credit(b.methodId) - credit(a.methodId))) {
+    if (left <= 0) break;
+    const amountPt = Math.min(n.amountPt, left);
+    out.push({ methodId: n.methodId, amountPt });
+    left -= amountPt;
+  }
+  return out;
+}
+
+/** Sales returns on a statement: quantity returned per line (and its category), their total, and how much of it went back through a payment method (not credit). */
+export async function returnsOf(tx: Db, statementId: string) {
+  const lines = await tx.select({ lineId: salesReturnLines.lineId, category: docLines.category, q: sql<string>`sum(${salesReturnLines.qtyMilli})` }).from(salesReturnLines)
+    .innerJoin(salesReturns, eq(salesReturns.id, salesReturnLines.returnId)).innerJoin(docLines, eq(docLines.id, salesReturnLines.lineId))
+    .where(eq(salesReturns.statementId, statementId)).groupBy(salesReturnLines.lineId, docLines.category);
+  const heads = await tx.select({ totalPt: salesReturns.totalPt, isCredit: paymentMethods.isCredit }).from(salesReturns)
+    .innerJoin(paymentMethods, eq(paymentMethods.id, salesReturns.refundMethodId)).where(eq(salesReturns.statementId, statementId));
+  return {
+    qty: new Map(lines.map((l) => [l.lineId, Number(l.q)])),
+    categories: new Set(lines.map((l) => l.category)),
+    totalPt: heads.reduce((a, h) => a + h.totalPt, 0),
+    paidBackPt: heads.filter((h) => !h.isCredit).reduce((a, h) => a + h.totalPt, 0),
+  };
 }
 
 async function snapshot(tx: Db, statementId: string) {
@@ -176,12 +221,18 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
     if (st.version !== input.expectedVersion) throw new AppError(409, "version_conflict", "عدّل شخص آخر هذا البيان. حدّث الصفحة وأعد التعديل.", { currentVersion: st.version });
     const before = await snapshot(tx, st.id);
     const ref = { refType: "statement", refId: st.id, reason: input.reason };
+    // Returned units are settled by their return: the line keeps them, its price and its discount stay as they were.
+    const ret = await returnsOf(tx, st.id);
 
     // Lines: changes, removals, additions, each with its compensating stock movement.
     for (const le of input.lines ?? []) {
       if (le.id) {
         const [line] = await tx.select().from(docLines).where(and(eq(docLines.id, le.id), eq(docLines.statementId, st.id), isNull(docLines.archivedAt)));
         if (!line) throw notFound("بند البيان");
+        const returned = ret.qty.get(line.id) ?? 0;
+        if (returned && le.remove) throw new AppError(422, "returned_line", `«${line.name}» عليه مرتجع، مينفعش يتشال من البيان.`);
+        if (returned && le.qtyMilli !== undefined && le.qtyMilli < returned) throw new AppError(422, "below_returned", `كمية «${line.name}» مينفعش تبقى أقل من اللي اترجع منها.`, { returnedMilli: returned });
+        if (returned && le.unitPricePt !== undefined && le.unitPricePt !== line.unitPricePt) throw new AppError(422, "returned_line", `«${line.name}» عليه مرتجع، مينفعش يتغير سعره.`);
         if (le.remove) {
           if (line.stockQtyMilli && line.variantId) await move(tx, actor, { variantId: line.variantId, qtyMilli: line.stockQtyMilli, kind: "statement_edit", ...ref });
           await tx.update(docLines).set({ archivedAt: new Date(), stockQtyMilli: 0, updatedAt: new Date() }).where(eq(docLines.id, line.id));
@@ -208,17 +259,24 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
     }
 
     const discounts = (input.discounts ?? st.discounts) as Partial<Record<Category, Discount>>;
-    const totals = await totalsFor(tx, await activeLines(tx, st.id), discounts, st.taxExempt, st.discounts as Partial<Record<Category, Discount>>);
+    const savedDiscounts = st.discounts as Partial<Record<Category, Discount>>;
+    for (const c of ret.categories) {
+      if (JSON.stringify(discounts[c] ?? null) !== JSON.stringify(savedDiscounts[c] ?? null)) throw new AppError(422, "returned_discount", `فيه مرتجع من ${CATEGORY_LABEL[c] ?? c} على البيان ده، مينفعش يتغير خصمها.`);
+    }
+    // The VAT the statement was saved with, not today's setting.
+    const totals = await totalsFor(tx, await activeLines(tx, st.id), discounts, st.taxExempt, savedDiscounts, savedVatBp(st.totals as Totals));
     const methods = await tx.select().from(paymentMethods);
+    // What is still to be paid: the new amount less the returns already paid back through a method (they are refund rows here).
+    const owedPt = totals.amountDuePt - ret.paidBackPt;
 
     if (input.payments) {
-      await validatePayments(tx, input.payments, totals.amountDuePt);
-      // Simplest audit trail: refund what was paid, then record the new split.
-      await recordPayments(tx, actor, st, await netPayments(tx, st.id), methods, "refund");
+      await validatePayments(tx, input.payments, owedPt);
+      // Simplest audit trail: refund what is still paid, then record the new split.
+      await recordPayments(tx, actor, st, await undoPaid(tx, st.id, methods), methods, "refund");
       await recordPayments(tx, actor, st, input.payments, methods, "statement");
     } else {
-      const paid = (await netPayments(tx, st.id)).reduce((a, p) => a + p.amountPt, 0);
-      if (paid !== totals.amountDuePt) throw new AppError(422, "payments_mismatch", `المطلوب أصبح ${fmt(totals.amountDuePt)}. عدّل الدفعات ليساوي مجموعها المطلوب الجديد.`, { duePt: totals.amountDuePt, paidPt: paid });
+      const paid = (await methodNets(tx, st.id)).reduce((a, p) => a + p.amountPt, 0);
+      if (paid !== owedPt) throw new AppError(422, "payments_mismatch", `المطلوب أصبح ${fmt(owedPt)}. عدّل الدفعات ليساوي مجموعها المطلوب الجديد.`, { duePt: owedPt, paidPt: paid });
     }
     const delta = totals.amountDuePt - st.amountDuePt;
     if (delta) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: delta, kind: "statement_edit", refType: "statement", refId: st.id, createdBy: actor.id });
@@ -245,26 +303,40 @@ export async function cancelStatement(db: Db, actor: Actor, statementId: string,
     const before = await snapshot(tx, st.id);
     const ref = { refType: "statement", refId: st.id, reason: input.reason };
     const reopen = !!input.reopen && !!st.workOrderId;
+    // Units already returned (sales return) are back on the shelf and paid back: only the rest is undone here.
+    const ret = await returnsOf(tx, st.id);
+    const [wo] = reopen ? await tx.select({ warehouseId: workOrders.warehouseId }).from(workOrders).where(eq(workOrders.id, st.workOrderId!)) : [];
     for (const l of await activeLines(tx, st.id)) {
+      const returned = ret.qty.get(l.id) ?? 0;
+      const out = l.stockQtyMilli && l.variantId ? Math.max(0, l.stockQtyMilli - returned) : 0;
       if (reopen) {
-        // The lines go back to the job as copies; issued parts move with them (no stock movement, they are still in the car).
-        const { id: _id, statementId: _st, createdAt: _c, updatedAt: _u, serverSeq: _s, ...rest } = l;
-        await tx.insert(docLines).values({ ...rest, id: uuidv7(), workOrderId: st.workOrderId, statementId: null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
         // The cancelled invoice keeps its own line (through statementId) but lets go of the job, so the job shows only the copies.
         await tx.update(docLines).set({ workOrderId: null, stockQtyMilli: 0, updatedAt: new Date() }).where(eq(docLines.id, l.id));
+        if (l.qtyMilli - returned <= 0) continue; // all of it came back: nothing goes back to the job
+        // The rest goes back to the job as a copy; its parts stay in the car. They move from the old line to the copy
+        // (back, then out again), so the cost of the parts follows them to the next invoice.
+        const { id: _id, statementId: _st, createdAt: _c, updatedAt: _u, serverSeq: _s, ...rest } = l;
+        const id = uuidv7();
+        await tx.insert(docLines).values({ ...rest, id, qtyMilli: l.qtyMilli - returned, stockQtyMilli: out, workOrderId: st.workOrderId, statementId: null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
+        if (out) {
+          const leg = { variantId: l.variantId!, warehouseId: wo?.warehouseId ?? undefined, refType: "doc_line", reason: input.reason };
+          await move(tx, actor, { ...leg, qtyMilli: out, kind: "issue_return", refId: l.id });
+          await move(tx, actor, { ...leg, qtyMilli: -out, kind: "issue_out", refId: id });
+        }
         continue;
       }
       // Issued parts return to stock (D-25).
       if (l.stockQtyMilli && l.variantId) {
-        await move(tx, actor, { variantId: l.variantId, qtyMilli: l.stockQtyMilli, kind: "statement_cancel", ...ref });
+        if (out) await move(tx, actor, { variantId: l.variantId, qtyMilli: out, kind: "statement_cancel", ...ref });
         await tx.update(docLines).set({ stockQtyMilli: 0, updatedAt: new Date() }).where(eq(docLines.id, l.id));
       }
     }
-    // Payments are refunded (cash leaves the drawer), then the statement's debt is reversed.
+    // What is still paid is refunded (cash leaves the drawer), then the statement's debt, less its returns, is reversed.
     const methods = await tx.select().from(paymentMethods);
-    await recordPayments(tx, actor, st, await netPayments(tx, st.id), methods, "refund");
+    await recordPayments(tx, actor, st, await undoPaid(tx, st.id, methods), methods, "refund");
     await stopPaymentConfirms(tx, st.id);
-    if (st.amountDuePt) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: -st.amountDuePt, kind: "statement_cancel", refType: "statement", refId: st.id, createdBy: actor.id });
+    const owedPt = st.amountDuePt - ret.totalPt;
+    if (owedPt) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: -owedPt, kind: "statement_cancel", refType: "statement", refId: st.id, createdBy: actor.id });
     await tx.update(statements).set({ status: "cancelled", cancelReason: input.reason, cancelledAt: new Date(), version: st.version + 1, updatedAt: new Date() }).where(eq(statements.id, st.id));
     if (reopen) await tx.update(workOrders).set({ status: "ready", updatedAt: new Date() }).where(eq(workOrders.id, st.workOrderId!));
     await audit(tx, actor, "statement.cancel", "statement", st.id, before, { reason: input.reason, reopen });
