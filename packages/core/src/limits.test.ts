@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bpError, computeTotals, lineValuePt, MAX_BP, MAX_PT, MAX_QTY_MILLI, mulDivRound, percentOf, ptError, qtyError, toMilli, toPt, totalsInRange, weightedAvg,
+  bpError, bpFieldError, computeTotals, lineValuePt, MAX_BP, MAX_PT, MAX_QTY_MILLI, mulDivRound, percentOf, ptError, ptFieldError, qtyError, qtyFieldError, toBp, toMilli, toPt, totalsInRange, weightedAvg,
   type TotalsLine,
 } from "./index";
 
@@ -83,6 +83,12 @@ describe("typed numbers: one comma rule everywhere (E4/H0)", () => {
     expect(Number.isNaN(toPt("1,25,0"))).toBe(true);
     expect(Number.isNaN(toPt("1,5.5"))).toBe(true);
   });
+  it("percent boxes read the same way", () => {
+    expect(toBp("12.5")).toBe(1250);
+    expect(toBp("١٢٫٥")).toBe(1250);
+    expect(toBp("12,5")).toBe(1250);
+    expect(Number.isNaN(toBp("abc"))).toBe(true);
+  });
   it("an empty box reads as 0 (callers check for empty themselves)", () => {
     expect(toPt("")).toBe(0);
   });
@@ -104,5 +110,18 @@ describe("approved input limits (S1)", () => {
     expect(bpError(MAX_BP)).toBeNull();
     expect(bpError(MAX_BP + 1)).toMatch(/100/);
     expect(bpError(-1)).not.toBeNull();
+  });
+});
+
+describe("limit errors on what a box holds", () => {
+  it("reads the box like toPt / toMilli / toBp and lets an empty box pass", () => {
+    expect(ptFieldError("")).toBeNull();
+    expect(ptFieldError("10,000,000")).toBeNull();
+    expect(ptFieldError("١٠٠٠٠٠٠٠٫٠١")).not.toBeNull();
+    expect(qtyFieldError("6221234567890")).not.toBeNull();
+    expect(qtyFieldError("1,5")).toBeNull();
+    expect(bpFieldError("100")).toBeNull();
+    expect(bpFieldError("99999999999")).not.toBeNull();
+    expect(ptFieldError("abc")).not.toBeNull();
   });
 });

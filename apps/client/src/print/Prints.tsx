@@ -7,9 +7,9 @@ import { useApi, useSetting } from "../data/hooks";
 import { api } from "../data/api";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type WorkOrder } from "../data/types";
 import { PageState } from "../shell/Shell";
-import { amountInWords, seesBillPrice, seesShelfPrice } from "@jc/core";
+import { seesBillPrice, seesShelfPrice } from "@jc/core";
 import { queryParam, useSession } from "../lib";
-import { NO_VAT, totalsOf, type Vat } from "../screens/lines";
+import { lineAmount, NO_VAT, totalsOf, wordsOf, type Vat } from "../screens/lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
 import { EXTRA, isNoted, statusLabel, type Condition } from "../screens/ConditionReport";
 import { usePhoto } from "../screens/CarPhotos";
@@ -277,7 +277,7 @@ function LineSections({ lines }: { lines: Line[] }) {
 function PTable({ rows, kind }: { rows: Line[]; kind: "labor" | "parts" | "services" }) {
   const f = useFmt();
   const narrow = kind !== "parts"; // labor and services: no «الجودة» column
-  const value = (l: Line) => Math.round((l.qtyMilli * l.unitPricePt) / 1000);
+  const value = lineAmount;
   const sum = rows.reduce((a, l) => a + value(l), 0);
   return (
     <table className="p-table">
@@ -356,7 +356,7 @@ export function PrintDraftStatement({ id }: { id: string }) {
               </tbody>
             </table>
             <div className="p-due"><span>الإجمالي حتى الآن</span><b className="lat">{f.pt(t.amountDuePt)} <small>ج.م</small></b></div>
-            <p className="p-words">{amountInWords(t.amountDuePt)}</p>
+            <p className="p-words">{wordsOf(t.amountDuePt)}</p>
           </div>
         </section>
         <footer className="p-foot">
@@ -539,7 +539,7 @@ export function PrintReceipt({ id }: { id: string }) {
         {s.lines.map((l) => (
           <div key={l.id} className="r-line">
             <span>{l.name}{l.grade ? ` (${GRADE_LABEL[l.grade]})` : ""}{l.customerSupplied ? " (قطعة العميل)" : ""}</span>
-            <span className="r-row"><span className="lat">{f.n(l.qtyMilli / 1000)} × {f.pt(l.unitPricePt)}</span><b className="lat">{f.pt(Math.round((l.qtyMilli * l.unitPricePt) / 1000))}</b></span>
+            <span className="r-row"><span className="lat">{f.n(l.qtyMilli / 1000)} × {f.pt(l.unitPricePt)}</span><b className="lat">{f.pt(lineAmount(l))}</b></span>
           </div>
         ))}
         <hr />

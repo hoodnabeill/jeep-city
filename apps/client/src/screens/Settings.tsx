@@ -3,7 +3,7 @@ import {
   Lock, Building2, Cpu, UserPlus, UsersRound, DatabaseBackup, Hash, IdCard, MessageCircle, Percent, Printer, Receipt, ScanLine, Settings2, Wallet, ArrowUp, ArrowDown,
 } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Panel, Segmented, Select, Switch, Textarea, useDigits, useFmt } from "@jc/ui";
-import { PERMISSION_INFO, roleDefaults, SECTION_LABEL, westernDigits, type Action, type Category, type Role, type Section } from "@jc/core";
+import { bpFieldError, PERMISSION_INFO, roleDefaults, SECTION_LABEL, toBp, westernDigits, type Action, type Category, type Role, type Section } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
@@ -198,6 +198,13 @@ function TaxSec({ s }: { s: Settings }) {
   const [cats, setCats] = useState<Category[]>((s["discounts.categories"] as Category[]) ?? ["labor", "part"]);
   const vat0 = (s["vat"] as { enabled: boolean; rateBp: Partial<Record<Category, number>> }) ?? { enabled: false, rateBp: {} };
   const [vat, setVat] = useState(vat0);
+  // The boxes hold what was typed (Arabic digits, «12,5»); rates are read with toBp on save, so a box never turns into NaN (stored as null).
+  const [rates, setRates] = useState<Partial<Record<Category, string>>>(() => Object.fromEntries(Object.entries(vat0.rateBp).map(([c, bp]) => [c, bp == null ? "" : String(bp / 100)])));
+  const rateErr = ALL.some(([c]) => !!bpFieldError(rates[c] ?? ""));
+  const vatToSave = () => ({ ...vat, rateBp: Object.fromEntries(ALL.flatMap(([c]) => {
+    const t = (rates[c] ?? "").trim();
+    return t ? [[c, toBp(t)]] : c === "service" ? [] : [[c, 0]]; // empty services = the labor rate
+  })) });
   return (
     <>
       <Panel title="الخصومات" hint="الخصم على إجمالي كل نوع، بمبلغ أو نسبة." footer={<Button variant="primary" onClick={() => save({ "discounts.categories": cats })}>حفظ</Button>}>
@@ -205,15 +212,15 @@ function TaxSec({ s }: { s: Settings }) {
           {ALL.map(([c, l]) => <Switch key={c} checked={cats.includes(c)} onChange={(v) => setCats(v ? [...cats, c] : cats.filter((x) => x !== c))}>خصم على {l}</Switch>)}
         </div>
       </Panel>
-      <Panel title="ضريبة القيمة المضافة" sub="متوقفة حتى تؤكد الورشة إصدار فواتير ضريبية." footer={<Button variant="primary" onClick={() => save({ vat })}>حفظ</Button>}>
+      <Panel title="ضريبة القيمة المضافة" sub="متوقفة حتى تؤكد الورشة إصدار فواتير ضريبية." footer={<Button variant="primary" disabled={vat.enabled && rateErr} onClick={() => save({ vat: vatToSave() })}>حفظ</Button>}>
         <div className="stack" style={{ gap: 16 }}>
           <Switch checked={vat.enabled} onChange={(v) => setVat({ ...vat, enabled: v })}>تفعيل الضريبة على البيانات</Switch>
           {vat.enabled && (
             <div className="form-grid" style={{ ["--cols" as string]: 4 }}>
-              {ALL.slice(0, 4).map(([c, l]) => <Field key={c} label={`نسبة ${l} %`}><Input num value={String((vat.rateBp[c] ?? 0) / 100)} onChange={(e) => setVat({ ...vat, rateBp: { ...vat.rateBp, [c]: Math.round(Number(e.target.value) * 100) } })} /></Field>)}
+              {ALL.slice(0, 4).map(([c, l]) => <Field key={c} label={`نسبة ${l} %`} error={bpFieldError(rates[c] ?? "")}><Input num inputMode="decimal" value={rates[c] ?? ""} placeholder="0" onChange={(e) => setRates({ ...rates, [c]: e.target.value })} /></Field>)}
               {/* Empty = the labor rate (core totals): a stored 0 would mean no VAT on services. */}
-              <Field label="نسبة الخدمات %" hint="فاضية = نفس نسبة المصنعيات"><Input num value={vat.rateBp.service == null ? "" : String(vat.rateBp.service / 100)} placeholder={String((vat.rateBp.labor ?? 0) / 100)}
-                onChange={(e) => { const { service: _, ...rest } = vat.rateBp; setVat({ ...vat, rateBp: e.target.value.trim() ? { ...rest, service: Math.round(Number(e.target.value) * 100) } : rest }); }} /></Field>
+              <Field label="نسبة الخدمات %" hint="فاضية = نفس نسبة المصنعيات" error={bpFieldError(rates.service ?? "")}><Input num inputMode="decimal" value={rates.service ?? ""} placeholder={rates.labor || "0"}
+                onChange={(e) => setRates({ ...rates, service: e.target.value })} /></Field>
             </div>
           )}
         </div>

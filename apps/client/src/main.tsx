@@ -5,6 +5,7 @@ import "./app.css";
 import "./print/print.css";
 import "./phone/index.css";
 import { App } from "./App";
+import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { applyTheme, applyUiScale, SessionProvider } from "./lib";
 import { setUpNativeShell } from "./native";
 
@@ -35,7 +36,9 @@ createRoot(document.getElementById("root")!).render(
     <DigitsProvider>
       <ToastProvider>
         <SessionProvider>
-          <App />
+          <ErrorBoundary full>
+            <App />
+          </ErrorBoundary>
         </SessionProvider>
       </ToastProvider>
     </DigitsProvider>

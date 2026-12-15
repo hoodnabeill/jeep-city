@@ -3,7 +3,7 @@ import { Camera, CarFront, ChevronDown, Gauge, Pencil, Plus, Printer, Search, Tr
 import {
   Badge, Button, Chip, Field, IconButton, Input, Panel, Segmented, Select, Switch, Textarea, useFmt, useToast, When,
 } from "@jc/ui";
-import { uuidv7, toPt } from "@jc/core";
+import { ptError, uuidv7, toPt, westernDigits } from "@jc/core";
 import { PageHead } from "../shell/Shell";
 import { go, Link, readMem, useCan, useSession, writeMem } from "../lib";
 import { api, ApiError } from "../data/api";
@@ -97,13 +97,14 @@ export function Intake() {
   const prev = history.data?.odometer[0]?.km;
   const prevAt = history.data?.odometer[0]?.at;
   const visits = history.data?.visits.length ?? 0;
-  const odoNum = Number(odo.replace(/[^\d]/g, ""));
+  const odoNum = Number(westernDigits(odo).replace(/\D/g, "")); // the box keeps ٠-٩: \d alone read «٧٦٩١٠» as 0
   const lower = prev !== undefined && !!odo && odoNum < prev;
   // Same limits as the server: a jump of more than 100,000 km asks "is this right?" first.
   const jump = prev !== undefined && !!odo && odoNum - prev > 100_000;
   const [jumpOk, setJumpOk] = useState(false);
   const set = (k: keyof typeof nc) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setNc({ ...nc, [k]: e.target.value }); setNcErr({ ...ncErr, [k]: "" }); };
 
+  const estimateErr = estimate ? ptError(toPt(estimate)) : null;
   const submit = async (print: boolean) => {
     lastPrint.current = print;
     setAsk(null);
@@ -124,6 +125,7 @@ export function Intake() {
     else if (odoNum > 2_000_000) { setOdoErr("رقم العداد كبير جدًا. راجع الرقم."); ok = false; }
     else if (jump && !jumpOk) { setOdoErr(`العداد زاد ${f.n(odoNum - prev!)} كم من آخر زيارة. اتأكد من الرقم، ولو صح علّم «الرقم صحيح».`); ok = false; }
     if (!complaint.trim()) { setComplaintErr("اكتب شكوى العميل أو المطلوب عمله."); ok = false; }
+    if (estimateErr) ok = false;
     if (!ok) { odoRef.current?.focus(); return; }
     setBusy(true);
     try {
@@ -354,7 +356,7 @@ export function Intake() {
               <div className="totals__row"><span>توقيع العميل</span>{signed ? <Badge tone="ok">تم</Badge> : <Badge>لم يوقّع</Badge>}</div>
             </div>
             {showMore && <div style={{ padding: "0 20px 16px" }}>
-              <Field label="التكلفة التقديرية (اختياري)" hint="لو زادت التكلفة، النظام يطلب تسجيل موافقة العميل."><Input num type="number" min={0} value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="0" /></Field>
+              <Field label="التكلفة التقديرية (اختياري)" hint="لو زادت التكلفة، النظام يطلب تسجيل موافقة العميل." error={estimateErr}><Input num type="number" min={0} value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="0" /></Field>
             </div>}
             <div className="pay" style={{ borderTop: "1px solid var(--line)" }}>
               {ask && (() => {

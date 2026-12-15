@@ -9,7 +9,7 @@ import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Grade, Item, Movement, Variant } from "../data/types";
 import { QrLabel, useLabelSize } from "./Labels";
-import { seesShelfPrice, toPt, toMilli, uuidv7 } from "@jc/core";
+import { ptFieldError, qtyFieldError, seesShelfPrice, toPt, toMilli, uuidv7 } from "@jc/core";
 import { SearchTools } from "./SearchTools";
 import { PhoneFilters, usePhoneSlice } from "./common";
 
@@ -132,7 +132,7 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
     const r = await run(() => api(item ? `/items/${item.id}` : "/items", { method: item ? "PATCH" : "POST", body }), item ? "تم حفظ الصنف." : "تمت إضافة الصنف.");
     if (r) onClose();
   };
-  const valid = (item ? d.code.trim() : true) && d.nameAr.trim().length >= 2 && vs.every((v) => v.price !== "" && Number(v.price) >= 0);
+  const valid = (item ? d.code.trim() : true) && d.nameAr.trim().length >= 2 && vs.every((v) => v.price !== "" && toPt(v.price) >= 0 && !ptFieldError(v.price) && !qtyFieldError(v.min) && !qtyFieldError(v.opening) && !ptFieldError(v.cost));
   return (
     <Dialog open onClose={onClose} title={item ? `تعديل ${item.nameAr}` : "صنف جديد"} wide
       footer={<><Button onClick={onClose}>رجوع</Button><Button type="submit" form={fid} variant="primary" disabled={!valid || saving}>{saving ? "جاري الحفظ…" : "حفظ"}</Button></>}>
@@ -157,11 +157,11 @@ function ItemDialog({ item, onClose }: { item?: Item; onClose: () => void }) {
             {vs.map((v, i) => (
               <tr key={i}>
                 <td><Select size="sm" value={v.grade} onChange={(e) => setV(i, { grade: e.target.value as Grade | "" })}><option value="">—</option>{(["original", "copy", "used"] as const).map((g) => <option key={g} value={g}>{GRADE_LABEL[g]}</option>)}</Select></td>
-                <td><Input size="sm" num type="number" min={0} value={v.price} onChange={(e) => setV(i, { price: e.target.value })} /></td>
-                <td><Input size="sm" num type="number" min={0} value={v.min} onChange={(e) => setV(i, { min: e.target.value })} /></td>
+                <td><Input size="sm" num type="number" min={0} value={v.price} className={ptFieldError(v.price) ? "is-invalid" : undefined} aria-invalid={!!ptFieldError(v.price)} onChange={(e) => setV(i, { price: e.target.value })} />{ptFieldError(v.price) && <span className="field__error" role="alert">{ptFieldError(v.price)}</span>}</td>
+                <td><Input size="sm" num type="number" min={0} value={v.min} className={qtyFieldError(v.min) ? "is-invalid" : undefined} aria-invalid={!!qtyFieldError(v.min)} onChange={(e) => setV(i, { min: e.target.value })} />{qtyFieldError(v.min) && <span className="field__error" role="alert">{qtyFieldError(v.min)}</span>}</td>
                 <td><Input size="sm" className="lat" dir="ltr" value={v.barcode} onKeyDown={noEnter} onChange={(e) => setV(i, { barcode: e.target.value })} /></td>
-                {!item && <td><Input size="sm" num type="number" min={0} value={v.opening} onChange={(e) => setV(i, { opening: e.target.value })} /></td>}
-                {!item && <td><Input size="sm" num type="number" min={0} value={v.cost} onChange={(e) => setV(i, { cost: e.target.value })} /></td>}
+                {!item && <td><Input size="sm" num type="number" min={0} value={v.opening} className={qtyFieldError(v.opening) ? "is-invalid" : undefined} aria-invalid={!!qtyFieldError(v.opening)} onChange={(e) => setV(i, { opening: e.target.value })} />{qtyFieldError(v.opening) && <span className="field__error" role="alert">{qtyFieldError(v.opening)}</span>}</td>}
+                {!item && <td><Input size="sm" num type="number" min={0} value={v.cost} className={ptFieldError(v.cost) ? "is-invalid" : undefined} aria-invalid={!!ptFieldError(v.cost)} onChange={(e) => setV(i, { cost: e.target.value })} />{ptFieldError(v.cost) && <span className="field__error" role="alert">{ptFieldError(v.cost)}</span>}</td>}
                 <td>{!v.id && vs.length > 1 && <IconButton size="sm" label="حذف الجودة" onClick={() => setVs(vs.filter((_, k) => k !== i))}><Trash2 /></IconButton>}</td>
               </tr>
             ))}
@@ -196,7 +196,7 @@ export function ItemDetail({ id }: { id: string }) {
   const st = it.stats.find((s) => s.variantId === v.id);
   const perDay = (st?.used90Milli ?? 0) / 90;
   const coverDays = perDay > 0 ? Math.floor(v.qtyMilli / perDay) : null;
-  const adjOk = !!adj?.qty && Number(adj.qty) !== 0 && adj.reason.trim().length >= 3;
+  const adjOk = !!adj?.qty && toMilli(adj.qty) !== 0 && Number.isFinite(toMilli(adj.qty)) && !qtyFieldError(adj.qty) && adj.reason.trim().length >= 3;
   return (
     <div className="stack bo">
       <PageHead back={{ to: "/items", label: "الأصناف والأرصدة" }}
@@ -282,7 +282,7 @@ export function ItemDetail({ id }: { id: string }) {
           if (r) setAdj(null);
         })}>
           <Field label="الرصيد الحالي"><Input num readOnly value={f.n(v.qtyMilli / 1000)} /></Field>
-          <Field label="الكمية (+ زيادة / − عجز)" required><Input num value={adj?.qty ?? ""} onChange={(e) => setAdj({ ...adj!, qty: e.target.value })} placeholder="-1" /></Field>
+          <Field label="الكمية (+ زيادة / − عجز)" required error={qtyFieldError(adj?.qty ?? "")}><Input num value={adj?.qty ?? ""} onChange={(e) => setAdj({ ...adj!, qty: e.target.value })} placeholder="-1" /></Field>
           <Field label="السبب" required className="span-all"><Input value={adj?.reason ?? ""} onChange={(e) => setAdj({ ...adj!, reason: e.target.value })} placeholder="مثال: عجز جرد" /></Field>
         </form>
       </Dialog>

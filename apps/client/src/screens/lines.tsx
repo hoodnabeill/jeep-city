@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, CircleCheck, Plus, ScanLine, Search, Trash2 } from "lucide-react";
 import { Badge, Button, GradeBadge, IconButton, Kbd, Money, Select, useFmt } from "@jc/ui";
-import { computeTotals, toMilli, toPt, westernDigits, type Category, type Discount } from "@jc/core";
+import { amountInWords, computeTotals, lineValuePt, ptError, qtyError, toMilli, toPt, type Category, type Discount, type Totals } from "@jc/core";
 import { api } from "../data/api";
 import { qs } from "../data/hooks";
 import type { CatalogHit, Line, Technician } from "../data/types";
@@ -10,11 +10,23 @@ import { SearchTools } from "./SearchTools";
 /** Totals with the real formulas (packages/core/src/totals.ts). */
 export type Vat = { enabled: boolean; rateBp: Partial<Record<Category, number>> };
 export const NO_VAT: Vat = { enabled: false, rateBp: {} };
-export const totalsOf = (lines: Pick<Line, "category" | "qtyMilli" | "unitPricePt">[], discounts: Partial<Record<Category, Discount>> = {}, vat: Vat = NO_VAT) =>
-  computeTotals({ lines: lines.map((l) => (l.unitPricePt == null ? { ...l, unitPricePt: 0 } : l)), discounts, vatBp: vat.enabled ? vat.rateBp : undefined });
+/** Never throws while a screen draws: a half-typed box or a bad stored number leaves that line or discount out instead of blanking the app. */
+export const totalsOf = (lines: Pick<Line, "category" | "qtyMilli" | "unitPricePt">[], discounts: Partial<Record<Category, Discount>> = {}, vat: Vat = NO_VAT): Totals => {
+  const all = lines.map((l) => ({ category: l.category, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt ?? 0 }));
+  const vatBp = vat.enabled ? vat.rateBp : undefined;
+  try { return computeTotals({ lines: all, discounts, vatBp }); } catch { /* fall through */ }
+  const ok = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  try { return computeTotals({ lines: all.filter((l) => ok(l.qtyMilli) && ok(l.unitPricePt)), vatBp }); } catch { return computeTotals({ lines: [] }); }
+};
 
-/** A user who cannot see bill prices gets lines without unitPricePt: count them as 0 instead of crashing the page. */
-const amountOf = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => Math.round((l.qtyMilli * (l.unitPricePt ?? 0)) / 1000);
+/** Line value with the core rule (lineValuePt); a user who cannot see bill prices gets lines without unitPricePt: 0, never a crash. */
+export const lineAmount = (l: Pick<Line, "qtyMilli" | "unitPricePt">) => {
+  try { return lineValuePt(l.qtyMilli, l.unitPricePt ?? 0); } catch { return 0; }
+};
+/** «فقط … جنيه مصري»; empty for a total too big to say (it is refused on save anyway). */
+export const wordsOf = (pt: number) => (Number.isSafeInteger(pt) && pt >= 0 ? amountInWords(pt) : "");
+/** The limit as a normal field error under a small table box. */
+const BoxError = ({ msg }: { msg: string | null }) => (msg ? <span className="field__error" role="alert">{msg}</span> : null);
 /** «قطعة العميل»: the customer brought the part, only the labor on it is billed. */
 export const CustomerPartBadge = () => <Badge tone="outline">قطعة العميل</Badge>;
 type LinePatch = { qtyMilli?: number; technicianId?: string | null; finishedAt?: string | null; unitPricePt?: number };
@@ -79,7 +91,7 @@ export function JobCard({ job, n, editable, technicians, onChange, onRemove, pic
       </td>
       <td className="num" data-label={qtyLabel}>{editable ? <QtyInput key={l.qtyMilli} line={l} onCommit={(q) => onChange(l, { qtyMilli: q })} /> : <>{f.n(l.qtyMilli / 1000)} <span className="job__unit">{l.unit}</span></>}</td>
       <td className="num" data-label="السعر">{editable && priceEditable && !l.customerSupplied ? <PriceInput key={l.unitPricePt} line={l} onCommit={(pt) => onChange(l, { unitPricePt: pt })} /> : M(l.unitPricePt)}</td>
-      <td className="num job__amt" data-label="القيمة">{M(amountOf(l))}</td>
+      <td className="num job__amt" data-label="القيمة">{M(lineAmount(l))}</td>
       {editable && <td><IconButton size="sm" label={`حذف ${l.name}`} className="row-del" onClick={() => onRemove(l)}><Trash2 /></IconButton></td>}
     </tr>
   );
@@ -130,7 +142,7 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
 }) {
   const f = useFmt();
   const rows = lines.filter((l) => (kind === "labor" ? l.category === "labor" : kind === "services" ? l.category === "service" : l.category !== "labor" && l.category !== "service"));
-  const sum = rows.reduce((a, l) => a + Math.round((l.qtyMilli * l.unitPricePt) / 1000), 0);
+  const sum = rows.reduce((a, l) => a + lineAmount(l), 0);
   const M = (pt: number) => (hidePrices ? <span className="subtle">—</span> : <Money pt={pt} cur={false} />);
   return (
     <div className="table-wrap">
@@ -158,7 +170,7 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
                 ) : <>{f.n(l.qtyMilli / 1000)} <span className="muted" style={{ fontFamily: "var(--font-ar)", fontSize: 12 }}>{l.unit}</span></>}
               </td>
               <td className="num">{M(l.unitPricePt)}</td>
-              <td className="num" style={{ fontWeight: 700 }}>{M(Math.round((l.qtyMilli * l.unitPricePt) / 1000))}</td>
+              <td className="num" style={{ fontWeight: 700 }}>{M(lineAmount(l))}</td>
               <td>
                 {editable && onChange ? (
                   <Select size="sm" className="tech-select" value={l.technicianId ?? ""} aria-label="الفني" onChange={(e) => onChange(l, { technicianId: e.target.value || null })}>
@@ -196,30 +208,42 @@ export function LinesTable({ kind, lines, editable, technicians = [], onAdd, onC
   );
 }
 
-/** Unit price in pounds; commits on blur or Enter, accepts Arabic digits and commas. */
+/** Unit price in pounds; commits on blur or Enter, accepts Arabic digits and commas. Past the limit it stays typed with the error under it. */
 export function PriceInput({ line, onCommit }: { line: Line; onCommit: (unitPricePt: number) => void }) {
   const [v, setV] = useState(String(line.unitPricePt / 100));
+  const [err, setErr] = useState<string | null>(null);
   const commit = () => {
     const pt = toPt(v);
-    if (!v.trim() || !Number.isFinite(pt) || pt < 0) { setV(String(line.unitPricePt / 100)); return; }
-    if (pt !== line.unitPricePt) onCommit(pt);
+    if (!v.trim() || !Number.isFinite(pt) || pt < 0) { setV(String(line.unitPricePt / 100)); setErr(null); return; }
+    const e = ptError(pt);
+    setErr(e);
+    if (!e && pt !== line.unitPricePt) onCommit(pt);
   };
   return (
-    <input className="input input--sm num qty-input" style={{ width: 92 }} inputMode="decimal" value={v} aria-label={`سعر ${line.name}`}
-      onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+    <>
+      <input className={`input input--sm num qty-input${err ? " is-invalid" : ""}`} style={{ width: 92 }} inputMode="decimal" value={v} aria-label={`سعر ${line.name}`} aria-invalid={!!err}
+        onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+      <BoxError msg={err} />
+    </>
   );
 }
 
 export function QtyInput({ line, onCommit }: { line: Line; onCommit: (qtyMilli: number) => void }) {
   const [v, setV] = useState(String(line.qtyMilli / 1000));
+  const [err, setErr] = useState<string | null>(null);
   const commit = () => {
     const q = toMilli(v);
-    if (!Number.isFinite(q) || q <= 0) { setV(String(line.qtyMilli / 1000)); return; }
-    if (q !== line.qtyMilli) onCommit(q);
+    if (!Number.isFinite(q) || q <= 0) { setV(String(line.qtyMilli / 1000)); setErr(null); return; }
+    const e = qtyError(q);
+    setErr(e);
+    if (!e && q !== line.qtyMilli) onCommit(q);
   };
   return (
-    <input className="input input--sm num qty-input" inputMode="decimal" value={v} aria-label={`كمية ${line.name}`}
-      onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+    <>
+      <input className={`input input--sm num qty-input${err ? " is-invalid" : ""}`} inputMode="decimal" value={v} aria-label={`كمية ${line.name}`} aria-invalid={!!err}
+        onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+      <BoxError msg={err} />
+    </>
   );
 }
 
@@ -237,6 +261,7 @@ export function ItemPicker({ kind, onPick, issueMode, onFree, onCustomer }: {
   const [searched, setSearched] = useState("");
   const [price, setPrice] = useState("");
   const [custQty, setCustQty] = useState("1");
+  const [boxErr, setBoxErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const priceRef = useRef<HTMLInputElement>(null);
@@ -272,10 +297,13 @@ export function ItemPicker({ kind, onPick, issueMode, onFree, onCustomer }: {
     return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
   }, [open]);
   const addFree = async () => {
-    const egp = Number(westernDigits(price).replace(/[٫,]/g, ".").trim());
-    if (!onFree || busy || !price.trim() || !Number.isFinite(egp) || egp < 0) { priceRef.current?.focus(); return; }
+    // The same reading as every other money box (toPt): «1,500» is 1500 EGP, «2,5» is 2.50.
+    const pt = toPt(price);
+    const e = Number.isFinite(pt) ? ptError(pt) : null;
+    setBoxErr(e);
+    if (!onFree || busy || !price.trim() || !Number.isFinite(pt) || pt < 0 || e) { priceRef.current?.focus(); return; }
     setBusy(true);
-    await onFree(name, Math.round(egp * 100));
+    await onFree(name, pt);
     setBusy(false);
     setQ(""); setOpts([]); setPrice("");
     ref.current?.focus();
@@ -283,7 +311,9 @@ export function ItemPicker({ kind, onPick, issueMode, onFree, onCustomer }: {
 
   const addCustomer = async () => {
     const q3 = toMilli(custQty);
-    if (!onCustomer || busy || !Number.isFinite(q3) || q3 <= 0) { priceRef.current?.focus(); return; }
+    const e = Number.isFinite(q3) ? qtyError(q3) : null;
+    setBoxErr(e);
+    if (!onCustomer || busy || !Number.isFinite(q3) || q3 <= 0 || e) { priceRef.current?.focus(); return; }
     setBusy(true);
     await onCustomer(name, q3);
     setBusy(false);
@@ -341,18 +371,20 @@ export function ItemPicker({ kind, onPick, issueMode, onFree, onCustomer }: {
               <div className="picker__free">
                 <span className="picker__name"><Plus aria-hidden size={15} /> قطعة العميل: «{name}» <span className="subtle">· من غير سعر ولا مخزن</span></span>
                 <input ref={priceRef} className="input num" inputMode="decimal" placeholder="الكمية" aria-label={`كمية قطعة العميل «${name}»`} value={custQty} disabled={busy}
-                  onChange={(e) => setCustQty(e.target.value)}
+                  onChange={(e) => { setCustQty(e.target.value); setBoxErr(null); }}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustomer(); } if (e.key === "Escape") ref.current?.focus(); }} />
                 <Button size="sm" variant="primary" onClick={addCustomer} disabled={busy}>أضف</Button>
+                <BoxError msg={boxErr} />
               </div>
             )}
             {showNew && kind === "labor" && (onFree ? (
               <div className="picker__free">
                 <span className="picker__name"><Plus aria-hidden size={15} /> مصنعية جديدة: «{name}»</span>
                 <input ref={priceRef} className="input num" inputMode="decimal" placeholder="السعر بالجنيه" aria-label={`سعر مصنعية «${name}» بالجنيه`} value={price} disabled={busy}
-                  onChange={(e) => setPrice(e.target.value)}
+                  onChange={(e) => { setPrice(e.target.value); setBoxErr(null); }}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addFree(); } if (e.key === "Escape") ref.current?.focus(); }} />
                 <Button size="sm" variant="primary" onClick={addFree} disabled={busy}>أضف</Button>
+                <BoxError msg={boxErr} />
               </div>
             ) : !opts.length && <p className="picker__none">لا توجد مصنعية بهذا الاسم. الإدارة تضيفها من الأصناف، أو تعطيك صلاحية «إضافة مصنعية جديدة بالاسم والسعر».</p>)}
           </div>

@@ -87,3 +87,5 @@ const typed = (x: string | number) => {
 };
 export const toPt = (x: string | number) => Math.round(typed(x) * PT_PER_EGP);
 export const toMilli = (x: string | number) => Math.round(typed(x) * MILLI);
+/** A typed percent ("12.5", "١٢٫٥") → basis points. */
+export const toBp = (x: string | number) => Math.round(typed(x) * 100);

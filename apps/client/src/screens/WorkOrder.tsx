@@ -15,7 +15,7 @@ import type { Condition } from "./ConditionReport";
 import "../diagnosis.css";
 import { CostDialog, paidWay, type CostRow } from "./ShopCosts";
 import { carName, CarPlate, CopyButton, useIsPhone, PhoneNumber, SignaturePad, useWaTemplates, WhatsAppButton, WO_TYPE } from "./common";
-import { fillTemplate, firstName, seesBillPrice, toPt, whatsappLink } from "@jc/core";
+import { fillTemplate, firstName, ptError, seesBillPrice, toPt, westernDigits, whatsappLink } from "@jc/core";
 
 
 export function WorkOrderScreen({ id }: { id: string }) {
@@ -282,7 +282,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
       )}
       <Dialog open={!!odoFix} onClose={() => setOdoFix(null)} title="تصحيح قراءة العداد"
         footer={<><Button onClick={() => setOdoFix(null)}>رجوع</Button><Button variant="primary" disabled={!odoFix?.km || (odoFix?.reason.trim().length ?? 0) < 3} onClick={async () => {
-          const r = await run(() => api(`/work-orders/${id}/odometer`, { method: "PATCH", body: { km: Number(odoFix!.km.replace(/[^\d]/g, "")), reason: odoFix!.reason.trim() } }), "اتصحح العداد.");
+          const r = await run(() => api(`/work-orders/${id}/odometer`, { method: "PATCH", body: { km: Number(westernDigits(odoFix!.km).replace(/\D/g, "")), reason: odoFix!.reason.trim() } }), "اتصحح العداد.");
           if (r) setOdoFix(null);
         }}>حفظ</Button></>}>
         {odoFix && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
@@ -301,13 +301,13 @@ export function WorkOrderScreen({ id }: { id: string }) {
         </div>
       </Dialog>
       <Dialog open={approveOpen} onClose={() => setApproveOpen(false)} title="تسجيل موافقة على تكلفة جديدة"
-        footer={<><Button onClick={() => setApproveOpen(false)}>رجوع</Button><Button variant="primary" disabled={!approval.newPt || !approval.by.trim()} onClick={async () => {
+        footer={<><Button onClick={() => setApproveOpen(false)}>رجوع</Button><Button variant="primary" disabled={!approval.newPt || !approval.by.trim() || !!ptError(toPt(approval.newPt))} onClick={async () => {
           const r = await run(() => api(`/work-orders/${id}/approvals`, { method: "POST", body: { newPt: toPt(approval.newPt), approvedByName: approval.by, method: approval.method } }), "سُجلت الموافقة.");
           if (r) setApproveOpen(false);
         }}>حفظ الموافقة</Button></>}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           <Field label="التقدير السابق"><Input num readOnly value={wo.estimatePt != null ? f.pt(wo.estimatePt) : "—"} /></Field>
-          <Field label="التكلفة الجديدة" required><Input num type="number" min={0} value={approval.newPt} placeholder={String(Math.ceil(t.statementGrossPt / 100 / 500) * 500)} onChange={(e) => setApproval({ ...approval, newPt: e.target.value })} /></Field>
+          <Field label="التكلفة الجديدة" required error={approval.newPt ? ptError(toPt(approval.newPt)) : null}><Input num type="number" min={0} value={approval.newPt} placeholder={String(Math.ceil(t.statementGrossPt / 100 / 500) * 500)} onChange={(e) => setApproval({ ...approval, newPt: e.target.value })} /></Field>
           <Field label="وافق" required><Input value={approval.by} placeholder={c.name} onChange={(e) => setApproval({ ...approval, by: e.target.value })} /></Field>
           <Field label="طريقة الموافقة" required>
             <Select value={approval.method} onChange={(e) => setApproval({ ...approval, method: e.target.value as typeof approval.method })}><option value="phone">تليفون</option><option value="whatsapp">واتساب</option><option value="in_person">حضوريًا</option></Select>

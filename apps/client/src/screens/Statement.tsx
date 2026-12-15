@@ -1,22 +1,28 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, XCircle } from "lucide-react";
 import { Badge, Button, DL, Dialog, Field, IconButton, Input, Menu, Money, Panel, Segmented, Select, Textarea, useFmt, useToast, When } from "@jc/ui";
-import { amountInWords, uuidv7, toPt, type Category, type Discount } from "@jc/core";
+import { bpError, ptError, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, useHotkey, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
 import { invalidateAll, useAction, useApi, useSetting } from "../data/hooks";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type Technician, type WorkOrder } from "../data/types";
-import { LinesTable, NO_VAT, totalsOf, type Vat } from "./lines";
+import { LinesTable, NO_VAT, totalsOf, wordsOf, type Vat } from "./lines";
 import { carName, CarPlate, WhatsAppButton } from "./common";
 import { ConfirmBadge, isInstapay, ReceiverPick, useReceivers } from "./Receiver";
 
 type Disc = { mode: "amount" | "pct"; value: string };
 type PayRow = { key: string; methodId: string; amount: string; reference: string; receiverId?: string };
+/** Read like every other box (toPt / toBp: Arabic digits, one comma rule). */
 const toDiscount = (d: Disc): Discount | undefined => {
-  const n = Number(d.value);
-  if (!d.value || !Number.isFinite(n) || n <= 0) return undefined;
-  return d.mode === "amount" ? { mode: "amount", valuePt: Math.round(n * 100) } : { mode: "percent", valueBp: Math.round(n * 100) };
+  const n = d.mode === "amount" ? toPt(d.value) : toBp(d.value);
+  if (!d.value.trim() || !Number.isFinite(n) || n <= 0) return undefined;
+  return d.mode === "amount" ? { mode: "amount", valuePt: n } : { mode: "percent", valueBp: n };
+};
+/** The approved limits: an amount up to 10,000,000 EGP, a percent up to 100%. */
+const discountError = (d: Disc) => {
+  const x = toDiscount(d);
+  return !x ? null : x.mode === "amount" ? ptError(x.valuePt) : bpError(x.valueBp);
 };
 const fromDiscount = (d?: Statement["discounts"][string]): Disc => !d ? { mode: "amount", value: "" } : d.mode === "amount" ? { mode: "amount", value: String(d.valuePt / 100) } : { mode: "pct", value: String(d.valueBp / 100) };
 
@@ -91,6 +97,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const validate = () => {
     const missingRef = pays.find((p) => payPt(p) > 0 && methods.find((m) => m.id === p.methodId)?.needsReference && !p.reference.trim());
     if (missingRef) { toast(`اكتب رقم المرجع لدفعة ${methods.find((m) => m.id === missingRef.methodId)!.label}.`, "bad"); return false; }
+    const limit = [dLabor, dParts, dServices].map(discountError).find(Boolean) ?? pays.map((p) => ptError(payPt(p))).find(Boolean);
+    if (limit) { toast(limit, "bad"); return false; }
     if (remaining !== 0) { toast(remaining > 0 ? <>متبقي <Money pt={remaining} /> بدون طريقة دفع. سجّله دفعة أو آجل.</> : "المدفوع أكثر من المطلوب.", "bad"); return false; }
     return true;
   };
@@ -221,7 +229,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
                   <div className="totals__disc-row" key={label}>
                     <span>{label}</span>
                     <Segmented size="sm" label={`نوع ${label}`} value={d.mode} onChange={(m) => set({ ...d, mode: m })} options={[{ value: "amount", label: "مبلغ" }, { value: "pct", label: "%" }]} />
-                    <Input size="sm" num type="number" min={0} value={d.value} placeholder="0" aria-label={label} onChange={(e) => set({ ...d, value: e.target.value })} />
+                    <Input size="sm" num type="number" min={0} value={d.value} placeholder="0" aria-label={label} className={discountError(d) ? "is-invalid" : undefined} aria-invalid={!!discountError(d)} onChange={(e) => set({ ...d, value: e.target.value })} />
+                    {discountError(d) && <span className="field__error" role="alert">{discountError(d)}</span>}
                   </div>
                 ))}
               </div>
@@ -241,7 +250,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
             <div className="totals__due">
               <span className="totals__due-label"><span>إجمالي المطلوب</span></span>
               <span className="totals__due-value"><Money pt={t.amountDuePt} /></span>
-              <span className="totals__words">{f.hidden ? "" : amountInWords(t.amountDuePt)}</span>
+              <span className="totals__words">{f.hidden ? "" : wordsOf(t.amountDuePt)}</span>
             </div>
           </div>
 
@@ -262,7 +271,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
                     <Select size="sm" value={p.methodId} aria-label={`طريقة الدفع ${i + 1}`} onChange={(e) => setP({ methodId: e.target.value, receiverId: undefined })}>
                       {methods.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                     </Select>
-                    <Input size="sm" num type="number" min={0} value={p.amount} placeholder="المبلغ" aria-label={`مبلغ ${m?.label}`} onChange={(e) => setP({ amount: e.target.value })} />
+                    <Input size="sm" num type="number" min={0} value={p.amount} placeholder="المبلغ" aria-label={`مبلغ ${m?.label}`} className={ptError(payPt(p)) ? "is-invalid" : undefined} aria-invalid={!!ptError(payPt(p))} title={ptError(payPt(p)) ?? undefined} onChange={(e) => setP({ amount: e.target.value })} />
                     {pays.length > 1 ? <IconButton size="sm" label="حذف الدفعة" onClick={() => setPays(pays.filter((x) => x.key !== p.key))}><Trash2 /></IconButton> : <span />}
                     {m?.needsReference && (
                       <div className={`pay__ref${!p.reference && payPt(p) > 0 ? " is-invalid" : ""}`}>
@@ -271,6 +280,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
                         <Input size="sm" value={p.reference} placeholder={`رقم المرجع من ${m.label === "فيزا" ? "ماكينة الفيزا" : m.label}`} aria-label="رقم المرجع" onChange={(e) => setP({ reference: e.target.value })} />
                       </div>
                     )}
+                    {ptError(payPt(p)) && <span className="pay__ref field__error" role="alert">{ptError(payPt(p))}</span>}
                     {m?.isCredit && <span className="pay__ref hint-line">يُضاف على حساب العميل كمديونية.</span>}
                   </div>
                 );

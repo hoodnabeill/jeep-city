@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { PenLine, Plus, Save, Search, SearchX, Trash2, X } from "lucide-react";
 import { Badge, Button, EmptyState, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, useFmt } from "@jc/ui";
-import { amountInWords, toMilli, toPt, uuidv7, type Category } from "@jc/core";
+import { ptError, qtyError, toMilli, toPt, uuidv7, type Category } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, useCan } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi, useSetting } from "../data/hooks";
 import type { CatalogHit, Customer, PaymentMethod } from "../data/types";
-import { NO_VAT, totalsOf, type Vat } from "./lines";
+import { lineAmount, NO_VAT, totalsOf, wordsOf, type Vat } from "./lines";
 import { SearchTools } from "./SearchTools";
 import { isInstapay, ReceiverPick, useReceivers } from "./Receiver";
 
@@ -70,14 +70,18 @@ function NewSale() {
 
   const addHit = (h: CatalogHit) => {
     const at = lines.findIndex((l) => l.hit?.variantId === h.variantId);
-    if (at >= 0) setLines(lines.map((l, k) => (k === at ? { ...l, qty: String((Number(l.qty) || 0) + 1) } : l)));
+    if (at >= 0) setLines(lines.map((l, k) => (k === at ? { ...l, qty: String(((toMilli(l.qty) || 0) + 1000) / 1000) } : l)));
     // Billing: the server sends sellPricePt to whoever can bill, so `?? 0` only satisfies the optional type.
     else setLines([...lines, { key: uuidv7(), hit: h, name: h.name, category: h.isService ? "service" : h.type, unitPricePt: h.sellPricePt ?? 0, qty: "1" }]);
     setQ(""); setHits([]);
     addRef.current?.focus();
   };
   const freePt = free ? toPt(free.price || "0") : 0;
-  const freeOk = !!free && free.name.trim().length >= 2 && free.price.trim() !== "" && Number.isFinite(freePt) && freePt >= 0 && toMilli(free.qty || "0") > 0;
+  const freeQty = free ? toMilli(free.qty || "0") : 0;
+  // The approved limits (100,000 units, 10,000,000 EGP), shown under the box like any field error.
+  const freePriceErr = free?.price.trim() ? ptError(freePt) : null, freeQtyErr = free?.qty.trim() ? qtyError(freeQty) : null;
+  const freeOk = !!free && free.name.trim().length >= 2 && free.price.trim() !== "" && Number.isFinite(freePt) && freePt >= 0 && freeQty > 0 && !freePriceErr && !freeQtyErr;
+  const qtyErr = (qty: string) => (qty.trim() ? qtyError(toMilli(qty)) : null);
   const addFree = () => {
     if (!free || !freeOk) return;
     setLines([...lines, { key: uuidv7(), hit: null, name: free.name.trim(), category: free.kind, unitPricePt: freePt, qty: free.qty }]);
@@ -106,7 +110,9 @@ function NewSale() {
     } }), "تم حفظ البيع المباشر.");
     if (r) go(`/statements/${r.id}`);
   };
-  const valid = (mode === "counter" || customer) && lines.length > 0 && lines.every((l) => toMilli(l.qty) > 0) && (!m?.needsReference || reference.trim());
+  // One payment carries the whole amount, and a payment is at most 10,000,000 EGP.
+  const dueErr = ptError(t.amountDuePt);
+  const valid = (mode === "counter" || customer) && lines.length > 0 && lines.every((l) => toMilli(l.qty) > 0 && !qtyErr(l.qty)) && !dueErr && (!m?.needsReference || reference.trim());
   const typeBuyer = (patch: Partial<Buyer>, typed: string) => { setBuyer({ ...buyer, ...patch }); setSugQ(typed); };
   const sugList = sugQ.trim() ? (sugs.data ?? []).filter((s) => s.name !== buyer.name || s.mobile !== buyer.mobile) : [];
 
@@ -152,9 +158,9 @@ function NewSale() {
                     <span className="cell-main">{l.name}</span> {l.hit?.grade && <GradeBadge grade={l.hit.grade} />}
                     {l.hit ? <span className="cell-sub lat">{l.hit.code}</span> : <span className="cell-sub">بند حر · {FREE_KINDS.find((k) => k.value === l.category)?.label}</span>}
                   </td>
-                  <td><Input size="sm" num type="number" min={0} step={l.hit?.type === "oil" ? 0.5 : 1} value={l.qty} aria-label={`كمية ${l.name}`} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, qty: e.target.value } : x)))} /></td>
+                  <td><Input size="sm" num type="number" min={0} step={l.hit?.type === "oil" ? 0.5 : 1} value={l.qty} aria-label={`كمية ${l.name}`} className={qtyErr(l.qty) ? "is-invalid" : undefined} aria-invalid={!!qtyErr(l.qty)} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, qty: e.target.value } : x)))} />{qtyErr(l.qty) && <span className="field__error" role="alert">{qtyErr(l.qty)}</span>}</td>
                   <td className="num"><Money pt={l.unitPricePt} cur={false} /></td>
-                  <td className="num"><Money pt={Math.round(((toMilli(l.qty) || 0) * l.unitPricePt) / 1000)} cur={false} /></td>
+                  <td className="num"><Money pt={lineAmount({ qtyMilli: toMilli(l.qty) || 0, unitPricePt: l.unitPricePt })} cur={false} /></td>
                   <td><IconButton size="sm" label="حذف" onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 /></IconButton></td>
                 </tr>
               ))}
@@ -171,8 +177,8 @@ function NewSale() {
             <div className="ds-free" role="group" aria-label="بند حر">
               <Field label="الاسم"><Input value={free.name} onChange={(e) => setFree({ ...free, name: e.target.value })} placeholder="مثلًا: غسيل" maxLength={80} autoFocus onKeyDown={(e) => e.key === "Enter" && addFree()} /></Field>
               <Field label="النوع"><Segmented size="sm" label="نوع البند" value={free.kind} onChange={(kind) => setFree({ ...free, kind })} options={FREE_KINDS} /></Field>
-              <Field label="السعر"><Input num inputMode="decimal" value={free.price} onChange={(e) => setFree({ ...free, price: e.target.value })} placeholder="بالجنيه" onKeyDown={(e) => e.key === "Enter" && addFree()} /></Field>
-              <Field label="الكمية"><Input num inputMode="decimal" value={free.qty} onChange={(e) => setFree({ ...free, qty: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addFree()} /></Field>
+              <Field label="السعر" error={freePriceErr}><Input num inputMode="decimal" value={free.price} onChange={(e) => setFree({ ...free, price: e.target.value })} placeholder="بالجنيه" onKeyDown={(e) => e.key === "Enter" && addFree()} /></Field>
+              <Field label="الكمية" error={freeQtyErr}><Input num inputMode="decimal" value={free.qty} onChange={(e) => setFree({ ...free, qty: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addFree()} /></Field>
               <div className="ds-free__act">
                 <Button variant="secondary" icon={<Plus />} disabled={!freeOk} onClick={addFree}>أضف</Button>
                 <IconButton label="إلغاء" onClick={() => setFree(null)}><X /></IconButton>
@@ -204,7 +210,8 @@ function NewSale() {
         <div className="totals__due ds-bar__due">
           <span className="totals__due-label"><span>المطلوب</span></span>
           <span className="totals__due-value"><Money pt={t.amountDuePt} /></span>
-          <span className="totals__words">{f.hidden ? "" : amountInWords(t.amountDuePt)}</span>
+          <span className="totals__words">{f.hidden ? "" : wordsOf(t.amountDuePt)}</span>
+          {dueErr && !f.hidden && <span className="field__error" role="alert">{dueErr} قسّم البيع على أكتر من فاتورة.</span>}
         </div>
         <div className="ds-bar__pay">
           <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => { setMethodId(e.target.value); setReceiverId(""); }}>{payMethods.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select></Field>
