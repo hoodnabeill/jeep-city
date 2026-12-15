@@ -27,9 +27,10 @@ ssl_protocols TLSv1.2 TLSv1.3;
 ssl_session_cache shared:jc_tls:1m;
 ssl_session_timeout 1d;
 # Plain http from a shop device: pages move to the https name; the API refuses, so no password or login token crosses
-# the Wi-Fi in the clear (old apps that still try http://<LAN IP> fall back to the tunnel by themselves).
+# the Wi-Fi in the clear. 503 (not reached the API): old apps that still try http://<LAN IP> switch to their next
+# address, the tunnel, at once.
 if (\$jc_lan_http = page) { return 302 https://$NAME\$request_uri; }
-if (\$jc_lan_http = api) { return 403 '{"error":{"code":"use_https","message":"افتح البرنامج من العنوان الآمن: https://$NAME"}}'; }
+if (\$jc_lan_http = api) { return 503 '{"error":{"code":"use_https","message":"افتح البرنامج من العنوان الآمن: https://$NAME"}}'; }
 EOF
 }
 
