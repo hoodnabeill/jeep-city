@@ -1280,6 +1280,7 @@ a.strip__cell:hover { background: var(--surface-hover); }
 .sr-confirm li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; }
 .sr-confirm li + li { border-top: 1px solid var(--line); }
 .sr-list__lines, .sr-list__reason { white-space: normal; max-width: 280px; }
+.sr-list__lines { min-width: 200px; }
 @media screen and (max-width: 760px) {
   /* The bottom bar carries the value and the save, so the side box keeps only the refund way and the reason. */
   .sr-side .btn--primary, .sr-side .totals__due { display: none; }

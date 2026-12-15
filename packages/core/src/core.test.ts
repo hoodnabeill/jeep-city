@@ -140,10 +140,11 @@ describe("sales return value", () => {
     const first = returnPlan(t, lines, {}, { a: qty(1) });
     const rest = returnPlan(t, lines, { a: qty(1) }, { a: qty(2), b: qty(1), c: qty(1) });
     expect(first.totalPt + rest.totalPt).toBe(t.amountDuePt);
-    // More than is left is flagged, and its value counts only what is left.
-    const over = returnPlan(t, lines, { a: qty(1) }, { a: qty(3) });
+    // More than is left is flagged and counts for nothing (the server refuses it).
+    const over = returnPlan(t, lines, { a: qty(1) }, { a: qty(3), b: qty(1) });
     expect(over.over).toBe(true);
-    expect(over.lines[0]).toMatchObject({ over: true, valuePt: returnValuePt(t, lines[0], qty(1), qty(2)) });
+    expect(over.lines[0]).toMatchObject({ over: true, valuePt: 0 });
+    expect(over.totalPt).toBe(returnValuePt(t, lines[1], 0, qty(1)));
     // A box left empty, zero or not a number picks nothing.
     expect(returnPlan(t, lines, {}, { a: Number.NaN, b: 0, c: -1000 })).toMatchObject({ totalPt: 0, count: 0, over: false });
   });

@@ -45,7 +45,10 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const canCancel = useCan("statement.cancel");
   const canReturn = useCan("salesReturn.manage");
   // Sales returns on this statement: listed under it, and the money they paid back is no longer owed on it.
-  const rets = useApi<StatementReturns>(saved ? `/statements/${saved.id}/returns` : null).data;
+  const retsQ = useApi<StatementReturns>(saved ? `/statements/${saved.id}/returns` : null);
+  const rets = retsQ.data;
+  // Until they are known, what is still owed is not shown (a return paid back would read as money missing).
+  const retsPending = !!saved && !rets && retsQ.loading;
   const vat = useSetting<Vat>("vat", NO_VAT);
   const discCats = useSetting<Category[]>("discounts.categories", ["labor", "part"]);
   const f = useFmt();
@@ -313,7 +316,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
             <div className="pay__sum" style={{ fontWeight: 600 }}><span>المدفوع</span><Money pt={paid + otherRefunds} cur={false} /></div>
             {paidBack > 0 && <div className="pay__sum"><span>مرتجع اترد للعميل</span><Money pt={paidBack} cur={false} /></div>}
             {credit > 0 && <div className="pay__sum debt"><span>آجل على العميل</span><Money pt={credit} cur={false} /></div>}
-            {remaining > 0 ? (
+            {retsPending ? null : remaining > 0 ? (
               <div className="pay__sum debt"><span><TriangleAlert size={16} style={{ display: "inline", verticalAlign: -3 }} /> متبقي بدون طريقة دفع</span><Money pt={remaining} cur={false} /></div>
             ) : remaining < 0 ? (
               <div className="pay__sum debt"><span>المدفوع أكثر من المطلوب</span><Money pt={-remaining} cur={false} /></div>

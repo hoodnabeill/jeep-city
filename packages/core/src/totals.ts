@@ -155,7 +155,8 @@ export function returnValuePt(
 
 /**
  * The sales-return screen's sums, from the same returnValuePt the server books with: per line what was sold, already returned
- * and still returnable, the quantity picked (never more than is left: `over` flags a pick past it) and its value, and the total.
+ * and still returnable, the quantity picked and its value, and the total. A pick past what is left is flagged `over` and is worth 0
+ * (the server refuses it), so the total never counts it.
  */
 export function returnPlan<L extends { id: string; category: Category; qtyMilli: number; unitPricePt: number }>(
   totals: Parameters<typeof returnValuePt>[0], lines: L[], returned: Record<string, number>, picks: Record<string, number>,
@@ -165,8 +166,9 @@ export function returnPlan<L extends { id: string; category: Category; qtyMilli:
     const leftMilli = Math.max(0, l.qtyMilli - returnedMilli);
     const picked = picks[l.id];
     const qtyMilli = Number.isFinite(picked) && picked > 0 ? picked : 0;
-    const valuePt = qtyMilli ? returnValuePt(totals, l, returnedMilli, Math.min(qtyMilli, leftMilli)) : 0;
-    return { ...l, soldMilli: l.qtyMilli, returnedMilli, leftMilli, qtyMilli, valuePt, over: qtyMilli > leftMilli };
+    const over = qtyMilli > leftMilli;
+    const valuePt = qtyMilli && !over ? returnValuePt(totals, l, returnedMilli, qtyMilli) : 0;
+    return { ...l, soldMilli: l.qtyMilli, returnedMilli, leftMilli, qtyMilli, valuePt, over };
   });
   return { lines: out, totalPt: out.reduce((a, l) => a + l.valuePt, 0), count: out.filter((l) => l.qtyMilli > 0).length, over: out.some((l) => l.over) };
 }

@@ -217,7 +217,7 @@ export function ReturnsPanel({ ret, methods }: { ret: StatementReturns; methods:
                 <td className="num" style={{ textAlign: "right", fontWeight: 700 }}>{f.s(r.number)}</td>
                 <td><When iso={r.createdAt} /></td>
                 <td>{r.by ?? "—"}</td>
-                <td className="sr-list__lines">{r.lines.map((l, i) => <span key={i}>{l.name} × <span className="num">{f.n(l.qtyMilli / 1000)}</span>{i < r.lines.length - 1 ? "، " : ""}</span>)}</td>
+                <td className="sr-list__lines">{r.lines.map((l, i) => <div key={i}>{l.name} <span className="muted">×</span> <span className="num">{f.n(l.qtyMilli / 1000)}</span></div>)}</td>
                 <td>{label(r.refundMethodId)}</td>
                 <td className="num">{amt(r.totalPt)}</td>
                 <td className="sr-list__reason">{r.reason}</td>
