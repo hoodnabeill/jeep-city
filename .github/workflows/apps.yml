@@ -2,8 +2,11 @@
 #   Windows  → Jeep City installer (.exe, Tauri NSIS)        artifact "windows-installer"
 #   Linux    → AppImage + .deb (Arch/Omarchy: apps/desktop/linux/install.sh builds a pacman package instead)
 #                                                             artifact "linux-app"
-#   Android  → debug APK (installable on any phone)           artifact "android-apk"
-#   Phones   → web.zip + web.json: the screens alone, picked up by installed phone apps without reinstalling
+#   Android  → release APK signed with the shop keystore      artifact "android-apk"
+#              (secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)
+#   Phones   → web.zip + web.json: the screens alone, picked up by installed phone apps without reinstalling;
+#              web.json is signed with the secret WEB_UPDATE_SIGNING_KEY (apps/mobile/scripts/web-bundle.mjs)
+#   Without these secrets an ordinary push still builds (with a warning); a release tag fails.
 #   iOS      → unsigned .ipa                                   artifact "ios-ipa"; installed with SideStore/AltStore,
 #              which signs it with the phone owner's free Apple ID (no paid developer account)
 # Runs on pushes to main, on version tags (v*) and by hand. A tag also attaches the files to a GitHub Release.
@@ -94,19 +97,44 @@ jobs:
         run: |
           npm run build:app -w @jc/client
           cd apps/mobile && npx cap sync android
-      - name: Build APK
+      # Release build (not debuggable), signed with the shop's keystore (build.gradle reads the JC_ANDROID_* variables).
+      # Without the keystore secret: a release tag fails; any other push signs with the runner's debug key and warns.
+      - name: Build the release APK
         working-directory: apps/mobile/android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          JC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          JC_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          JC_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$JC_ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$JC_ANDROID_KEY_ALIAS" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is set but ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS is missing."; exit 1
+            fi
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/shop.keystore"
+            export JC_ANDROID_KEYSTORE="$RUNNER_TEMP/shop.keystore"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::Android APK not signed: add the ANDROID_KEYSTORE_BASE64 secret (and its passwords) before tagging a release."; exit 1
+          else
+            echo "::warning::Android APK signed with a throwaway debug key: ANDROID_KEYSTORE_BASE64 is not set (fine for a test build, not for shop phones)."
+          fi
+          chmod +x gradlew
+          status=0; ./gradlew assembleRelease --no-daemon || status=$?
+          rm -f "$RUNNER_TEMP/shop.keystore"
+          exit $status
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: apps/mobile/android/app/build/outputs/apk/debug/*.apk
+          path: apps/mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-      # Over-the-air update for the installed phone apps (see apps/client/src/native.ts): the built screens and their checksum.
-      - name: Pack the screens for phone updates
+      # Over-the-air update for the installed phone apps (see apps/client/src/native.ts): the built screens, their
+      # checksum, and the shop's signature over both. The script fails a release tag that would ship unsigned.
+      - name: Pack and sign the screens for phone updates
+        env:
+          WEB_UPDATE_SIGNING_KEY: ${{ secrets.WEB_UPDATE_SIGNING_KEY }}
         run: |
           (cd apps/client/dist && zip -qr "$GITHUB_WORKSPACE/web.zip" .)
-          node -e "const f=require(\"fs\"),c=require(\"crypto\");f.writeFileSync(\"web.json\",JSON.stringify({version:require(\"./apps/client/package.json\").version,sha256:c.createHash(\"sha256\").update(f.readFileSync(\"web.zip\")).digest(\"hex\")}))"
+          node apps/mobile/scripts/web-bundle.mjs web.zip web.json
       - uses: actions/upload-artifact@v4
         with:
           name: web-bundle

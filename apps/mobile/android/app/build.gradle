@@ -16,8 +16,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release APKs are signed with the shop's own keystore (S7b). CI decodes it from the ANDROID_KEYSTORE_BASE64
+    // secret and passes its path and passwords in these variables. Without them (a test build or a developer's
+    // machine) the release build is signed with the local debug key instead: still installable, still not debuggable,
+    // but it cannot update or be updated by a shop-signed install. CI refuses to tag a release that way.
+    def shopKeystore = System.getenv("JC_ANDROID_KEYSTORE")
+    signingConfigs {
+        if (shopKeystore) {
+            shop {
+                storeFile file(shopKeystore)
+                storePassword System.getenv("JC_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("JC_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("JC_ANDROID_KEY_PASSWORD") ?: System.getenv("JC_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            debuggable false
+            signingConfig shopKeystore ? signingConfigs.shop : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
