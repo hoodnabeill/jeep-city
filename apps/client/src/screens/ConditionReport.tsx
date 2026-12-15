@@ -79,6 +79,7 @@ export function ConditionReport({ id }: { id: string }) {
   const canFee = useCan("labor.free") || canPrice;
   const canBill = useCan("statement.create");
   const money = useMoney();
+  const canReport = useCan("conditionReport.manage");
   const woq = useApi<WorkOrder>(`/work-orders/${id}`);
   const cq = useApi<Condition>(`/work-orders/${id}/condition`);
   const [checks, setChecks] = useState<CheckItem[] | null>(null);
@@ -116,7 +117,10 @@ export function ConditionReport({ id }: { id: string }) {
     const row: CheckItem = { system, item: "", status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null, custom: true, _k: `k${++seq}` };
     setMany(at < 0 ? [...checks.filter((x) => x.system !== EXTRA), row, ...checks.filter((x) => x.system === EXTRA)] : [...checks.slice(0, at + 1), row, ...checks.slice(at + 1)]);
   };
+  // «تقارير الحالة» writes the report, and only while the job is open (the server refuses the rest).
+  const canSave = canReport && wo.editable;
   const save = async () => {
+    if (!canSave) return run(async () => { throw new Error(canReport ? "أمر الشغل اتقفل، وتقرير الحالة بتاعه مايتغيرش." : "تقارير الحالة مش من صلاحياتك. اطلب من الإدارة تفعيلها."); });
     if (!checks.some((x) => x.status !== "unchecked") && !summary.trim()) return run(async () => { throw new Error("اكتب التشخيص أو افحص بند واحد على الأقل قبل الحفظ."); });
     setBusy(true);
     // a check of his own left without a name is dropped
@@ -146,7 +150,7 @@ export function ConditionReport({ id }: { id: string }) {
         actions={(!phone || cq.data?.saved) && <>
           <WhatsAppButton phone={c.whatsapp ?? c.mobile} size="md" label="إرسال للعميل" text={`أهلًا ${firstName(c.name)}، تقرير حالة سيارتك من Jeep City جاهز.`} />
           <Button icon={<Printer />} disabled={dirty || !cq.data?.saved} onClick={() => go(`/print/condition/${wo.id}`)}>طباعة / PDF</Button>
-          <Button variant="primary" className="hide-sm" icon={<Save />} disabled={!dirty || busy} onClick={save}>حفظ التقرير</Button>
+          <Button variant="primary" className="hide-sm" icon={<Save />} disabled={!dirty || busy || !canSave} onClick={save}>حفظ التقرير</Button>
         </>} />
 
       {!(fresh && done === 0) && <div className="dx-progress" aria-label="تقدّم الفحص">
@@ -269,7 +273,7 @@ export function ConditionReport({ id }: { id: string }) {
           <div className="wo-paybar__sum"><span>اتفحص</span><span className="num">{f.n(done)} / {f.n(checks.length)}</span></div>
           {!dirty && cq.data?.saved && canBill && wo.editable && wo.lines.length > 0
             ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/new?wo=${wo.id}`)}>عمل بيان للعميل</Button>
-            : <Button variant="primary" icon={<Save />} disabled={!dirty || busy} onClick={save}>{busy ? "جاري الحفظ…" : dirty ? "حفظ التقرير" : "محفوظ"}</Button>}
+            : <Button variant="primary" icon={<Save />} disabled={!dirty || busy || !canSave} onClick={save}>{busy ? "جاري الحفظ…" : dirty ? "حفظ التقرير" : "محفوظ"}</Button>}
         </>}
       </div>
     </div>

@@ -8,7 +8,7 @@ import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { and, asc, eq, ne, notInArray } from "drizzle-orm";
 import { can, seesBillPrice, uuidv7 } from "@jc/core";
 import { z } from "zod";
-import { actorOf } from "../auth/auth";
+import { actorOf, requirePerm } from "../auth/auth";
 import { audit } from "../audit";
 import { ptIn } from "../http";
 import type { Db } from "../db/client";
@@ -60,12 +60,15 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     return { saved: false, updatedAt: null, summary: null, by: null, items: list.map((x) => ({ ...x, custom: false, status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null })) };
   });
 
-  app.put("/work-orders/:id/condition", { preHandler: auth }, async (req) => {
+  // Writing needs «تقارير الحالة» (conditionReport.manage); reading stays with the job (the work-order screen shows it).
+  app.put("/work-orders/:id/condition", { preHandler: [auth, requirePerm("conditionReport.manage")] }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { items, summary } = z.object({ items: z.array(Item).min(1).max(200), summary: z.string().trim().max(4000).nullable().optional() }).parse(req.body);
     const actor = actorOf(req);
     return db.transaction(async (tx) => {
       const { wo, report } = await load(tx as unknown as Db, id);
+      // The engineer's findings are a record of what was on the car: once the job is delivered or closed they stay as written.
+      if (wo.status !== "open" && wo.status !== "ready") throw new AppError(409, "work_order_closed", "أمر الشغل اتقفل، وتقرير الحالة بتاعه مايتغيرش.");
       const reportId = report?.id ?? uuidv7();
       if (!report) await tx.insert(conditionReports).values({ id: reportId, workOrderId: id, vehicleId: wo.vehicleId, summary: summary || null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
       else {
