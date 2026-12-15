@@ -141,6 +141,8 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
   app.post("/purchases", { preHandler: manage }, async (req, reply) => {
     const p = PurchaseIn.parse(req.body);
     const actor = actorOf(req);
+    // Paying it now is a supplier payment: the same cash.manage as /suppliers/:id/payments and old invoices.
+    if (p.payment !== "credit" && !can(actor, "cash.manage")) throw new AppError(403, "forbidden", deniedMessage("cash.manage"));
     const res = await once(db, actor, purchases, p.id, async (tx) => {
       const [s] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, p.supplierId));
       if (!s) throw notFound("المورد");

@@ -163,3 +163,22 @@ describe("stock count: cancel never overwrites an approval", () => {
     expect(c.status).toBe("approved");
   });
 });
+
+describe("purchases: paying from the drawer needs cash.manage", () => {
+  it("refuses a paid or part-paid purchase from a user without cash.manage; on credit still works", async () => {
+    const perms = [...roleDefaults("engineer").filter((p) => p !== "cash.manage"), "supplier.manage"];
+    expect((await call("PATCH", `/users/${t.engineerId}`, t.adminToken, { permissions: perms })).statusCode).toBe(200);
+    const sup = await call("POST", "/suppliers", t.adminToken, { name: "مورد الكاش" });
+    expect(sup.statusCode).toBe(201);
+    const part = await makeItem(t.db, { code: "S3C-7", name: "كاوتش", type: "part", pricePt: egp(10) });
+    const buy = (payment: string, extra: object = {}) => call("POST", "/purchases", t.engineerToken, { id: uuidv7(), supplierId: sup.json().id, purchaseDate: cairo(new Date()), payment, lines: [{ variantId: part.variantId, qtyMilli: qty(1), unitCostPt: egp(100) }], ...extra });
+    const before = await t.db.select().from(cashMovements);
+
+    expect((await buy("paid")).statusCode).toBe(403);
+    expect((await buy("partial", { paidPt: egp(40) })).statusCode).toBe(403);
+    expect(await t.db.select().from(cashMovements)).toHaveLength(before.length);
+    expect((await buy("credit")).statusCode).toBe(201);
+    expect((await call("POST", "/purchases", t.adminToken, { id: uuidv7(), supplierId: sup.json().id, purchaseDate: cairo(new Date()), payment: "paid", lines: [{ variantId: part.variantId, qtyMilli: qty(1), unitCostPt: egp(100) }] })).statusCode).toBe(201);
+    await call("PATCH", `/users/${t.engineerId}`, t.adminToken, { permissions: null });
+  });
+});
