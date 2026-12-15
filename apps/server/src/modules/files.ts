@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { asc, eq } from "drizzle-orm";
-import { uuidv7 } from "@jc/core";
+import { can, deniedMessage, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf, requirePerm } from "../auth/auth";
 import { audit, type Actor } from "../audit";
@@ -31,14 +31,18 @@ export async function saveFile(db: Db, cfg: Config, actor: Actor, buf: Buffer, m
 }
 
 export function fileRoutes(app: FastifyInstance, db: Db, cfg: Config, auth: preHandlerHookHandler) {
+  const job = [auth, requirePerm("workOrder.edit")];
+  /** The customer signs at intake (workOrder.create) or later on the job (workOrder.edit), and only while the car is in the shop. */
   app.post("/work-orders/:id/signature", { preHandler: auth }, async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    const actor = actorOf(req);
+    if (!can(actor, "workOrder.create") && !can(actor, "workOrder.edit")) throw new AppError(403, "forbidden", deniedMessage("workOrder.edit"));
     const { dataUrl } = z.object({ dataUrl: z.string().max(600_000).startsWith("data:image/png;base64,") }).parse(req.body);
     const buf = Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
     if (buf.length < 57 || !buf.subarray(0, 8).equals(PNG)) throw new AppError(422, "bad_signature", "صورة التوقيع غير صالحة. امسح وأعد التوقيع.");
-    const [wo] = await db.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.id, id));
+    const [wo] = await db.select({ id: workOrders.id, status: workOrders.status }).from(workOrders).where(eq(workOrders.id, id));
     if (!wo) throw new AppError(404, "not_found", "أمر الشغل غير موجود.");
-    const actor = actorOf(req);
+    if (wo.status !== "open" && wo.status !== "ready") throw new AppError(409, "work_order_closed", "أمر الشغل اتقفل، وتوقيع العميل عليه مايتغيرش.");
     const fileId = await saveFile(db, cfg, actor, buf, "image/png", "png");
     await db.update(workOrders).set({ signatureFileId: fileId, updatedAt: new Date() }).where(eq(workOrders.id, id));
     await audit(db, actor, "work_order.signature", "work_order", id, null, { fileId });
@@ -63,13 +67,13 @@ export function fileRoutes(app: FastifyInstance, db: Db, cfg: Config, auth: preH
     return { id: photoId };
   });
 
-  app.get("/work-orders/:id/photos", { preHandler: auth }, async (req) => {
+  app.get("/work-orders/:id/photos", { preHandler: job }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     return db.select({ id: workOrderPhotos.id, at: workOrderPhotos.createdAt, note: workOrderPhotos.note, by: users.displayName })
       .from(workOrderPhotos).leftJoin(users, eq(users.id, workOrderPhotos.createdBy)).where(eq(workOrderPhotos.workOrderId, id)).orderBy(asc(workOrderPhotos.createdAt));
   });
 
-  app.get("/photos/:id", { preHandler: auth }, async (req) => {
+  app.get("/photos/:id", { preHandler: job }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const [row] = await db.select({ f: files }).from(workOrderPhotos).innerJoin(files, eq(files.id, workOrderPhotos.fileId)).where(eq(workOrderPhotos.id, id));
     if (!row) throw new AppError(404, "not_found", "الصورة غير موجودة.");
@@ -78,7 +82,7 @@ export function fileRoutes(app: FastifyInstance, db: Db, cfg: Config, auth: preH
     return { dataUrl: `data:${row.f.mime};base64,${buf.toString("base64")}` };
   });
 
-  app.get("/work-orders/:id/signature", { preHandler: auth }, async (req) => {
+  app.get("/work-orders/:id/signature", { preHandler: job }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const [row] = await db.select({ f: files }).from(workOrders).innerJoin(files, eq(files.id, workOrders.signatureFileId)).where(eq(workOrders.id, id));
     if (!row) return { dataUrl: null, at: null };

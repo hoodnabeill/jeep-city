@@ -48,7 +48,8 @@ export const CreateWO = Header.extend({
   /** The person saw "this car already has open job N" and still wants a second one. */
   allowSecond: z.boolean().optional(),
   marks: z.array(z.object({ x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000), kind: z.enum(["scratch", "dent", "damage"]), note: z.string().max(300).default("") })).max(40).optional(),
-  signatureFileId: z.uuid().optional(),
+  // No signatureFileId: the signature is saved on the job by POST /work-orders/:id/signature only, so a new job can never
+  // carry another customer's signature file (an old queued body that has one replays without it).
 });
 
 const OPEN = ["open", "ready"] as const;
@@ -98,7 +99,7 @@ export async function createWorkOrder(db: Db, actor: Actor, raw: unknown) {
       odometerIn: w.odometerIn, comeback: w.comeback ?? false, faultType: w.faultType ?? null, repairType: w.repairType ?? null, booking: w.booking ?? null,
       insuranceCompany: w.insuranceCompany ?? null, complaint: w.complaint ?? null, engineerNotes: w.engineerNotes ?? null, customerNotes: w.customerNotes ?? null,
       internalNotes: w.internalNotes ?? null, fuelLevel: w.fuelLevel ?? null, belongings: w.belongings ?? [], estimatePt: w.estimatePt ?? null,
-      signatureFileId: w.signatureFileId ?? null, warehouseId: await mainWarehouseId(tx), createdBy: actor.id, deviceId: actor.deviceId ?? null,
+      warehouseId: await mainWarehouseId(tx), createdBy: actor.id, deviceId: actor.deviceId ?? null,
     });
     await tx.insert(odometerReadings).values({ id: uuidv7(), vehicleId: v.id, km: w.odometerIn, readAt: new Date(), workOrderId: w.id, overrideReason: prev !== null && w.odometerIn < prev ? w.odometerReason! : null, createdBy: actor.id });
     if (w.technicianIds?.length) await setTechnicians(tx, w.id, w.technicianIds);
