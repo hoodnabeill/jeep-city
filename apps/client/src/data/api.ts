@@ -259,13 +259,16 @@ async function serverCall<T>(path: string, opts: { method?: Method; body?: unkno
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   inFlight++; if (opts.method && opts.method !== "GET") setConn("syncing");
+  // A request of a login that ended while it was on the way (switch user) is never sent again with the next user's login:
+  // the previous user's queued changes stay theirs, and the next user is not logged out by its refusal.
+  const epoch = sessionEpoch;
   try {
     let res = await rawFetch(path, init());
-    if (res.status === 401 && path !== "/auth/login" && (await refreshSession())) res = await rawFetch(path, init());
+    if (res.status === 401 && path !== "/auth/login" && epoch === sessionEpoch && (await refreshSession())) res = await rawFetch(path, init());
     setConn("online");
     const body = res.status === 204 ? null : await res.json().catch(() => null);
     if (!res.ok) {
-      if (res.status === 401 && path !== "/auth/login") sessionListeners.forEach((f) => f());
+      if (res.status === 401 && path !== "/auth/login" && epoch === sessionEpoch) sessionListeners.forEach((f) => f());
       const e = body?.error;
       throw new ApiError(res.status, e?.code ?? "error", e?.message ?? "حدث خطأ غير متوقع. حاول مرة أخرى.", e?.details);
     }
