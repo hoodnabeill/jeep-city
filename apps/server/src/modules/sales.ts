@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, deniedMessage, returnValuePt, searchKey, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
+import { amountInWords, cairoDay, can, deniedMessage, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -125,10 +125,11 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const q = z.object({ q: z.string().max(60).optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
     const key = searchKey(q.q ?? "");
     const like = `%${key}%`;
+    const phones = seesPhones(actorOf(req)); // no number search for someone who may not see the numbers
     const rows = await db.select({ s: statements, c: { name: customers.name, mobile: customers.mobile } }).from(statements).innerJoin(customers, eq(customers.id, statements.customerId))
       .where(and(
         eq(statements.kind, "direct_sale"), q.from ? gte(statements.statementDate, q.from) : undefined, q.to ? lte(statements.statementDate, q.to) : undefined,
-        key ? or(sql`${statements.number}::text like ${like}`, sql`${keyOf(statements.buyerName)} like ${like}`, ilike(statements.buyerMobile, like), ilike(customers.nameKey, like), ilike(customers.mobile, like)) : undefined,
+        key ? or(sql`${statements.number}::text like ${like}`, sql`${keyOf(statements.buyerName)} like ${like}`, phones ? ilike(statements.buyerMobile, like) : undefined, ilike(customers.nameKey, like), phones ? ilike(customers.mobile, like) : undefined) : undefined,
       )).orderBy(desc(statements.statementDate), desc(statements.createdAt)).limit(q.limit);
     const ids = rows.map((r) => r.s.id);
     const lines = ids.length ? await db.select({ statementId: docLines.statementId, name: docLines.name }).from(docLines).where(and(inArray(docLines.statementId, ids), isNull(docLines.archivedAt))).orderBy(docLines.createdAt) : [];
@@ -151,7 +152,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/direct-sales/buyers", { preHandler: [auth, requirePerm("statement.create")] }, async (req) => {
     const { q } = z.object({ q: z.string().max(60).optional() }).parse(req.query);
     const key = searchKey(q ?? "");
-    const digits = westernDigits(q ?? "").replace(/\D/g, "");
+    const digits = seesPhones(actorOf(req)) ? westernDigits(q ?? "").replace(/\D/g, "") : "";
     const last = sql`max(${statements.createdAt})`;
     const rows = await db.select({ name: statements.buyerName, mobile: statements.buyerMobile }).from(statements)
       .where(and(

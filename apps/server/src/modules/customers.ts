@@ -72,8 +72,11 @@ async function plateFields(db: Db, v: { plateType?: string; plateLetters?: strin
   }
 }
 
-/** Free-text lookup across customers and their cars: name, phone, plate (any order), chassis (any part). */
-export async function lookup(db: Db, q: string) {
+/**
+ * Free-text lookup across customers and their cars: name, phone, plate (any order), chassis (any part).
+ * `phones` false (no customer.viewPhone): the number is not searched, or typing digits one by one would rebuild a hidden number.
+ */
+export async function lookup(db: Db, q: string, phones = true) {
   const text = westernDigits(q).trim();
   const key = searchKey(text);
   if (key.length < 2) return [];
@@ -84,7 +87,7 @@ export async function lookup(db: Db, q: string) {
       text.length >= 8 ? sql`length(${vehicles.chassis}) >= 5 and ${text.toUpperCase()} like '%' || upper(${vehicles.chassis})` : undefined,
       plate?.letters ? ilike(vehicles.plateKey, `%${searchKey(plate.letters)}%${plate.digits}%`) : undefined,
       plate && !plate.letters && plate.digits ? ilike(vehicles.plateDigits, `%${plate.digits}%`) : undefined,
-      ilike(customers.nameKey, `%${key}%`), ilike(customers.mobile, `%${key}%`),
+      ilike(customers.nameKey, `%${key}%`), phones ? ilike(customers.mobile, `%${key}%`) : undefined,
     )))
     // Exact plate numbers first so they survive the cap, then the shared ranking decides the order.
     .orderBy(sql`case when ${vehicles.plateDigits} = ${plate?.digits ?? ""} then 0 else 1 end`, desc(vehicles.updatedAt)).limit(300);
@@ -107,7 +110,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     const plate = q.q ? parsePlate(westernDigits(q.q)) : null;
     const platePattern = plate?.letters ? `%${searchKey(plate.letters)}%${plate.digits}%` : plate?.digits ? `%${plate.digits}%` : null;
     const byCar = key ? sql`exists (select 1 from ${vehicles} v where v.customer_id = ${customers.id} and v.archived_at is null and (${platePattern ? sql`v.plate_key ilike ${platePattern} or ` : sql``}upper(v.chassis) like ${"%" + westernDigits(q.q!).trim().toUpperCase() + "%"}))` : undefined;
-    const where = and(isNull(customers.archivedAt), key ? or(ilike(customers.nameKey, `%${key}%`), ilike(customers.mobile, `%${key}%`), byCar) : undefined, q.debt && showBal ? owing : undefined);
+    const where = and(isNull(customers.archivedAt), key ? or(ilike(customers.nameKey, `%${key}%`), seesPhones(actorOf(req)) ? ilike(customers.mobile, `%${key}%`) : undefined, byCar) : undefined, q.debt && showBal ? owing : undefined);
     // Most recent visit first; customers never seen in the shop go last. One grouped pass over work orders, not one lookup per customer.
     const lv = db.select({ customerId: workOrders.customerId, last: sql<Date>`max(${workOrders.enteredAt})`.as("last_visit") }).from(workOrders).groupBy(workOrders.customerId).as("lv");
     const list = (await db.select({ c: customers }).from(customers).leftJoin(lv, eq(lv.customerId, customers.id)).where(where).orderBy(sql`${lv.last} desc nulls last`, desc(customers.createdAt)).limit(q.limit)).map((r) => r.c);
@@ -124,7 +127,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     return { rows: out, total };
   });
 
-  app.get("/lookup", { preHandler: manage }, async (req) => lookup(db, z.object({ q: z.string().max(80) }).parse(req.query).q));
+  app.get("/lookup", { preHandler: manage }, async (req) => lookup(db, z.object({ q: z.string().max(80) }).parse(req.query).q, seesPhones(actorOf(req))));
 
   app.get("/customers/:id", { preHandler: manage }, async (req) => {
     const { id } = Id.parse(req.params);
