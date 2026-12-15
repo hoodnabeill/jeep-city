@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { firstName, seesBillPrice, toPt } from "@jc/core";
-import { Camera, ChevronDown, CircleAlert, CircleCheck, CircleX, ImageOff, Mic, Plus, Printer, Save, Stethoscope, Trash2, Wrench, X } from "lucide-react";
+import { Camera, ChevronDown, CircleAlert, CircleCheck, CircleX, Eye, ImageOff, Info, Mic, Plus, Printer, Save, Stethoscope, Trash2, Wrench, X } from "lucide-react";
 import { Badge, Button, Dialog, Input, Money, Panel, Textarea, useFmt, useToast } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
@@ -12,15 +12,20 @@ import { shrink, usePhoto } from "./CarPhotos";
 import { canListen, DeviceError, dictate } from "../device";
 import "../diagnosis.css";
 
-export const CHECK_LABEL = { unchecked: "لم يُفحص", good: "سليم", watch: "يلزم التغيير", urgent: "عاجل" } as const;
-/** Body, paint, glass and papers are noted, not replaced: there a finding reads «ملاحظة». */
-const NOTED = /الجسم|الدهان|العداد|الأوراق/;
-export const isNoted = (system: string) => NOTED.test(system);
-export const statusLabel = (status: keyof typeof CHECK_LABEL, system: string) => (status === "watch" && isNoted(system) ? "ملاحظة" : CHECK_LABEL[status]);
+/** From information only to «fix it now». A note is just written down; attention means look again soon. */
+export const CHECK_LABEL = { unchecked: "لم يُفحص", good: "سليم", note: "ملاحظة", attention: "يحتاج متابعة", watch: "يلزم التغيير", urgent: "عاجل" } as const;
+/** the short label on a narrow phone button */
+const SHORT_LABEL = { unchecked: "لم يُفحص", good: "سليم", note: "ملاحظة", attention: "متابعة", watch: "تغيير", urgent: "عاجل" } as const;
+export const statusLabel = (status: keyof typeof CHECK_LABEL) => CHECK_LABEL[status];
 export type CheckStatus = keyof typeof CHECK_LABEL;
+/** the order a status is picked in, and the badge tone it shows with */
+const PICK = ["good", "note", "attention", "watch", "urgent"] as const;
+export const STATUS_TONE = { good: "ok", note: "neutral", attention: "work", watch: "warn", urgent: "bad", unchecked: "neutral" } as const;
 export type CheckItem = {
   id?: string; system: string; item: string; status: CheckStatus; note: string | null;
   recommendedText: string | null; recommendedPricePt: number | null; photoId?: string | null;
+  /** a check the engineer added under a section himself (not on the Settings checklist): he can rename or remove it */
+  custom?: boolean;
   /** client-only key, so a finding being typed keeps its box */
   _k?: string;
 };
@@ -28,7 +33,10 @@ export type Condition = { saved: boolean; updatedAt: string | null; summary: str
 
 /** Findings the engineer wrote himself, outside the checklist. */
 export const EXTRA = "ملاحظات إضافية";
-const ISSUE = (s: CheckStatus) => s === "watch" || s === "urgent";
+/** a problem: it can carry a repair and an estimate */
+const ISSUE = (s: CheckStatus) => s === "attention" || s === "watch" || s === "urgent";
+/** anything but «good» and «not checked» asks what was found */
+const WRITES = (s: CheckStatus) => s !== "good" && s !== "unchecked";
 
 /** One-tap findings for the common checks: the engineer taps instead of typing. */
 const QUICK: [RegExp, string[]][] = [
@@ -101,10 +109,17 @@ export function ConditionReport({ id }: { id: string }) {
   const estimate = checks.filter((x) => ISSUE(x.status)).reduce((a, x) => a + (x.recommendedPricePt ?? 0), 0);
   const sum = recs.filter((r) => r.id && picked.includes(r.id)).reduce((a, r) => a + (r.recommendedPricePt ?? 0), 0);
   const addExtra = (item: string) => setMany([...checks, { system: EXTRA, item, status: "watch", note: null, recommendedText: null, recommendedPricePt: null, photoId: null, _k: `k${++seq}` }]);
+  /** a check of his own under a section (or a new section): it goes after that section's last check */
+  const addCheck = (system: string) => {
+    const at = checks.map((x) => x.system).lastIndexOf(system);
+    const row: CheckItem = { system, item: "", status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null, custom: true, _k: `k${++seq}` };
+    setMany(at < 0 ? [...checks.filter((x) => x.system !== EXTRA), row, ...checks.filter((x) => x.system === EXTRA)] : [...checks.slice(0, at + 1), row, ...checks.slice(at + 1)]);
+  };
   const save = async () => {
     if (!checks.some((x) => x.status !== "unchecked") && !summary.trim()) return run(async () => { throw new Error("اكتب التشخيص أو افحص بند واحد على الأقل قبل الحفظ."); });
     setBusy(true);
-    const items = checks.filter((x) => x.system !== EXTRA || x.item.trim()).map(({ _k, ...x }) => ({ ...x, item: x.item.trim() }));
+    // a check of his own left without a name is dropped
+    const items = checks.filter((x) => (x.system !== EXTRA && !x.custom) || x.item.trim()).map(({ _k, custom: _c, ...x }) => ({ ...x, item: x.item.trim() }));
     const r = await run(() => api(`/work-orders/${id}/condition`, { method: "PUT", body: { items, summary: summary.trim() || null } }), "اتحفظ تقرير الحالة.");
     setBusy(false);
     if (r) { setDirty(false); cq.reload(); }
@@ -139,6 +154,8 @@ export function ConditionReport({ id }: { id: string }) {
         <div className="dx-progress__counts">
           {count("urgent") > 0 && <Badge tone="bad">{f.n(count("urgent"))} عاجل</Badge>}
           {count("watch") > 0 && <Badge tone="warn">{f.n(count("watch"))} يلزم التغيير</Badge>}
+          {count("attention") > 0 && <Badge tone="work">{f.n(count("attention"))} يحتاج متابعة</Badge>}
+          {count("note") > 0 && <Badge>{f.n(count("note"))} ملاحظة</Badge>}
           {count("good") > 0 && <Badge tone="ok">{f.n(count("good"))} سليم</Badge>}
           {money && estimate > 0 && <span className="dx-estimate">تقدير الإصلاح <Money pt={estimate} /></span>}
         </div>
@@ -149,9 +166,11 @@ export function ConditionReport({ id }: { id: string }) {
 {fresh ? <>          <Panel title="الفحص" flush className={`dx-checks${fresh ? " dx-checks--bare" : ""}`} sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
             {systems.map((s) => (
               <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
-                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)}
-                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
+                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)} onAdd={() => addCheck(s)}
+                onRemove={(k) => setMany(checks.filter((y) => y._k !== k))}
+                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" && !x.custom ? { ...x, status: "good" } : x)))} />
             ))}
+            <NewSection taken={systems} onAdd={(name) => { addCheck(name); setFocus({ s: name, n: Date.now() }); }} />
           </Panel>
           {fresh && !noteOpen && !extras.length ? (
             <button type="button" className="dx-addnote" onClick={() => setNoteOpen(true)}><Plus aria-hidden />ملاحظة من عندك <span>(اكتبها أو قولها)</span></button>
@@ -195,9 +214,11 @@ export function ConditionReport({ id }: { id: string }) {
           <Panel title="الفحص" flush className="dx-checks" sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
             {systems.map((s) => (
               <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
-                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)}
-                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" ? { ...x, status: "good" } : x)))} />
+                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)} onAdd={() => addCheck(s)}
+                onRemove={(k) => setMany(checks.filter((y) => y._k !== k))}
+                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" && !x.custom ? { ...x, status: "good" } : x)))} />
             ))}
+            <NewSection taken={systems} onAdd={(name) => { addCheck(name); setFocus({ s: name, n: Date.now() }); }} />
           </Panel>
 </>}
         </div>
@@ -216,12 +237,12 @@ export function ConditionReport({ id }: { id: string }) {
                 <label key={r._k} className="row dx-rec-pick">
                   <span className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
                     <input type="checkbox" disabled={!r.id} checked={!!r.id && picked.includes(r.id)} onChange={() => r.id && setPicked(picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])} />
-                    <span><b style={{ fontSize: 14 }}>{r.recommendedText || r.item}</b><br /><Badge tone={r.status === "urgent" ? "bad" : "warn"}>{statusLabel(r.status, r.system)}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
+                    <span><b style={{ fontSize: 14 }}>{r.recommendedText || r.item}</b><br /><Badge tone={STATUS_TONE[r.status]}>{statusLabel(r.status)}</Badge> <span className="muted" style={{ fontSize: 12 }}>{r.item}</span></span>
                   </span>
                   <Money pt={r.recommendedPricePt ?? 0} cur={false} />
                 </label>
               ))}
-              {!recs.length && <p className="hint-line">اكتب تقدير الإصلاح جنب أي ملاحظة «يلزم التغيير» أو «عاجل»، ويظهر هنا.</p>}
+              {!recs.length && <p className="hint-line">اكتب تقدير الإصلاح جنب أي بند «يحتاج متابعة» أو «يلزم التغيير» أو «عاجل»، ويظهر هنا.</p>}
             </div>
             <div className="pay__sum"><span>إجمالي المختار (تقديري)</span><Money pt={sum} /></div>
             <Button variant="primary" block icon={<Wrench />} disabled={!picked.length || dirty || !canPrice} onClick={async () => {
@@ -279,9 +300,9 @@ function LineComposer({ onAdd, first }: { onAdd: (text: string) => void; first: 
 }
 
 /** A system's checks. On a phone each system folds to one row with its progress; «كله سليم» marks the rest good. */
-function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first, focus, onDone }: {
+function SystemGroup({ system, items, phone, woId, onChange, onAllGood, onAdd, onRemove, first, focus, onDone }: {
   system: string; items: CheckItem[]; phone: boolean; woId: string; onChange: (k: string, p: Partial<CheckItem>) => void; onAllGood: () => void; first?: boolean;
-  focus?: number; onDone?: () => void;
+  onAdd: () => void; onRemove: (k: string) => void; focus?: number; onDone?: () => void;
 }) {
   const f = useFmt();
   const [open, setOpen] = useState(!!first);
@@ -312,43 +333,49 @@ function SystemGroup({ system, items, phone, woId, onChange, onAllGood, first, f
           <span className="dx-sys__sum">
             {n("urgent") > 0 && <Badge tone="bad">{f.n(n("urgent"))} عاجل</Badge>}
             {n("watch") > 0 && <Badge tone="warn">{f.n(n("watch"))} يلزم التغيير</Badge>}
+            {n("attention") > 0 && <Badge tone="work">{f.n(n("attention"))} متابعة</Badge>}
           </span>
           {phone && <ChevronDown aria-hidden className="dx-sys__chev" />}
         </button>
-        {left > 0 && shown && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (!items.some((x) => ISSUE(x.status))) wasSettled.current = true; advance(); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
+        {left > 0 && shown && items.some((x) => !x.custom && x.status === "unchecked") && <button type="button" className="dx-allgood" onClick={() => { onAllGood(); if (!items.some((x) => ISSUE(x.status))) wasSettled.current = true; advance(); }}><CircleCheck aria-hidden />{left === items.length ? "كله سليم" : "الباقي سليم"}</button>}
       </div>
-      {shown && <div className="dx-sys__list">{items.map((x) => <CheckCard key={x._k} x={x} woId={woId} onChange={(p) => onChange(x._k!, p)} onFinish={() => { if (left === 0) advance(); }} />)}</div>}
+      {shown && <div className="dx-sys__list">
+        {items.map((x) => <CheckCard key={x._k} x={x} woId={woId} custom={x.custom} onChange={(p) => onChange(x._k!, p)} onRemove={x.custom ? () => onRemove(x._k!) : undefined} onFinish={() => { if (left === 0) advance(); }} />)}
+        <button type="button" className="dx-addcheck" onClick={onAdd}><Plus aria-hidden />بند من عندك في «{system}»</button>
+      </div>}
     </section>
   );
 }
 
-const STATUS_ICON = { good: CircleCheck, watch: CircleAlert, urgent: CircleX } as const;
+const STATUS_ICON = { good: CircleCheck, note: Info, attention: Eye, watch: CircleAlert, urgent: CircleX, unchecked: CircleCheck } as const;
 
 /** One check: its status in one tap (tap again to clear), then what is wrong, the fix and a photo when it needs work. */
 function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: CheckItem; woId: string; custom?: boolean; onChange: (p: Partial<CheckItem>) => void; onRemove?: () => void; onFinish?: () => void }) {
   const money = useMoney();
   const issue = ISSUE(x.status);
-  const quick = custom ? [] : quickFor(x.item);
+  // the findings under «ملاحظات إضافية» are always a problem; a check of his own under a section can be anything
+  const extra = x.system === EXTRA;
+  const quick = custom || extra ? [] : quickFor(x.item);
   const note = x.note ?? "";
   // A check that is done folds to one line (status, name, what was found), like a line on the paper sheet. Tap to change it.
   const [open, setOpen] = useState(false);
   // repair, cost and photo stay one tap away, so marking a problem stays quick
   const [more, setMore] = useState(!!(x.recommendedText || x.photoId));
   const pickStatus = (s: CheckStatus) => {
-    const next = x.status === s && !custom ? "unchecked" : s;
+    const next = x.status === s && !custom && !extra ? "unchecked" : s;
     onChange({ status: next });
-    setOpen(ISSUE(next) && !custom && !note);
+    setOpen(WRITES(next) && !extra && !note);
   };
-  if (x.status !== "unchecked" && !open && (custom ? !!x.item.trim() : true)) {
-    const Icon = x.status === "good" ? CircleCheck : x.status === "watch" ? CircleAlert : CircleX;
+  if (x.status !== "unchecked" && !open && (custom || extra ? !!x.item.trim() : true)) {
+    const Icon = STATUS_ICON[x.status];
     return (
       // a div, not a button: the amount inside carries its own show/hide button
-      <div role="button" tabIndex={0} className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true); } }} aria-label={`${x.item}: ${statusLabel(x.status, x.system)}. اضغط للتعديل`}>
+      <div role="button" tabIndex={0} className={`dx-line is-${x.status}`} onClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true); } }} aria-label={`${x.item}: ${statusLabel(x.status)}. اضغط للتعديل`}>
         <Icon aria-hidden className="dx-line__icon" />
         <span className="dx-line__text"><b>{x.item}</b>{note && <span>{note}</span>}{!note && x.recommendedText && <span>{x.recommendedText}</span>}</span>
         {x.photoId && <Camera aria-hidden className="dx-line__cam" />}
         {money && ISSUE(x.status) && x.recommendedPricePt != null && <span onClick={(e) => e.stopPropagation()}><Money pt={x.recommendedPricePt} cur={false} className="dx-line__price" /></span>}
-        <span className={`dx-line__st ${x.status}`}>{statusLabel(x.status, x.system)}</span>
+        <span className={`dx-line__st ${x.status}`}>{statusLabel(x.status)}</span>
       </div>
     );
   }
@@ -358,28 +385,30 @@ function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: Check
     onChange({ note: next.join("، ") || null });
   };
   return (
-    <div className={`dx-check is-${x.status}${custom ? " is-custom" : ""}`}>
+    <div className={`dx-check is-${x.status}${custom || extra ? " is-custom" : ""}`}>
       <div className="dx-check__head">
-        {custom
-          ? <Input className="dx-check__title" value={x.item} placeholder="اكتب الملاحظة (مثلًا: صوت خبط من الأمام)" aria-label="الملاحظة" onChange={(e) => onChange({ item: e.target.value })} />
+        {custom || extra
+          ? <Input className="dx-check__title" value={x.item} autoFocus={custom && !x.item}
+              placeholder={extra ? "اكتب الملاحظة (مثلًا: صوت خبط من الأمام)" : `اكتب البند (مثلًا: ${x.system === "المحرك" ? "طقم تيش ميزان" : "صدأ في الشاسيه"})`}
+              aria-label={extra ? "الملاحظة" : "اسم البند"} onChange={(e) => onChange({ item: e.target.value })} />
           : <span className="dx-check__name">{x.item}</span>}
         <div className="dx-status" role="radiogroup" aria-label={x.item || "الملاحظة"}>
-          {(custom ? (["watch", "urgent"] as const) : (["good", "watch", "urgent"] as const)).map((s) => {
+          {(extra ? PICK.filter((s) => s !== "good") : PICK).map((s) => {
             const Icon = STATUS_ICON[s];
             return (
               <button key={s} type="button" role="radio" className={`dx-status__btn ${s}`} aria-checked={x.status === s}
                 onClick={() => pickStatus(s)}>
-                <Icon aria-hidden /><span className="dx-status__long">{statusLabel(s, x.system)}</span><span className="dx-status__short" aria-hidden>{s === "watch" ? (isNoted(x.system) ? "ملاحظة" : "تغيير") : CHECK_LABEL[s]}</span>
+                <Icon aria-hidden /><span className="dx-status__long">{statusLabel(s)}</span><span className="dx-status__short" aria-hidden>{SHORT_LABEL[s]}</span>
               </button>
             );
           })}
-          {custom && onRemove && <button type="button" className="dx-status__btn dx-remove" aria-label="امسح الملاحظة" onClick={onRemove}><Trash2 aria-hidden /></button>}
+          {onRemove && <button type="button" className="dx-status__btn dx-remove" aria-label="امسح البند" onClick={onRemove}><Trash2 aria-hidden /></button>}
         </div>
       </div>
-      {(issue || note) && (
+      {(WRITES(x.status) || note) && (
         <div className="dx-find">
           <div className="dx-fix">
-            <Input size="sm" value={note} placeholder={issue ? "إيه المشكلة بالظبط؟" : "ملاحظة"} aria-label={`المشكلة في ${x.item}`} onChange={(e) => onChange({ note: e.target.value || null })} />
+            <Input size="sm" value={note} placeholder={issue ? "إيه المشكلة بالظبط؟" : x.status === "note" ? "اكتب الملاحظة (مثلًا: بطارية عادية مش AGM)" : "ملاحظة"} aria-label={`المشكلة في ${x.item}`} onChange={(e) => onChange({ note: e.target.value || null })} />
             {money && issue && <Input size="sm" num className="dx-fix__price" value={x.recommendedPricePt != null ? String(x.recommendedPricePt / 100) : ""} placeholder="تقدير ج.م" aria-label={`تقدير إصلاح ${x.item}`}
               onChange={(e) => { const n = e.target.value.replace(/[^\d.]/g, ""); onChange({ recommendedPricePt: n ? toPt(n) : null }); }} />}
           </div>
@@ -398,6 +427,23 @@ function CheckCard({ x, woId, custom, onChange, onRemove, onFinish }: { x: Check
         </div>
       )}
       {open && x.status !== "unchecked" && <button type="button" className="dx-done" onClick={() => { setOpen(false); onFinish?.(); }}><CircleCheck aria-hidden />تم</button>}
+    </div>
+  );
+}
+
+/** A section the checklist doesn't have (e.g. «الشاسيه والهيكل»): name it, then write its checks. */
+function NewSection({ taken, onAdd }: { taken: string[]; onAdd: (name: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const clean = name.trim();
+  const add = () => { if (!clean || clean === EXTRA) return; onAdd(clean); setName(""); setOpen(false); };
+  if (!open) return <button type="button" className="dx-addcheck dx-addsection" onClick={() => setOpen(true)}><Plus aria-hidden />قسم جديد</button>;
+  return (
+    <div className="dx-compose dx-newsection">
+      <Input autoFocus value={name} aria-label="اسم القسم" placeholder="اسم القسم (مثلًا: الشاسيه والهيكل)" maxLength={60}
+        onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(); } if (e.key === "Escape") setOpen(false); }} />
+      <Button icon={<Plus />} disabled={!clean} onClick={add}>{taken.includes(clean) ? "إضافة بند فيه" : "إضافة"}</Button>
+      <Button variant="ghost" onClick={() => { setName(""); setOpen(false); }}>إلغاء</Button>
     </div>
   );
 }

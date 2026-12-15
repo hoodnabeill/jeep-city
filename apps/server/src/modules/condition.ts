@@ -20,7 +20,7 @@ const Item = z.object({
   id: z.uuid().optional(),
   system: z.string().trim().min(1).max(60),
   item: z.string().trim().min(1).max(80),
-  status: z.enum(["unchecked", "good", "watch", "urgent"]),
+  status: z.enum(["unchecked", "good", "note", "attention", "watch", "urgent"]),
   note: z.string().trim().max(300).nullable().optional(),
   recommendedText: z.string().trim().max(200).nullable().optional(),
   recommendedPricePt: ptIn.nonnegative().nullable().optional(),
@@ -47,14 +47,17 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { report } = await load(db, id);
     const [by] = report?.createdBy ? await db.select({ name: users.displayName }).from(users).where(eq(users.id, report.createdBy)) : [];
+    const list = await getSetting<{ system: string; item: string }[]>(db, "condition.checklist");
     if (report) {
       const rows = await db.select().from(conditionItems).where(eq(conditionItems.reportId, report.id)).orderBy(asc(conditionItems.createdAt));
+      // A check the engineer added under a section himself (not on the checklist in Settings) can be renamed or removed.
+      const listed = new Set(list.map((x) => `${x.system}\u0000${x.item}`));
+      const marked = rows.map((x) => ({ ...x, custom: !listed.has(`${x.system}\u0000${x.item}`) }));
       // Reception only: the findings, never the estimated repair costs.
-      const items = seesBillPrice(actorOf(req)) ? rows : rows.map((x) => ({ ...x, recommendedPricePt: null }));
+      const items = seesBillPrice(actorOf(req)) ? marked : marked.map((x) => ({ ...x, recommendedPricePt: null }));
       return { saved: true, updatedAt: report.updatedAt, summary: report.summary, by: by?.name ?? null, items };
     }
-    const list = await getSetting<{ system: string; item: string }[]>(db, "condition.checklist");
-    return { saved: false, updatedAt: null, summary: null, by: null, items: list.map((x) => ({ ...x, status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null })) };
+    return { saved: false, updatedAt: null, summary: null, by: null, items: list.map((x) => ({ ...x, custom: false, status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null })) };
   });
 
   app.put("/work-orders/:id/condition", { preHandler: auth }, async (req) => {

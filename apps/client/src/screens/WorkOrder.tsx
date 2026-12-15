@@ -421,7 +421,7 @@ function ConditionCard({ woId, c, main }: { woId: string; c: Condition | null | 
   const items = c?.items ?? [];
   const done = items.filter((x) => x.status !== "unchecked").length;
   const n = (s: string) => items.filter((x) => x.status === s).length;
-  const top = items.filter((x) => x.status === "urgent" || x.status === "watch").sort((a, b) => (a.status === "urgent" ? -1 : 0) - (b.status === "urgent" ? -1 : 0)).slice(0, 3);
+  const top = items.filter((x) => x.status === "urgent" || x.status === "watch" || x.status === "attention").sort((a, b) => (a.status === "urgent" ? -1 : 0) - (b.status === "urgent" ? -1 : 0)).slice(0, 3);
   return (
     <button type="button" className={`dx-card${main ? " is-main" : ""}`} onClick={() => go(`/condition/${woId}`)}>
       <span className="dx-card__icon"><Stethoscope aria-hidden /></span>
@@ -430,7 +430,8 @@ function ConditionCard({ woId, c, main }: { woId: string; c: Condition | null | 
         <span className="dx-card__meta">
           {!c ? "…" : !c.saved ? "لسه ما اتفحصتش. افتح التقرير وابدأ الفحص." : <>اتفحص <span className="num">{f.n(done)}</span> من <span className="num">{f.n(items.length)}</span>
             {n("urgent") > 0 && <> · <span className="dx-card__bad">{f.n(n("urgent"))} عاجل</span></>}
-            {n("watch") > 0 && <> · <span className="dx-card__warn">{f.n(n("watch"))} يلزم التغيير</span></>}</>}
+            {n("watch") > 0 && <> · <span className="dx-card__warn">{f.n(n("watch"))} يلزم التغيير</span></>}
+            {n("attention") > 0 && <> · <span className="dx-card__warn">{f.n(n("attention"))} يحتاج متابعة</span></>}</>}
         </span>
         {top.length > 0 && <span className="dx-card__top">{top.map((x) => x.item).join("، ")}</span>}
       </span>

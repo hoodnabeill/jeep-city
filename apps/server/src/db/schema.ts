@@ -35,8 +35,9 @@ export const moveKindEnum = pgEnum("movement_kind", [
   "opening", "purchase_in", "purchase_return", "issue_out", "issue_return", "sale_out", "sales_return", "adjustment", "count", "statement_edit", "statement_cancel",
 ]);
 export const payKindEnum = pgEnum("payment_kind", ["statement", "debt_settlement", "refund"]);
-/** unchecked: not looked at yet (a new report starts there, D-condition) */
-export const checkEnum = pgEnum("check_status", ["good", "watch", "urgent", "unchecked"]);
+/** A condition check: good (سليم) · note (ملاحظة, information only) · attention (يحتاج متابعة) · watch (يلزم التغيير) · urgent (عاجل) ·
+ * unchecked (not looked at yet; a new report starts there). */
+export const checkEnum = pgEnum("check_status", ["good", "note", "attention", "watch", "urgent", "unchecked"]);
 
 export const users = pgTable("users", {
   ...base(), ...archived(),

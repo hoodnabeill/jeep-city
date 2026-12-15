@@ -115,6 +115,8 @@
 .p-st { display: inline-block; padding: 0.4mm 2mm; font-weight: 800; font-size: 8.5pt; border: 1px solid currentColor; }
 .p-st--good { color: #1D6F42; background: #E4F1E9; }
 .p-st--watch { color: #8A5300; background: #FBEFD2; }
+.p-st--attention { color: #5E4700; background: #FDF1C4; }
+.p-st--note { color: #3D3B36; background: #EFECE3; }
 .p-st--urgent { color: #B42318; background: #FCE8E6; }
 .p-st--unchecked { color: #5C5A55; background: #EFECE3; }
 .p-diag { margin: 0; font-size: var(--t-fs); line-height: 1.6; white-space: pre-line; }

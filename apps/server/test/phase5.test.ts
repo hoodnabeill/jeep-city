@@ -155,6 +155,28 @@ describe("condition report", () => {
     expect((await call("POST", "/statements", t.adminToken, bill)).statusCode).toBe(201);
   });
 
+  it("a check can be a note or need attention, and the engineer can add his own check under any section", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const fresh = (await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json();
+    expect(fresh.items.every((x: { custom: boolean }) => x.custom === false)).toBe(true);
+    const [first, second] = fresh.items as { system: string; item: string }[];
+    const items = [
+      { ...first, status: "note", note: "بطارية عادية مش AGM" },
+      { ...second, status: "attention", note: "قرب يخلص" },
+      { system: first.system, item: "طقم تيش ميزان", status: "watch", recommendedText: "طقم تيش ميزان" },
+      { system: "الشاسيه والهيكل", item: "صدأ في الشاسيه", status: "urgent" },
+    ];
+    expect((await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, { items })).statusCode).toBe(200);
+    const saved = (await call("GET", `/work-orders/${wo.id}/condition`, t.engineerToken)).json().items as { item: string; status: string; custom: boolean }[];
+    expect(saved.map((x) => [x.item, x.status, x.custom])).toEqual([
+      [first.item, "note", false],
+      [second.item, "attention", false],
+      ["طقم تيش ميزان", "watch", true],
+      ["صدأ في الشاسيه", "urgent", true],
+    ]);
+    expect((await call("PUT", `/work-orders/${wo.id}/condition`, t.engineerToken, { items: [{ ...first, status: "maybe" }] })).statusCode).toBe(422);
+  });
+
   it("a finding with only an estimated price becomes a labor line named after it", async () => {
     const wo = await makeWorkOrder(t.db, t.engineerId);
     const items = [{ system: "ملاحظات إضافية", item: "ميزان خرز", status: "watch", recommendedPricePt: egp(600) }];
