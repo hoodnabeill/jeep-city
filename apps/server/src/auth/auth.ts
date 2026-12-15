@@ -146,8 +146,20 @@ export function requirePerm(action: Action) {
   };
 }
 
-const Login = z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256), deviceId: z.string().max(64).optional(), deviceKey: z.string().max(128).optional() });
 const Refresh = z.object({ refreshToken: z.string().min(20).max(200) });
+const Login = z.object({
+  username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256), deviceId: z.string().max(64).optional(), deviceKey: z.string().max(128).optional(),
+  // The logins this device is replacing (switch user): ended here when the app could not reach /auth/logout at the time.
+  endRefreshTokens: z.array(Refresh.shape.refreshToken).max(5).optional(),
+});
+
+/** Logout: ends the whole login (family) the refresh token belongs to; an unknown or ended token does nothing. */
+async function endLogin(db: Db, refreshToken: string) {
+  const [s] = await db.select().from(sessions).where(eq(sessions.tokenHash, sha256(refreshToken)));
+  if (!s) return;
+  await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "logout" }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+  await afterEnded(db, s.userId, [s.familyId]);
+}
 
 export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   const auth = authenticate(db, cfg);
@@ -176,6 +188,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       throw new AppError(401, "bad_credentials", "اسم المستخدم أو كلمة المرور غير صحيحة.");
     }
     limits.succeeded(username, req.ip, !knownDevice);
+    for (const token of body.endRefreshTokens ?? []) await endLogin(db, token);
     const origin = originOf(req);
     const tokens = await issueTokens(db, cfg, u, body.deviceId ?? null, origin);
     await audit(db, { id: u.id, ip: req.ip, deviceId: body.deviceId }, "auth.login", "user", u.id, null, { userAgent: origin.userAgent, client: origin.client });
@@ -210,11 +223,7 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   app.post("/auth/logout", async (req) => {
     const { refreshToken } = Refresh.parse(req.body);
-    const [s] = await db.select().from(sessions).where(eq(sessions.tokenHash, sha256(refreshToken)));
-    if (s) {
-      await db.update(sessions).set({ revokedAt: new Date(), revokedReason: "logout" }).where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
-      await afterEnded(db, s.userId, [s.familyId]);
-    }
+    await endLogin(db, refreshToken);
     return { ok: true };
   });
 
