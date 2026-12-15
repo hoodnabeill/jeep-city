@@ -6,12 +6,13 @@ import { can, deniedMessage, egyptMobile, LIMIT_MSG, lineValuePt, searchKey, uui
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { cashMovements, paymentMethods, purchaseLines, purchases, stockLevels, supplierLedger, suppliers } from "../db/schema";
+import { paymentMethods, purchaseLines, purchases, stockLevels, supplierLedger, suppliers } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { move } from "./stock";
 import { supplierBalancePt } from "./ledger";
 import { once } from "./repeat";
+import { insertCash } from "./cash";
 import { Id, int, opt, ptIn, qtyIn } from "../http";
 
 const SupplierIn = z.object({ id: z.uuid().optional(), name: z.string().trim().min(2).max(120), contact: opt(80), phone: opt(30), whatsapp: opt(30), address: opt(200), notes: opt(1000), openingBalancePt: ptIn.optional(), paymentMethodId: z.string().max(40).nullable().optional(), paymentDetails: opt(300) });
@@ -35,7 +36,7 @@ async function payOut(tx: Db, actor: { id: string }, supplierId: string, methodI
   const fromCash = m.isCash && (o.fromCash ?? true);
   const now = new Date();
   await tx.insert(supplierLedger).values({ id: o.ledgerId ?? uuidv7(), supplierId, amountPt: -amountPt, kind: "payment", refType, refId, methodId, reference: o.reference ?? null, note: o.note ?? null, fromCash, paidAt: o.paidAt ?? now, createdBy: actor.id });
-  if (fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -amountPt, kind: "supplier_payment", refType, refId, note: o.reference ?? null, movedAt: now, createdBy: actor.id });
+  if (fromCash) await insertCash(tx, { id: uuidv7(), amountPt: -amountPt, kind: "supplier_payment", refType, refId, note: o.reference ?? null, createdBy: actor.id });
 }
 
 /** A repeat of a purchase or a return answers from the stored row. */
@@ -231,7 +232,7 @@ export function purchasingRoutes(app: FastifyInstance, db: Db, auth: preHandlerH
       await tx.insert(supplierLedger).values({ id: uuidv7(), supplierId: r.supplierId, amountPt: -total, kind: "purchase_return", refType: "purchase", refId: r.id, createdBy: actor.id });
       if (r.refund === "cash") {
         await tx.insert(supplierLedger).values({ id: uuidv7(), supplierId: r.supplierId, amountPt: total, kind: "refund_received", refType: "purchase", refId: r.id, createdBy: actor.id });
-        await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: total, kind: "supplier_refund", refType: "purchase", refId: r.id, movedAt: new Date(), createdBy: actor.id });
+        await insertCash(tx, { id: uuidv7(), amountPt: total, kind: "supplier_refund", refType: "purchase", refId: r.id, createdBy: actor.id });
       }
       await audit(tx, actor, "purchaseReturn.create", "purchase", r.id, null, { number, totalPt: total, reason: r.reason });
       return { id: r.id, number, totalPt: total };

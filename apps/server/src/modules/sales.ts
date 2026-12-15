@@ -7,7 +7,7 @@ import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
-  cashMovements, customerLedger, customers, docLines, items, itemVariants, paymentMethods, payments, salesReturnLines, salesReturns,
+  customerLedger, customers, docLines, items, itemVariants, paymentMethods, payments, salesReturnLines, salesReturns,
   statements, users, vehicles, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
@@ -15,6 +15,7 @@ import { nextNumber } from "./numbering";
 import { hiddenStatements } from "./prices";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { lineCategory, move } from "./stock";
+import { insertCash } from "./cash";
 import { int, ptIn, qtyIn } from "../http";
 
 
@@ -202,7 +203,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         const pid = uuidv7();
         await tx.insert(payments).values({ id: pid, statementId: st.id, customerId: st.customerId, methodId: m.id, amountPt: -total, kind: "refund", paidAt: new Date(), createdBy: actor.id });
         await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: total, kind: "refund", refType: "payment", refId: pid, createdBy: actor.id });
-        if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -total, kind: "refund", refType: "sales_return", refId: r.id, movedAt: new Date(), createdBy: actor.id });
+        if (m.isCash) await insertCash(tx, { id: uuidv7(), amountPt: -total, kind: "refund", refType: "sales_return", refId: r.id, createdBy: actor.id });
       }
       await audit(tx, actor, "salesReturn.create", "statement", st.id, null, { number, totalPt: total, lines: out, reason: r.reason });
       return { id: r.id, number, totalPt: total };

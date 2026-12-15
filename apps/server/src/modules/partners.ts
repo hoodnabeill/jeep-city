@@ -6,10 +6,11 @@ import { BP, percentOf, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { cashMovements, partners, partnerWithdrawals } from "../db/schema";
+import { partners, partnerWithdrawals } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { int, ptIn } from "../http";
 import { profitSummary } from "./reports";
+import { insertCash } from "./cash";
 
 const Month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "الشهر بالشكل 2026-11.");
 const lastDay = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
@@ -54,8 +55,8 @@ export function partnerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHook
       if (!p) throw notFound("الشريك");
       const at = w.takenAt ? new Date(`${w.takenAt}T12:00:00+02:00`) : new Date();
       await tx.insert(partnerWithdrawals).values({ id, partnerId: p.id, amountPt: w.amountPt, takenAt: at, fromCash: w.fromCash, note: w.note ?? null, createdBy: actor.id });
-      // Taken from the drawer: the drawer goes down (or up, for money paid back).
-      if (w.fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -w.amountPt, kind: "withdrawal", refType: "partner_withdrawal", refId: id, note: `مسحوبات: ${p.name}`, movedAt: at, createdBy: actor.id });
+      // Taken from the drawer: the drawer goes down (or up, for money paid back), now; takenAt stays for the month's figures.
+      if (w.fromCash) await insertCash(tx, { id: uuidv7(), amountPt: -w.amountPt, kind: "withdrawal", refType: "partner_withdrawal", refId: id, note: `مسحوبات: ${p.name}`, createdBy: actor.id });
       await audit(tx, actor, "partner.withdrawal", "partner_withdrawal", id, null, w);
     });
     reply.status(201);

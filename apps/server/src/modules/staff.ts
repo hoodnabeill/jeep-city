@@ -10,11 +10,12 @@ import { cairoDay, salaryLine, suggestedAdvance, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { cashMovements, employees, paymentMethods, salaryPayments, staffEntries, users } from "../db/schema";
+import { employees, paymentMethods, salaryPayments, staffEntries, users } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { Id, int, ptIn } from "../http";
 import { findEmployee, oneOf, owed } from "./employees";
 import { once } from "./repeat";
+import { insertCash } from "./cash";
 
 /** A salary payment of month m that nobody cancelled (p is its alias). */
 const PAID = (m: string) => sql`p.month = ${m} and p.reversal_of is null and not exists (select 1 from salary_payments r where r.reversal_of = p.id)`;
@@ -136,7 +137,8 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       }
       const at = e.at ? new Date(`${e.at}T12:00:00+02:00`) : new Date();
       await tx.insert(staffEntries).values({ id, employeeId: person.id, userId: person.userId, technicianId: person.technicianId, kind: e.kind, amountPt: e.amountPt, at, fromCash: !!cash, note: e.note ?? null, approvedBy: e.approvedById ?? actor.id, paymentMethodId: method, createdBy: actor.id });
-      if (cash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: cash.sign * e.amountPt, kind: cash.kind, refType: "staff_entry", refId: id, note: `${KIND_LABEL[e.kind]}: ${person.name}`, movedAt: at, createdBy: actor.id });
+      // The cash moves now, even when the entry is dated back (at stays for the month), like salaries.
+      if (cash) await insertCash(tx, { id: uuidv7(), amountPt: cash.sign * e.amountPt, kind: cash.kind, refType: "staff_entry", refId: id, note: `${KIND_LABEL[e.kind]}: ${person.name}`, createdBy: actor.id });
       await audit(tx, actor, `staff.${e.kind}`, "staff_entry", id, null, e);
       return { id };
     }, (row) => ({ id: row.id }));
@@ -179,7 +181,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const taken = b.advancePt + b.debtPt;
       if (taken > 0) await tx.insert(staffEntries).values({ id: uuidv7(), employeeId: f.id, userId: f.userId, technicianId: f.technicianId, kind: "repayment", amountPt: taken, at, fromCash: false, note: `خصم من مرتب ${slash(b.month)}`, salaryId: id, createdBy: actor.id });
       // The cash leaves the drawer now, even when the salary is dated back: the open drawer counts it (paidAt stays for profit).
-      if (cash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -line.netPt, kind: "salary", refType: "salary_payment", refId: id, note: `مرتب ${slash(b.month)}: ${f.name}`, movedAt: new Date(), createdBy: actor.id });
+      if (cash) await insertCash(tx, { id: uuidv7(), amountPt: -line.netPt, kind: "salary", refType: "salary_payment", refId: id, note: `مرتب ${slash(b.month)}: ${f.name}`, createdBy: actor.id });
       await audit(tx, actor, "staff.salary", "salary_payment", id, null, { ...b, basePt: f.baseSalaryPt, bonusPt, deductionPt, netPt: line.netPt });
       return { id, netPt: line.netPt };
     }, (row) => ({ id: row.id, netPt: row.netPt }));
@@ -205,7 +207,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       await tx.insert(salaryPayments).values({ id: rid, employeeId: p.employeeId, month: p.month, basePt: -p.basePt, bonusPt: -p.bonusPt, deductionPt: -p.deductionPt, advancePt: -p.advancePt, debtPt: -p.debtPt, netPt: -p.netPt, paidAt: at, fromCash: p.fromCash, note: note ?? null, reversalOf: id, createdBy: actor.id });
       const taken = p.advancePt + p.debtPt;
       if (taken > 0) await tx.insert(staffEntries).values({ id: uuidv7(), employeeId: f.id, userId: f.userId, technicianId: f.technicianId, kind: "debt", amountPt: taken, at, fromCash: false, note: `إلغاء خصم مرتب ${slash(p.month)}`, salaryId: rid, createdBy: actor.id });
-      if (p.fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: p.netPt, kind: "salary", refType: "salary_payment", refId: rid, note: `إلغاء مرتب ${slash(p.month)}: ${f.name}`, movedAt: at, createdBy: actor.id });
+      if (p.fromCash) await insertCash(tx, { id: uuidv7(), amountPt: p.netPt, kind: "salary", refType: "salary_payment", refId: rid, note: `إلغاء مرتب ${slash(p.month)}: ${f.name}`, createdBy: actor.id });
       await audit(tx, actor, "staff.salary.reverse", "salary_payment", rid, { id, netPt: p.netPt }, { reversalOf: id, month: p.month, note });
     }).catch((e) => { throw ((e as { cause?: { code?: string } })?.cause?.code ?? (e as { code?: string })?.code) === "23505" ? done() : e; });
     reply.status(201);

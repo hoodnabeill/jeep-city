@@ -8,13 +8,14 @@ import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { askPaymentConfirm, checkReceiver } from "./confirm";
 import {
-  cashMovements, customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
+  customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
 import { hiddenStatements } from "./prices";
 import { once } from "./repeat";
 import { getSetting } from "./settings";
+import { insertCash } from "./cash";
 import { Id, opt, ptIn } from "../http";
 
 const CustomerIn = z.object({
@@ -334,7 +335,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
       const pid = p.id ?? uuidv7();
       await tx.insert(payments).values({ id: pid, customerId: id, methodId: m.id, amountPt: p.amountPt, reference: p.reference ?? null, kind: "debt_settlement", paidAt: new Date(), createdBy: actor.id, deviceId: actor.deviceId ?? null });
       await tx.insert(customerLedger).values({ id: uuidv7(), customerId: id, amountPt: -p.amountPt, kind: "debt_payment", refType: "payment", refId: pid, createdBy: actor.id });
-      if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: p.amountPt, kind: "debt_payment", refType: "payment", refId: pid, movedAt: new Date(), createdBy: actor.id });
+      if (m.isCash) await insertCash(tx, { id: uuidv7(), amountPt: p.amountPt, kind: "debt_payment", refType: "payment", refId: pid, createdBy: actor.id });
       if (p.receiverId) await askPaymentConfirm(tx, actor, { paymentId: pid, receiverId: p.receiverId, amountPt: p.amountPt, methodLabel: m.label, statementId: null, customerId: id });
       await audit(tx, actor, "payment.debt", "customer", id, { balancePt: balance }, { amountPt: p.amountPt, methodId: m.id });
       return { id: pid, balancePt: balance - p.amountPt };

@@ -13,6 +13,7 @@ import { AppError, notFound } from "../errors";
 import { int, ptIn } from "../http";
 import { findEmployee, oneOf } from "./employees";
 import { once } from "./repeat";
+import { dbNow, insertCash } from "./cash";
 
 
 async function openSession(db: Db) {
@@ -71,9 +72,12 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const p = z.object({ countedPt: ptIn.nonnegative(), note: z.string().trim().max(500).optional() }).parse(req.body);
     return db.transaction(async (tx) => {
       await lockDrawer(tx);
+      // Payments write cash in their own transactions: wait for the ones writing now and hold new ones until this close
+      // commits. Their moved_at comes from this same clock at insert (see cash.ts), so each lands before the close or after it.
+      await tx.execute(sql`lock table cash_movements in share mode`);
       const s = await openSession(tx);
       if (!s) throw new AppError(409, "not_open", "لا توجد يومية مفتوحة.");
-      const now = new Date();
+      const now = await dbNow(tx);
       const e = await expected(tx, s, now);
       const diff = p.countedPt - e.expectedPt;
       if (diff !== 0 && !p.note) throw new AppError(422, "note_required", "يوجد فرق بين المفروض والفعلي. اكتب سبب الفرق.", { expectedPt: e.expectedPt, differencePt: diff });
@@ -90,7 +94,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const actor = actorOf(req);
     const id = m.id ?? uuidv7();
     const r = await once(db, actor, cashMovements, m.id, async (tx) => {
-      await tx.insert(cashMovements).values({ id, amountPt: m.kind === "deposit" ? m.amountPt : -m.amountPt, kind: m.kind, note: m.note, movedAt: new Date(), createdBy: actor.id });
+      await insertCash(tx, { id, amountPt: m.kind === "deposit" ? m.amountPt : -m.amountPt, kind: m.kind, note: m.note, createdBy: actor.id });
       await audit(tx, actor, `cash.${m.kind}`, "cash_movement", id, null, m);
       return { id };
     }, (row) => ({ id: row.id }));
@@ -152,7 +156,8 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       if (s && at < s.openedAt) throw new AppError(400, "before_session", "مصروف من الصندوق لازم يكون بتاريخ النهارده بعد فتح اليومية. لو اتدفع قبل كده سجله «من برا الصندوق».");
       await tx.insert(expenses).values({ id, categoryId: e.categoryId, amountPt: e.amountPt, spentAt: at, paidBy: e.paidBy ?? null, notes: e.notes ?? null, fromCash: e.fromCash, fileId: e.fileId ?? null,
         workOrderId: e.workOrderId ?? null, supplier: e.supplier || null, paymentMethodId: method, billLineId, createdBy: actor.id });
-      if (e.fromCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: -e.amountPt, kind: "expense", refType: "expense", refId: id, note: cat.name, movedAt: at, createdBy: actor.id });
+      // The cash leaves the drawer now, whatever spentAt says (spentAt stays for the reports).
+      if (e.fromCash) await insertCash(tx, { id: uuidv7(), amountPt: -e.amountPt, kind: "expense", refType: "expense", refId: id, note: cat.name, createdBy: actor.id });
       await audit(tx, actor, "expense.create", "expense", id, null, e);
       return billLineId ? { id, billLineId } : { id };
     }, (row) => (row.billLineId ? { id: row.id, billLineId: row.billLineId } : { id: row.id }));

@@ -9,7 +9,7 @@ import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage,
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import {
-  cashMovements, customerLedger, docLines, items, itemVariants, paymentMethods, payments, salesReturnLines, salesReturns, statementRevisions, statements, workOrders,
+  customerLedger, docLines, items, itemVariants, paymentMethods, payments, salesReturnLines, salesReturns, statementRevisions, statements, workOrders,
 } from "../db/schema";
 import { getSetting } from "./settings";
 import { statementHidden } from "./prices";
@@ -20,6 +20,7 @@ import { repeatOf } from "./repeat";
 import { bpIn, int, ptIn, qtyIn } from "../http";
 import { requireReport } from "./condition";
 import { askPaymentConfirm, checkReceiver, confirmationsFor, stopPaymentConfirms } from "./confirm";
+import { insertCash } from "./cash";
 
 const DiscountIn = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("amount"), valuePt: ptIn.nonnegative() }),
@@ -105,7 +106,7 @@ export async function recordPayments(tx: Db, actor: Actor, st: { id: string; cus
     const amount = kind === "refund" ? -p.amountPt : p.amountPt;
     const id = uuidv7();
     await tx.insert(payments).values({ id, statementId: st.id, customerId: st.customerId, methodId: m.id, amountPt: amount, reference: p.reference ?? null, kind, paidAt: new Date(), createdBy: actor.id, deviceId: actor.deviceId ?? null });
-    if (m.isCash) await tx.insert(cashMovements).values({ id: uuidv7(), amountPt: amount, kind: kind === "refund" ? "refund" : "statement_payment", refType: "payment", refId: id, movedAt: new Date(), createdBy: actor.id, deviceId: actor.deviceId ?? null });
+    if (m.isCash) await insertCash(tx, { id: uuidv7(), amountPt: amount, kind: kind === "refund" ? "refund" : "statement_payment", refType: "payment", refId: id, createdBy: actor.id, deviceId: actor.deviceId ?? null });
     // Credit (آجل) leaves the amount on the customer's balance; every other method pays it off.
     if (!m.isCredit) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: -amount, kind: kind === "refund" ? "refund" : "payment", refType: "payment", refId: id, createdBy: actor.id });
     if (kind === "statement" && p.receiverId) await askPaymentConfirm(tx, actor, { paymentId: id, receiverId: p.receiverId, amountPt: amount, methodLabel: m.label, statementId: st.id, customerId: st.customerId });
