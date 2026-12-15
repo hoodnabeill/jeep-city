@@ -97,7 +97,8 @@ export function App() {
   const pub = match("/s/:token", path);
   if (pub) return <PublicStatus token={pub.token} />;
   if (!ready) return null;
-  if (!user || path.startsWith("/login")) return <Login switching={!!user && path.includes("switch=1")} />;
+  // «تبديل المستخدم» ends the session (lib.tsx), so Back or any typed address lands here too, never in the last user's screens.
+  if (!user || path.startsWith("/login")) return <Login switching={path.startsWith("/login") && path.includes("switch=1")} />;
   if (user.mustChangePassword) return <ChangePassword forced />;
   if (path === "/change-password") return <ChangePassword />;
   for (const r of routes) {

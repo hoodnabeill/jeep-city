@@ -23,3 +23,12 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest)
 export const kvGet = <T,>(key: string) => run<T>("readonly", (s) => s.get(key));
 export const kvSet = (key: string, value: unknown) => run("readwrite", (s) => s.put(value, key));
 export const kvClear = () => run("readwrite", (s) => s.clear());
+/** Delete every key that starts with `prefix`, except the ones that start with `keep` (itself under `prefix`). */
+export function kvDeletePrefix(prefix: string, keep?: string) {
+  const end = `${prefix}￿`;
+  if (!keep) return run("readwrite", (s) => s.delete(IDBKeyRange.bound(prefix, end)));
+  return Promise.all([
+    run("readwrite", (s) => s.delete(IDBKeyRange.bound(prefix, keep, false, true))),
+    run("readwrite", (s) => s.delete(IDBKeyRange.bound(`${keep}￿`, end, true, false))),
+  ]);
+}

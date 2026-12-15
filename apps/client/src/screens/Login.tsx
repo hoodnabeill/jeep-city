@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Eye, EyeOff, LockKeyhole } from "lucide-react";
-import { Avatar, Button, Field, Input } from "@jc/ui";
+import { Avatar, Button, Field, Input, useFmt } from "@jc/ui";
 import { ApiError, isAppShell, recentUsers, serverList, setServerList } from "../data/api";
 import { go, useSession } from "../lib";
 
 export function Login({ switching }: { switching?: boolean }) {
-  const { user, signIn } = useSession();
+  const { switched, signIn } = useSession();
+  const f = useFmt();
   const recent = recentUsers();
   const [username, setUsername] = useState(switching ? "" : recent[0]?.username ?? "");
   const [busy, setBusy] = useState(false);
@@ -44,7 +45,10 @@ export function Login({ switching }: { switching?: boolean }) {
       <form className="login__form" onSubmit={submit} noValidate>
         <div>
           <h1>{switching ? "تبديل المستخدم" : "تسجيل الدخول"}</h1>
-          {switching && user && <p className="hint-line" style={{ marginTop: 6 }}>جلسة {user.name} مقفولة. أي عمل غير محفوظ يبقى كمسودة على هذا الجهاز.</p>}
+          {switching && switched && <p className="hint-line" style={{ marginTop: 6 }}>
+            جلسة {switched.name} اتقفلت. أي عمل غير محفوظ يبقى كمسودة على هذا الجهاز.
+            {switched.waiting > 0 && <> فيه {f.n(switched.waiting)} تغيير لسه مترفعش، هيترفع أول ما {switched.name} يدخل تاني على الجهاز ده.</>}
+          </p>}
         </div>
         {recent.length > 0 && <div className="field">
           <span className="field__label">استخدموا هذا الجهاز مؤخرًا</span>

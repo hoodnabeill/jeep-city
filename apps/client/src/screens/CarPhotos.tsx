@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, ImageOff } from "lucide-react";
 import { Button, Dialog, Panel, useFmt, When } from "@jc/ui";
-import { api } from "../data/api";
+import { api, onCacheOwnerChange } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 
 type Photo = { id: string; at: string; note: string | null; by: string | null };
 
-/** Photos never change once taken, so each one is downloaded once per session. */
+/** Photos never change once taken, so each one is downloaded once per session (dropped when the user changes). */
 const cache = new Map<string, string>();
+onCacheOwnerChange(() => cache.clear());
 export function usePhoto(id: string) {
   const [src, setSrc] = useState(cache.get(id) ?? null);
   const [failed, setFailed] = useState(false);

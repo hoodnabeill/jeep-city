@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { api, ApiError, hasStoredSession, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
-import { startSync, stopSync } from "./data/sync";
+import { api, ApiError, hasStoredSession, isOnline, login, logout, onConn, onSessionEnded, refreshSession, rememberUser, setApiUser, type Conn } from "./data/api";
+import { pending } from "./data/local";
+import { flush, startSync, stopSync } from "./data/sync";
 import { onInvalidate } from "./data/hooks";
 import { can, priceHistoryLimit, seesBillPrice, type Action } from "@jc/core";
 
@@ -57,19 +58,28 @@ export function Link({ to, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & 
 }
 
 export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean; priceHistoryLimit?: number | null; title?: string | null };
-type Session = { user: SessionUser | null; ready: boolean; sync: Conn; signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void>; reload: () => Promise<void> };
+/** The user whose session «تبديل المستخدم» just ended, and how many of their changes still wait on this device. */
+export type Switched = { name: string; waiting: number };
+type Session = {
+  user: SessionUser | null; ready: boolean; sync: Conn; switched: Switched | null;
+  signIn: (u: string, p: string) => Promise<void>; signOut: () => Promise<void>; switchUser: () => Promise<void>; reload: () => Promise<void>;
+};
 const SessionCtx = createContext<Session>(null!);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<SessionUser | null>(null);
+  const [user, setUserState] = useState<SessionUser | null>(null);
   const [ready, setReady] = useState(!hasStoredSession());
   const [sync, setSync] = useState<Conn>("online");
+  const [switched, setSwitched] = useState<Switched | null>(null);
+  const current = useRef(user);
+  // The api layer learns the user before the screens render: their first requests read and write only this user's cached pages.
+  const setUser = (u: SessionUser | null) => { current.current = u; setApiUser(u); setUserState(u); };
   useEffect(() => onConn(setSync), []);
   useEffect(() => onSessionEnded(() => setUser(null)), []);
   // Permissions changed by an admin on another PC apply here live: menus and buttons follow without a reload.
   useEffect(() => onInvalidate(() => {
     if (!hasStoredSession()) return;
-    api<SessionUser>("/auth/me").then((u) => setUser((prev) => (prev && JSON.stringify(prev) !== JSON.stringify(u) ? u : prev))).catch(() => {});
+    api<SessionUser>("/auth/me").then((u) => { const prev = current.current; if (prev && prev.id === u.id && JSON.stringify(prev) !== JSON.stringify(u)) setUser(u); }).catch(() => {});
   }), []);
   useEffect(() => {
     if (!hasStoredSession()) return;
@@ -84,18 +94,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const allHistory = priceHistoryLimit(user) === null;
   const phones = !user || can(user, "customer.viewPhone"), stock = !user || can(user, "item.view");
   useEffect(() => {
-    setApiUser(user?.id ?? "");
     // Nothing syncs until a temporary password is replaced (the server refuses it anyway).
     if (user && !user.mustChangePassword) { saveLastUser(user); void startSync(user.id, billPrice, allHistory, phones, stock); } else stopSync();
   }, [user?.id, billPrice, allHistory, phones, stock, user?.mustChangePassword]);
   const signIn = async (u: string, p: string) => {
     const r = await login(u, p);
     rememberUser({ username: r.user.username, name: r.user.name, role: r.user.role });
+    setSwitched(null);
     setUser(r.user);
   };
-  const signOut = async () => { await logout(); localStorage.removeItem(LAST_USER); setUser(null); };
+  /**
+   * Logout and «تبديل المستخدم» both end the session for real: the server ends the login (or the next login here does, when
+   * there is no connection), the token leaves this device, and the cached pages go with it. This user's waiting changes are
+   * sent first while there is a connection (a few seconds at most); what is left stays on this device under their name and
+   * goes out at their next login here (the top bar keeps showing it with their name).
+   */
+  const endSession = async (): Promise<Switched | null> => {
+    const prev = current.current;
+    if (prev && isOnline()) await Promise.race([flush().then(flush), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    await logout();
+    localStorage.removeItem(LAST_USER);
+    setUser(null);
+    return prev ? { name: prev.name, waiting: pending().filter((m) => m.userId === prev.id).length } : null;
+  };
+  const signOut = async () => { await endSession(); };
+  const switchUser = async () => { setSwitched(await endSession()); go("/login?switch=1"); };
   const reload = async () => { setUser(await api<SessionUser>("/auth/me")); };
-  return <SessionCtx.Provider value={{ user, ready, sync, signIn, signOut, reload }}>{children}</SessionCtx.Provider>;
+  return <SessionCtx.Provider value={{ user, ready, sync, switched, signIn, signOut, switchUser, reload }}>{children}</SessionCtx.Provider>;
 }
 const LAST_USER = "jc.lastUser";
 const saveLastUser = (u: SessionUser) => { try { localStorage.setItem(LAST_USER, JSON.stringify(u)); } catch { /* private mode */ } };

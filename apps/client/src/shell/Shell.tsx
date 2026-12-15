@@ -127,7 +127,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
 
 function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: () => void; onVoice: () => void; inShop: WorkOrderRow[] }) {
   const { hidden, setHidden } = useDigits();
-  const { user, sync, signOut } = useSession();
+  const { user, sync, signOut, switchUser } = useSession();
   const f = useFmt();
   const [menu, setMenu] = useState<"" | "alerts" | "user" | "sync">("");
   useEffect(() => setMenu(""), [path]); // a menu never stays open over the next page
@@ -260,7 +260,7 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
               <ThemePicker />
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/change-password"); }}><KeyRound />تغيير كلمة المرور</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/devices"); }}><MonitorSmartphone />أجهزتي وتسجيلات الدخول</button>
-              <button type="button" className="pop__item" onClick={() => { setMenu(""); go("/login?switch=1"); }}><UserRoundCog />تبديل المستخدم</button>
+              <button type="button" className="pop__item" onClick={() => { setMenu(""); void switchUser(); }}><UserRoundCog />تبديل المستخدم</button>
               <button type="button" className="pop__item" onClick={() => { setMenu(""); signOut().then(() => go("/")); }}><LogOut />تسجيل الخروج</button>
             </div>
           )}

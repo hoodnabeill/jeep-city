@@ -2,9 +2,9 @@
  * The only door to the server. Screens call `api()` and the `useApi()` hook (hooks.ts), never fetch directly,
  * so the local copy and the outbox sit behind the same calls (local.ts, sync.ts).
  */
-import { uuidv7 } from "@jc/core";
+import { PAGE_CACHE_PREFIX, pageCacheKey, pageCacheOwner, uuidv7, type PageCacheUser } from "@jc/core";
 import { enqueue, isCaughtUp, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
-import { kvGet, kvSet } from "./store";
+import { kvDeletePrefix, kvGet, kvSet } from "./store";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message); }
@@ -112,7 +112,23 @@ async function rawFetch(path: string, init: RequestInit) {
 
 /** Who is logged in: queued writes carry it, and only that user's queue is sent. */
 let currentUserId = "";
-export const setApiUser = (id: string) => { currentUserId = id; };
+/**
+ * Whose cached pages are read and written (the user and their permissions, @jc/core page-cache). Set before the screens of a
+ * new user render: their first requests go out before SessionProvider's effects run. When it changes (login, logout, switch
+ * user, permissions changed), every other user's cached pages and the in-memory ones are dropped from this device.
+ */
+let cacheOwner = "";
+const ownerListeners = new Set<() => void>();
+export const onCacheOwnerChange = (f: () => void) => { ownerListeners.add(f); return () => { ownerListeners.delete(f); }; };
+export function setApiUser(u: PageCacheUser | null) {
+  currentUserId = u?.id ?? "";
+  const owner = pageCacheOwner(u);
+  if (owner === cacheOwner) return;
+  cacheOwner = owner;
+  inFlightGets.clear();
+  ownerListeners.forEach((f) => f());
+  void kvDeletePrefix(PAGE_CACHE_PREFIX, owner ? `${PAGE_CACHE_PREFIX}${owner}:` : undefined);
+}
 export const isOnline = () => conn !== "offline";
 export const authHeaders = (): Record<string, string> => ({ ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), "x-device-id": deviceId });
 
@@ -131,15 +147,16 @@ export function refreshSession(): Promise<boolean> {
 }
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-// Pings are never answered from the cache: an old copy would keep an alert up that the person cannot close offline.
-const cacheable = (path: string) => !/^\/(sync|auth|pings|push)/.test(path);
+// Which pages are kept for offline use: pageCacheKey (@jc/core). Pings never are: an old copy would keep an alert up that
+// the person cannot close offline. Admin money and people pages never are either (D-20).
 
-/** Identical GETs in flight at the same moment (several parts of a screen asking for the same list) share one request. */
+/** Identical GETs of one user in flight at the same moment (several parts of a screen asking for the same list) share one request. */
 const inFlightGets = new Map<string, Promise<unknown>>();
 async function sharedGet<T>(path: string, opts: { method?: Method; body?: unknown }): Promise<T> {
   if (path.startsWith("/sync")) return serverCall<T>(path, opts);
-  let p = inFlightGets.get(path);
-  if (!p) { p = serverCall<T>(path, opts).finally(() => inFlightGets.delete(path)); inFlightGets.set(path, p); }
+  const key = `${cacheOwner} ${path}`;
+  let p = inFlightGets.get(key);
+  if (!p) { p = serverCall<T>(path, opts).finally(() => { if (inFlightGets.get(key) === p) inFlightGets.delete(key); }); inFlightGets.set(key, p); }
   return structuredClone(await p) as T; // each caller gets its own copy to change
 }
 
@@ -148,11 +165,13 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
   if (method === "GET") {
     // A work order with queued changes shows this PC's version until the queue is sent.
     if (/^\/work-orders\/[0-9a-f-]{36}$/.test(path)) { await loadLocal(); if (pending().length) { const local = localGet(path); if (local) return local as T; } }
+    // Taken now: an answer for the user who asked must not be filed under whoever is logged in when it arrives.
+    const cacheKey = pageCacheKey(cacheOwner, path);
     try {
       const r = await sharedGet<T>(path, opts);
       // A count sheet keeps this PC's waiting numbers until the queue is sent (the server has not got them yet).
       await loadLocal(); withWaitingCounts(path, r);
-      if (cacheable(path)) void kvSet(`cache:${path}`, r);
+      if (cacheKey && cacheKey === pageCacheKey(cacheOwner, path)) void kvSet(cacheKey, r);
       return r;
     } catch (e) {
       // Offline, or a record created on this PC that the server has not received yet: answer from this PC.
@@ -161,7 +180,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
         // Offline during the first download: the copy is half filled («لا يوجد عملاء» would be a lie), so only the last
         // real answer from the server for this page may stand in.
         const fromCopy = e.status === 404 || isCaughtUp() ? localGet(path) : undefined;
-        const local = fromCopy ?? (e.status === 0 ? withWaitingCounts(path, await kvGet(`cache:${path}`)) : undefined);
+        const local = fromCopy ?? (e.status === 0 && cacheKey ? withWaitingCounts(path, await kvGet(cacheKey)) : undefined);
         if (local !== undefined) return local as T;
       }
       throw e;
@@ -253,17 +272,33 @@ export type LoginResult = { user: { id: string; name: string; username: string; 
  * device past the account's wrong-password ceiling when strangers are guessing from many addresses. Kept on logout.
  */
 const devKeyName = (username: string) => `jc.devkey.${username.trim().toLowerCase()}`;
+/**
+ * Logins this device let go of while the server was out of reach (logout or switch user with no connection): the next login
+ * here hands them to the server to end, so they do not stay live for 30 days and keep sending that user's notifications here.
+ */
+const ENDED_KEY = "jc.endedLogins";
+const endedLogins = (): string[] => {
+  try { const l = JSON.parse(store.get(ENDED_KEY) ?? "[]"); return Array.isArray(l) ? l.filter((x): x is string => typeof x === "string" && x.length >= 20 && x.length <= 200) : []; } catch { return []; }
+};
+const setEndedLogins = (l: string[]) => store.set(ENDED_KEY, l.length ? JSON.stringify(l.slice(-5)) : null);
 export async function login(username: string, password: string): Promise<LoginResult> {
   const deviceKey = store.get(devKeyName(username)) ?? undefined;
-  const r = await api<LoginResult & { accessToken: string; refreshToken: string; deviceKey?: string }>("/auth/login", { method: "POST", body: { username, password, deviceId, deviceKey } });
+  // A login still saved here (another tab, or #/login opened while logged in) is replaced by this one: end it too.
+  const prev = store.get(REFRESH_KEY);
+  const ending = [...new Set([...endedLogins(), ...(prev && prev.length >= 20 && prev.length <= 200 ? [prev] : [])])].slice(-5);
+  const r = await api<LoginResult & { accessToken: string; refreshToken: string; deviceKey?: string }>("/auth/login", { method: "POST", body: { username, password, deviceId, deviceKey, ...(ending.length ? { endRefreshTokens: ending } : {}) } });
+  setEndedLogins([]);
   accessToken = r.accessToken; store.set(REFRESH_KEY, r.refreshToken);
   if (r.deviceKey) store.set(devKeyName(username), r.deviceKey);
   return { user: r.user };
 }
 export async function logout() {
+  if (refreshing) await refreshing.catch(() => false); // a refresh in flight must not save a new token after the logout
   const t = store.get(REFRESH_KEY);
   store.set(REFRESH_KEY, null); accessToken = null;
-  if (t) await api("/auth/logout", { method: "POST", body: { refreshToken: t } }).catch(() => {});
+  if (!t) return;
+  // Not reached (no connection, server down): the next login on this device ends it.
+  await api("/auth/logout", { method: "POST", body: { refreshToken: t } }).catch(() => setEndedLogins([...endedLogins().filter((x) => x !== t), t]));
 }
 
 const RECENT_KEY = "jc.recentUsers";
