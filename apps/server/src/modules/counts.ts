@@ -224,9 +224,12 @@ export function countRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
 
   app.post("/stock-counts/:id/cancel", { preHandler: approve }, async (req) => {
     const { id } = Id.parse(req.params);
-    await openCount(db, id);
-    await db.update(stockCounts).set({ status: "cancelled", updatedAt: new Date() }).where(eq(stockCounts.id, id));
-    await audit(db, actorOf(req), "stock_count.cancel", "stock_count", id);
+    await db.transaction(async (tx) => {
+      // Only while still open: an approve that got in first keeps its «approved» (its stock movements are posted).
+      const [done] = await tx.update(stockCounts).set({ status: "cancelled", updatedAt: new Date() }).where(and(eq(stockCounts.id, id), eq(stockCounts.status, "open"))).returning({ id: stockCounts.id });
+      if (!done) { await openCount(tx, id); throw new AppError(409, "count_closed", "الجرد ده اتقفل قبل كده."); } // openCount says why: not found, or already closed
+      await audit(tx, actorOf(req), "stock_count.cancel", "stock_count", id);
+    });
     return { ok: true };
   });
 }

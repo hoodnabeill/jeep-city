@@ -134,3 +134,32 @@ describe("direct sale: the over-issue rule applies at the counter too", () => {
     expect(await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.over_issue"), eq(auditLog.entityId, other.variantId)))).toHaveLength(1);
   });
 });
+
+describe("stock count: cancel never overwrites an approval", () => {
+  it("approve and cancel at once leave one consistent outcome", async () => {
+    const part = await makeItem(t.db, { code: "S3C-5", name: "فلتر هوا جرد", type: "part", pricePt: egp(80) });
+    await stockIn(t.db, part.variantId, 4, egp(40));
+    for (let round = 0; round < 6; round++) {
+      const id = (await call("POST", "/stock-counts", t.adminToken, { note: `سباق ${round}` })).json().id as string;
+      const onHand = (await level(t.db, part.variantId)).qtyMilli;
+      expect((await call("PUT", `/stock-counts/${id}/lines`, t.adminToken, { variantId: part.variantId, countedQtyMilli: onHand + qty(1) })).statusCode).toBe(200);
+      const [approve, cancel] = await Promise.all([call("POST", `/stock-counts/${id}/approve`, t.adminToken), call("POST", `/stock-counts/${id}/cancel`, t.adminToken)]);
+      expect([approve.statusCode, cancel.statusCode].sort()).toEqual([200, 409]);
+      const [c] = await t.db.select().from(stockCounts).where(eq(stockCounts.id, id));
+      const moved = await t.db.select().from(stockMovements).where(and(eq(stockMovements.refType, "stock_count"), eq(stockMovements.refId, id)));
+      expect(c.status).toBe(approve.statusCode === 200 ? "approved" : "cancelled");
+      expect(moved).toHaveLength(c.status === "approved" ? 1 : 0);
+    }
+  });
+
+  it("cancelling a count that is already approved is refused and changes nothing", async () => {
+    const part = await makeItem(t.db, { code: "S3C-6", name: "بوجيه جرد", type: "part", pricePt: egp(30) });
+    await stockIn(t.db, part.variantId, 2, egp(10));
+    const id = (await call("POST", "/stock-counts", t.adminToken, { note: "بوجيهات" })).json().id as string;
+    await call("PUT", `/stock-counts/${id}/lines`, t.adminToken, { variantId: part.variantId, countedQtyMilli: qty(1) });
+    expect((await call("POST", `/stock-counts/${id}/approve`, t.adminToken)).statusCode).toBe(200);
+    expect((await call("POST", `/stock-counts/${id}/cancel`, t.adminToken)).statusCode).toBe(409);
+    const [c] = await t.db.select().from(stockCounts).where(eq(stockCounts.id, id));
+    expect(c.status).toBe("approved");
+  });
+});
