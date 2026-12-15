@@ -1279,12 +1279,16 @@ a.strip__cell:hover { background: var(--surface-hover); }
 .sr-confirm { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); }
 .sr-confirm li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; }
 .sr-confirm li + li { border-top: 1px solid var(--line); }
-.sr-list__lines, .sr-list__reason { white-space: normal; max-width: 280px; }
-.sr-list__lines { min-width: 200px; }
+.sr-list__lines { white-space: normal; min-width: 220px; }
+.sr-list__qty { white-space: nowrap; }
+.sr-list__reason { margin-top: 4px; font-size: var(--fs-xs); color: var(--text-muted); }
 @media screen and (max-width: 760px) {
   /* The bottom bar carries the value and the save, so the side box keeps only the refund way and the reason. */
   .sr-side .btn--primary, .sr-side .totals__due { display: none; }
+  /* The quantity box takes the card's full width (an input's own width would push «الكل» off the card). */
+  .sr-lines td:has(.sr-qty) { grid-column: 1 / -1; }
+  .sr-list td.sr-list__lines { grid-column: 1 / -1; min-width: 0; }
   .sr-qty { flex: 1; }
-  .sr-qty .input { flex: 1; width: auto; height: var(--touch, 48px); }
+  .sr-qty .input { flex: 1; width: auto; min-width: 0; height: var(--touch, 48px); }
   .sr-qty .btn { height: var(--touch, 48px); }
 }

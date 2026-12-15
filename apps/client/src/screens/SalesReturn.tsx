@@ -191,7 +191,7 @@ function ReturnForm({ st, ret, methods, customerName }: { st: Statement; ret: St
         footer={<><Button onClick={() => setConfirm(false)} disabled={saving}>رجوع</Button><Button variant="primary" disabled={!valid || saving} onClick={() => void save()}>{saving ? "جاري الحفظ…" : "تأكيد المرتجع"}</Button></>}>
         <div className="stack" style={{ gap: 12 }}>
           <ul className="sr-confirm">
-            {plan.lines.filter((l) => l.qtyMilli > 0).map((l) => <li key={l.id}><span>{l.name} × <span className="num">{f.n(l.qtyMilli / 1000)}</span></span><Money pt={l.valuePt} cur={false} /></li>)}
+            {plan.lines.filter((l) => l.qtyMilli > 0).map((l) => <li key={l.id}><span><bdi>{l.name}</bdi> × <span className="num">{f.n(l.qtyMilli / 1000)}</span></span><Money pt={l.valuePt} cur={false} /></li>)}
           </ul>
           <p><b>قيمة المرتجع <Money pt={plan.totalPt} /></b> {m?.isCredit ? "تتخصم من حساب العميل." : <>تترد للعميل {m?.label}{m?.isCash ? " من الصندوق" : ""}.</>}</p>
           <p className="muted">المرتجع مبيتلغيش. القطع ترجع المخزن والبيان يفضل برقمه ويظهر عليه المرتجع.</p>
@@ -210,21 +210,23 @@ export function ReturnsPanel({ ret, methods }: { ret: StatementReturns; methods:
     <Panel title="المرتجعات" sub="مرتجع المبيعات من البيان ده" flush>
       <div className="table-wrap">
         <table className="table table--compact sr-list">
-          <thead><tr><th>رقم المرتجع</th><th>الوقت</th><th>بواسطة</th><th>البنود</th><th>رد المبلغ</th><th className="num">القيمة</th><th>السبب</th></tr></thead>
+          <thead><tr><th>رقم المرتجع</th><th>الوقت</th><th>بواسطة</th><th>البنود والسبب</th><th>رد المبلغ</th><th className="num">القيمة</th></tr></thead>
           <tbody>
             {ret.returns.map((r) => (
               <tr key={r.id}>
                 <td className="num" style={{ textAlign: "right", fontWeight: 700 }}>{f.s(r.number)}</td>
                 <td><When iso={r.createdAt} /></td>
                 <td>{r.by ?? "—"}</td>
-                <td className="sr-list__lines">{r.lines.map((l, i) => <div key={i}>{l.name} <span className="muted">×</span> <span className="num">{f.n(l.qtyMilli / 1000)}</span></div>)}</td>
+                <td className="sr-list__lines">
+                  {r.lines.map((l, i) => <div key={i}><bdi>{l.name}</bdi> <span className="sr-list__qty"><span className="muted">×</span> <span className="num">{f.n(l.qtyMilli / 1000)}</span></span></div>)}
+                  <div className="sr-list__reason">{r.reason}</div>
+                </td>
                 <td>{label(r.refundMethodId)}</td>
                 <td className="num">{amt(r.totalPt)}</td>
-                <td className="sr-list__reason">{r.reason}</td>
               </tr>
             ))}
           </tbody>
-          {ret.returns.length > 1 && <tfoot><tr><td colSpan={5}>إجمالي المرتجع</td><td className="num">{amt(ret.totalPt)}</td><td /></tr></tfoot>}
+          {ret.returns.length > 1 && <tfoot><tr><td colSpan={5}>إجمالي المرتجع</td><td className="num">{amt(ret.totalPt)}</td></tr></tfoot>}
         </table>
       </div>
     </Panel>
