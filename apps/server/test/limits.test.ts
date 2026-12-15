@@ -4,7 +4,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MAX_BP, MAX_PT, MAX_QTY_MILLI, qty, uuidv7 } from "@jc/core";
-import { expenseCategories } from "../src/db/schema";
+import { eq } from "drizzle-orm";
+import { expenseCategories, stockLevels } from "../src/db/schema";
 import { makeItem, makeWorkOrder, setup } from "./helpers";
 
 let t: Awaited<ReturnType<typeof setup>>;
@@ -128,6 +129,19 @@ describe("a NUL character in an offline queue", () => {
     const r = await t.app.inject({ method: "POST", url: "/sync/push", headers: t.as(t.adminToken), payload: { mutations } });
     expect(r.statusCode).toBe(200);
     expect(r.json().results.map((x: { status: string; httpStatus: number }) => [x.status, x.httpStatus])).toEqual([["rejected", 422], ["ok", 201]]);
+  });
+});
+
+describe("stock levels stored before the limits", () => {
+  it("a purchase onto a level already past 2^53 is a clear 422, not a 500", async () => {
+    const part = await makeItem(t.db, { code: "S1-H", name: "قطعة رصيدها ضخم", type: "part", pricePt: 10_000 });
+    const supplierId = (await call("POST", "/suppliers", { name: "مورد الرصيد الضخم" })).json().id;
+    const buy = (units: number) => call("POST", "/purchases", { id: uuidv7(), supplierId, purchaseDate: "2026-12-15", payment: "credit", lines: [{ variantId: part.variantId, qtyMilli: qty(units), unitCostPt: 5000 }] });
+    expect((await buy(1)).statusCode).toBe(201);
+    await t.db.update(stockLevels).set({ qtyMilli: 2 ** 53 + 2 }).where(eq(stockLevels.variantId, part.variantId));
+    const r = await buy(1);
+    okOr422(r);
+    expect(r.statusCode).toBe(422);
   });
 });
 

@@ -38,6 +38,9 @@ export async function move(tx: Db, actor: Actor | null, m: {
   if (!Number.isSafeInteger(m.qtyMilli) || m.qtyMilli === 0) throw new AppError(422, "bad_qty", "الكمية غير صحيحة.");
   const warehouseId = m.warehouseId ?? (await mainWarehouseId(tx));
   const lvl = await lockLevel(tx, m.variantId, warehouseId);
+  // A level stored before the input limits can be past 2^53: refuse clearly before any math on it (was a 500).
+  if (!Number.isSafeInteger(lvl.qtyMilli) || !Number.isSafeInteger(lvl.avgCostPt) || !Number.isSafeInteger(lvl.qtyMilli + m.qtyMilli))
+    throw new AppError(422, "qty_too_big", "رصيد الصنف في المخزن أكبر من المسموح. صحّح الرصيد بتسوية الأول.");
   let avg = lvl.avgCostPt;
   let unitCostPt = avg;
   if (INBOUND_WITH_COST.includes(m.kind)) {
@@ -46,7 +49,6 @@ export async function move(tx: Db, actor: Actor | null, m: {
     avg = lvl.qtyMilli <= 0 ? m.unitCostPt : weightedAvg(lvl.qtyMilli, lvl.avgCostPt, m.qtyMilli, m.unitCostPt);
   }
   const qtyAfter = lvl.qtyMilli + m.qtyMilli;
-  if (!Number.isSafeInteger(qtyAfter)) throw new AppError(422, "qty_too_big", "رصيد الصنف في المخزن أكبر من المسموح. راجع الكمية.");
   await tx.update(stockLevels).set({ qtyMilli: qtyAfter, avgCostPt: avg })
     .where(and(eq(stockLevels.variantId, m.variantId), eq(stockLevels.warehouseId, warehouseId)));
   const id = m.id ?? uuidv7();

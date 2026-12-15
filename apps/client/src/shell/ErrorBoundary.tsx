@@ -15,8 +15,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode; full?: boole
       <div className="lock-note" role="alert" style={this.props.full ? { margin: 24 } : undefined}>
         <TriangleAlert />
         <div>
-          <b>الشاشة دي مش راضية تفتح بسبب رقم غلط في البيانات.</b><br />
-          لو في أمر شغل أو بيان فيه كمية أو سعر كبير بالغلط، صلّحه من شاشته أو بلّغ الإدارة.<br />
+          <b>حصلت مشكلة في عرض الشاشة دي.</b><br />
+          باقي البرنامج شغال. ارجع وحاول تاني، ولو المشكلة فضلت بلّغ الإدارة.<br />
           <span className="row" style={{ gap: 16, marginTop: 8 }}>
             {history.length > 1 && <button type="button" className="link" style={{ border: 0, background: "none", padding: 0 }} onClick={() => history.back()}>رجوع</button>}
             <a className="link" href="#/">الرئيسية</a>
