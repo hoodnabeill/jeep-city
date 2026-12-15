@@ -75,9 +75,10 @@ export async function level(db: Db, variantId: string) {
  * The one rule for taking more than the shelf holds: offline PCs are accepted and flagged (D-42); otherwise engineers
  * are refused and admins need a reason, which is audited.
  */
-export async function guardOverIssue(tx: Db, actor: Actor, o: { variantId: string; availableMilli: number; qtyMilli: number; reason?: string; workOrderId: string }) {
+export async function guardOverIssue(tx: Db, actor: Actor, o: { variantId: string; availableMilli: number; qtyMilli: number; reason?: string } & ({ workOrderId: string } | { statementId: string })) {
   if (o.qtyMilli <= o.availableMilli) return;
-  const detail = { qtyMilli: o.qtyMilli, workOrderId: o.workOrderId };
+  // Where it went: the work order it was issued to, or the statement (a direct sale or an edit) it was sold on.
+  const detail = { qtyMilli: o.qtyMilli, ...("workOrderId" in o ? { workOrderId: o.workOrderId } : { statementId: o.statementId }) };
   if (actor.offline) {
     // The part already left the shelf while the PC was offline.
     await audit(tx, actor, "stock.offline_over_issue", "variant", o.variantId, { availableMilli: o.availableMilli }, detail);

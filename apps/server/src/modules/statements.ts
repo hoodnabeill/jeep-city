@@ -15,7 +15,7 @@ import { getSetting } from "./settings";
 import { statementHidden } from "./prices";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
-import { lineCategory, move } from "./stock";
+import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { repeatOf } from "./repeat";
 import { bpIn, int, ptIn, qtyIn } from "../http";
 import { requireReport } from "./condition";
@@ -208,6 +208,12 @@ export async function finalizeStatement(db: Db, actor: Actor, raw: unknown) {
   });
 }
 
+/** Taking qtyMilli more of a variant off the main shelf for a statement: checked and audited like a work-order issue. */
+async function guardShelf(tx: Db, actor: Actor, variantId: string, qtyMilli: number, reason: string, statementId: string) {
+  const lvl = await lockLevel(tx, variantId, await mainWarehouseId(tx));
+  await guardOverIssue(tx, actor, { variantId, availableMilli: lvl.qtyMilli, qtyMilli, reason, statementId });
+}
+
 const BYTE_LOCKED = "هذا بيان قديم من بايت للأرشيف فقط، ولا يُعدّل أو يُلغى.";
 
 export async function editStatement(db: Db, actor: Actor, statementId: string, raw: unknown) {
@@ -242,14 +248,17 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
         // The customer brought the part: only its labor is billed, so its price stays 0.
         if (line.customerSupplied && le.unitPricePt) throw new AppError(422, "customer_part_price", "قطعة العميل سعرها صفر دايمًا. الشغل عليها بيتحسب في المصنعية.");
         const qty = le.qtyMilli ?? line.qtyMilli;
+        // More of a stocked part leaves the shelf: the over-issue rule (D-42), with the edit's reason.
+        if (line.stockQtyMilli && line.variantId && qty > line.stockQtyMilli) await guardShelf(tx, actor, line.variantId, qty - line.stockQtyMilli, input.reason, st.id);
         if (line.stockQtyMilli && line.variantId && qty !== line.stockQtyMilli)
           await move(tx, actor, { variantId: line.variantId, qtyMilli: line.stockQtyMilli - qty, kind: "statement_edit", ...ref });
         await tx.update(docLines).set({ qtyMilli: qty, unitPricePt: le.unitPricePt ?? line.unitPricePt, stockQtyMilli: line.stockQtyMilli ? qty : 0, updatedAt: new Date() }).where(eq(docLines.id, line.id));
       } else {
         if (!le.variantId || !le.qtyMilli) throw new AppError(422, "bad_line", "البند الجديد يحتاج صنفًا وكمية.");
         const [v] = await tx.select().from(itemVariants).where(eq(itemVariants.id, le.variantId));
-        if (!v) throw notFound("الصنف");
+        if (!v || v.archivedAt || !v.active) throw notFound("الصنف");
         const [it] = await tx.select().from(items).where(eq(items.id, v.itemId));
+        if (it.trackStock) await guardShelf(tx, actor, v.id, le.qtyMilli, input.reason, st.id);
         const id = uuidv7();
         await tx.insert(docLines).values({
           id, workOrderId: st.workOrderId, statementId: st.id, category: lineCategory(it), itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr,

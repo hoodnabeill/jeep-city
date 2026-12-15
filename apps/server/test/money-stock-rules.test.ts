@@ -84,3 +84,53 @@ describe("work orders: a repair job closes only through a statement", () => {
     expect((await call("PATCH", `/work-orders/${empty.id}`, t.engineerToken, { status: "closed" })).statusCode).toBe(200);
   });
 });
+
+describe("direct sale: the over-issue rule applies at the counter too", () => {
+  it("refuses an engineer selling more than the shelf holds, asks an admin for a reason and audits it", async () => {
+    const part = await makeItem(t.db, { code: "S3C-2", name: "حساس أكسجين", type: "part", pricePt: egp(100) });
+    await stockIn(t.db, part.variantId, 1, egp(60));
+    const sale = (qtyMilli: number, extra: object = {}) => ({ id: uuidv7(), lines: [{ variantId: part.variantId, qtyMilli }], payments: [{ methodId: "cash", amountPt: (qtyMilli / 1000) * egp(100) }], ...extra });
+
+    const eng = await call("POST", "/direct-sales", t.engineerToken, sale(qty(50)));
+    expect(eng.statusCode).toBe(409);
+    expect(eng.json().error.code).toBe("not_enough_stock");
+    expect((await call("POST", "/direct-sales", t.adminToken, sale(qty(3)))).statusCode).toBe(422);
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(1));
+
+    const ok = await call("POST", "/direct-sales", t.adminToken, sale(qty(3), { reason: "القطع على الرف ومتسجلتش" }));
+    expect(ok.statusCode).toBe(201);
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(-qty(2));
+    const logged = await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.over_issue"), eq(auditLog.entityId, part.variantId)));
+    expect(logged).toHaveLength(1);
+    expect(logged[0].after).toMatchObject({ statementId: ok.json().id, reason: "القطع على الرف ومتسجلتش" });
+
+    // Within the shelf: unchanged for everyone.
+    await stockIn(t.db, part.variantId, 5, egp(60));
+    expect((await call("POST", "/direct-sales", t.engineerToken, sale(qty(2)))).statusCode).toBe(201);
+
+    // An archived or stopped item cannot be sold.
+    await t.db.update(itemVariants).set({ active: false }).where(eq(itemVariants.id, part.variantId));
+    expect((await call("POST", "/direct-sales", t.adminToken, sale(qty(1)))).statusCode).toBe(404);
+    await t.db.update(itemVariants).set({ active: true }).where(eq(itemVariants.id, part.variantId));
+  });
+
+  it("an admin edit that adds or raises a stocked line beyond the shelf is audited with the edit's reason", async () => {
+    const part = await makeItem(t.db, { code: "S3C-3", name: "مساعد أمامي", type: "part", pricePt: egp(200) });
+    await stockIn(t.db, part.variantId, 1, egp(120));
+    const other = await makeItem(t.db, { code: "S3C-4", name: "جلبة مقص", type: "part", pricePt: egp(50) });
+    await stockIn(t.db, other.variantId, 1, egp(30));
+    const s = await call("POST", "/direct-sales", t.adminToken, { id: uuidv7(), lines: [{ variantId: other.variantId, qtyMilli: qty(1) }], payments: [{ methodId: "cash", amountPt: egp(50) }] });
+    expect(s.statusCode).toBe(201);
+    const id = s.json().id;
+    const edit = await call("PATCH", `/statements/${id}`, t.adminToken, { expectedVersion: 1, reason: "العميل أخد مساعدين", lines: [{ variantId: part.variantId, qtyMilli: qty(2) }], payments: [{ methodId: "cash", amountPt: egp(450) }] });
+    expect(edit.statusCode).toBe(200);
+    const logged = await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.over_issue"), eq(auditLog.entityId, part.variantId)));
+    expect(logged).toHaveLength(1);
+    expect(logged[0].after).toMatchObject({ statementId: id, reason: "العميل أخد مساعدين" });
+
+    const [line] = await t.db.select().from(docLines).where(and(eq(docLines.statementId, id), eq(docLines.variantId, other.variantId)));
+    const raise = await call("PATCH", `/statements/${id}`, t.adminToken, { expectedVersion: 2, reason: "جلبتين مش واحدة", lines: [{ id: line.id, qtyMilli: qty(3) }], payments: [{ methodId: "cash", amountPt: egp(550) }] });
+    expect(raise.statusCode).toBe(200);
+    expect(await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.over_issue"), eq(auditLog.entityId, other.variantId)))).toHaveLength(1);
+  });
+});

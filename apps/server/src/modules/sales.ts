@@ -14,7 +14,7 @@ import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { hiddenStatements } from "./prices";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
-import { lineCategory, move } from "./stock";
+import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { insertCash } from "./cash";
 import { int, ptIn, qtyIn } from "../http";
 
@@ -61,6 +61,8 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     buyerMobile: z.string().trim().max(20).optional(),
     lines: z.array(z.union([CatalogLine, FreeLine])).min(1).max(50),
     payments: z.array(PaymentIn).max(10),
+    /** Selling more than the shelf holds (D-42, as on work orders): engineers are refused, admins give this reason. */
+    reason: z.string().trim().max(300).optional(),
   });
   app.post("/direct-sales", { preHandler: [auth, requirePerm("statement.create")] }, async (req, reply) => {
     const d = DirectSale.parse(req.body);
@@ -76,7 +78,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       for (const l of d.lines) {
         if (!("variantId" in l)) { lines.push({ category: l.category, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, name: l.name, row: null }); continue; }
         const [row] = await tx.select({ v: itemVariants, i: items }).from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).where(eq(itemVariants.id, l.variantId));
-        if (!row) throw notFound("الصنف");
+        if (!row || row.v.archivedAt || !row.v.active) throw notFound("الصنف");
         lines.push({ category: lineCategory(row.i), qtyMilli: l.qtyMilli, unitPricePt: row.v.sellPricePt, name: row.i.nameAr, row });
       }
       const totals = await totalsFor(tx, lines, {}, false);
@@ -98,7 +100,11 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
           id: lineId, statementId: d.id, category: l.category, itemId: it?.i.id ?? null, variantId: it?.v.id ?? null, code: it?.i.code ?? null, name: l.name, grade: it?.v.grade ?? null,
           unit: it?.i.unit ?? null, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, stockQtyMilli: it?.i.trackStock ? l.qtyMilli : 0, createdBy: actor.id,
         });
-        if (it?.i.trackStock) await move(tx, actor, { variantId: it.v.id, qtyMilli: -l.qtyMilli, kind: "sale_out", refType: "doc_line", refId: lineId });
+        if (it?.i.trackStock) {
+          const lvl = await lockLevel(tx, it.v.id, await mainWarehouseId(tx));
+          await guardOverIssue(tx, actor, { variantId: it.v.id, availableMilli: lvl.qtyMilli, qtyMilli: l.qtyMilli, reason: d.reason, statementId: d.id });
+          await move(tx, actor, { variantId: it.v.id, qtyMilli: -l.qtyMilli, kind: "sale_out", refType: "doc_line", refId: lineId });
+        }
       }
       await tx.insert(customerLedger).values({ id: uuidv7(), customerId, amountPt: totals.amountDuePt, kind: "statement", refType: "statement", refId: d.id, createdBy: actor.id });
       await recordPayments(tx, actor, { id: d.id, customerId }, d.payments, methods, "statement");

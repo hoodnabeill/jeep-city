@@ -37,6 +37,7 @@ function NewSale() {
   const f = useFmt();
   const run = useAction();
   const canFree = useCan("labor.free");
+  const canOver = useCan("stock.issueOverAvailable");
   const methods = useApi<PaymentMethod[]>("/payment-methods");
   const vat = useSetting<Vat>("vat", NO_VAT);
   // Buyer: a counter buyer by default (name and mobile optional, suggested from past counter sales), or a registered customer.
@@ -90,6 +91,9 @@ function NewSale() {
   };
 
   const t = totalsOf(lines.map((l) => ({ category: l.category, qtyMilli: toMilli(l.qty) || 0, unitPricePt: l.unitPricePt })), {}, vat);
+  // More than the shelf holds (D-42, as on work orders): an admin writes why, an engineer is refused by the server.
+  const over = lines.some((l) => l.hit?.trackStock && toMilli(l.qty) > l.hit.qtyMilli);
+  const [overReason, setOverReason] = useState("");
   // One id per sale until it saves (a retry after a lost answer is the same sale), and a double click saves once.
   const saleId = useRef(uuidv7());
   const busy = useRef(false);
@@ -107,12 +111,13 @@ function NewSale() {
         ? { variantId: l.hit.variantId, qtyMilli: toMilli(l.qty) }
         : { name: l.name, category: l.category, qtyMilli: toMilli(l.qty), unitPricePt: l.unitPricePt })),
       payments: t.amountDuePt ? [{ methodId, amountPt: t.amountDuePt, reference: reference || undefined, receiverId: isInstapay(methodId) ? receiverId || undefined : undefined }] : [],
+      reason: over && overReason.trim() ? overReason.trim() : undefined,
     } }), "تم حفظ البيع المباشر.");
     if (r) go(`/statements/${r.id}`);
   };
   // One payment carries the whole amount, and a payment is at most 10,000,000 EGP.
   const dueErr = ptError(t.amountDuePt);
-  const valid = (mode === "counter" || customer) && lines.length > 0 && lines.every((l) => toMilli(l.qty) > 0 && !qtyErr(l.qty)) && !dueErr && (!m?.needsReference || reference.trim());
+  const valid = (mode === "counter" || customer) && lines.length > 0 && lines.every((l) => toMilli(l.qty) > 0 && !qtyErr(l.qty)) && !dueErr && (!m?.needsReference || reference.trim()) && (!over || !canOver || overReason.trim());
   const typeBuyer = (patch: Partial<Buyer>, typed: string) => { setBuyer({ ...buyer, ...patch }); setSugQ(typed); };
   const sugList = sugQ.trim() ? (sugs.data ?? []).filter((s) => s.name !== buyer.name || s.mobile !== buyer.mobile) : [];
 
@@ -217,6 +222,7 @@ function NewSale() {
           <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => { setMethodId(e.target.value); setReceiverId(""); }}>{payMethods.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select></Field>
           {isInstapay(methodId) && receivers.length > 0 && <Field label="استلمها"><ReceiverPick receivers={receivers} value={receiverId} onPick={(r) => { setReceiverId(r?.id ?? ""); setReference(r ? r.number : receiverId ? "" : reference); }} /></Field>}
           {m?.needsReference && <Field label="رقم المرجع" required><Input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
+          {over && canOver && <Field label="سبب البيع بأكتر من الرصيد" required><Input value={overReason} maxLength={300} onChange={(e) => setOverReason(e.target.value)} placeholder="مثال: القطع على الرف ومتسجلتش" /></Field>}
           <Button variant="primary" size="lg" icon={<Save />} disabled={!valid || saving} onClick={() => void save()}>{saving ? "جاري الحفظ…" : "حفظ البيع"}</Button>
         </div>
       </div>
