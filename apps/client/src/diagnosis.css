@@ -211,3 +211,6 @@ div.dx-fee:has(> span) { grid-template-columns: 1fr auto; align-items: center; }
   .dx--fresh { gap: 10px; }
   .dx--fresh .page-head { margin-bottom: 0; padding-bottom: 0; }
 }
+
+/* «عمل بيان للعميل» on the report: the inspection is billed without picking any repair */
+.dx-bill { display: grid; gap: 6px; }

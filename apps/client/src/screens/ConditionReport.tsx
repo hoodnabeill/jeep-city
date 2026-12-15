@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { firstName, seesBillPrice, toPt } from "@jc/core";
-import { Camera, ChevronDown, CircleAlert, CircleCheck, CircleX, Eye, ImageOff, Info, Mic, Plus, Printer, Save, Stethoscope, Trash2, Wrench, X } from "lucide-react";
+import { Camera, ChevronDown, CircleAlert, CircleCheck, CircleX, Eye, ImageOff, Info, Mic, Plus, Printer, ReceiptText, Save, Stethoscope, Trash2, Wrench, X } from "lucide-react";
 import { Badge, Button, Dialog, Input, Money, Panel, Textarea, useFmt, useToast } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
@@ -77,6 +77,7 @@ export function ConditionReport({ id }: { id: string }) {
   const run = useAction();
   const canPrice = useCan("item.manage");
   const canFee = useCan("labor.free") || canPrice;
+  const canBill = useCan("statement.create");
   const money = useMoney();
   const woq = useApi<WorkOrder>(`/work-orders/${id}`);
   const cq = useApi<Condition>(`/work-orders/${id}/condition`);
@@ -230,6 +231,7 @@ export function ConditionReport({ id }: { id: string }) {
             <span className="vin">{v?.chassis}</span>
           </div>
           {canFee && <CheckupFee wo={wo} onDone={() => woq.reload()} />}
+          {canBill && wo.editable && <BillReport wo={wo} ready={!!cq.data?.saved && !dirty} />}
           {money && <div className="totals">
             <div className="totals__title"><span>الإصلاحات المقترحة</span><span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>علّم اللي العميل وافق عليه</span></div>
             <div className="pay" style={{ gap: 4 }}>
@@ -245,7 +247,8 @@ export function ConditionReport({ id }: { id: string }) {
               {!recs.length && <p className="hint-line">اكتب تقدير الإصلاح جنب أي بند «يحتاج متابعة» أو «يلزم التغيير» أو «عاجل»، ويظهر هنا.</p>}
             </div>
             <div className="pay__sum"><span>إجمالي المختار (تقديري)</span><Money pt={sum} /></div>
-            <Button variant="primary" block icon={<Wrench />} disabled={!picked.length || dirty || !canPrice} onClick={async () => {
+            {recs.length > 0 && !picked.length && <p className="hint-line">علّم بس الإصلاحات اللي العميل وافق يعملها، فتتضاف لأمر الشغل. لو هتحاسبه على الفحص بس، مش لازم تعلّم حاجة.</p>}
+            <Button variant={picked.length ? "primary" : "secondary"} block icon={<Wrench />} disabled={!picked.length || dirty || !canPrice} onClick={async () => {
               const r = await run(() => api(`/work-orders/${wo.id}/condition/convert`, { method: "POST", body: { itemIds: picked } }), <>أُضيف {f.n(picked.length)} بنود لأمر الشغل {f.s(wo.number)}.</>);
               if (r) go(`/work-orders/${wo.id}`);
             }}>تحويل المختار لأمر شغل</Button>
@@ -264,7 +267,9 @@ export function ConditionReport({ id }: { id: string }) {
           }}>ضيفهم لأمر الشغل</Button>
         </> : <>
           <div className="wo-paybar__sum"><span>اتفحص</span><span className="num">{f.n(done)} / {f.n(checks.length)}</span></div>
-          <Button variant="primary" icon={<Save />} disabled={!dirty || busy} onClick={save}>{busy ? "جاري الحفظ…" : dirty ? "حفظ التقرير" : "محفوظ"}</Button>
+          {!dirty && cq.data?.saved && canBill && wo.editable && wo.lines.length > 0
+            ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/new?wo=${wo.id}`)}>عمل بيان للعميل</Button>
+            : <Button variant="primary" icon={<Save />} disabled={!dirty || busy} onClick={save}>{busy ? "جاري الحفظ…" : dirty ? "حفظ التقرير" : "محفوظ"}</Button>}
         </>}
       </div>
     </div>
@@ -481,6 +486,19 @@ function PhotoThumb({ id, onOpen }: { id: string; onOpen: () => void }) {
 export function PhotoFull({ id }: { id: string }) {
   const { src } = usePhoto(id);
   return src ? <img src={src} alt="" style={{ width: "100%", height: "auto", display: "block" }} /> : <span className="photo-thumb__wait" aria-hidden />;
+}
+
+/** Billing the check-up: the report itself is what the customer pays for (its fee line, plus any repairs he agreed to).
+ *  No repair has to be picked for that. */
+function BillReport({ wo, ready }: { wo: WorkOrder; ready: boolean }) {
+  const fee = wo.lines.some((l) => l.name === FEE_NAME);
+  const why = !ready ? "احفظ التقرير الأول." : !wo.lines.length ? "سجّل رسوم الفحص فوق الأول، وبعدين اعمل البيان." : null;
+  return (
+    <div className="dx-bill">
+      <Button variant="primary" block icon={<ReceiptText />} disabled={!!why} onClick={() => go(`/statements/new?wo=${wo.id}`)}>عمل بيان للعميل</Button>
+      <p className="hint-line">{why ?? (fee ? "البيان فيه رسوم الفحص واللي اتضاف لأمر الشغل." : "البيان فيه بنود أمر الشغل.")}</p>
+    </div>
+  );
 }
 
 /** The check-up fee: the shop decides it per car; it goes on the job as a labor line, so it is billed like any job. */
