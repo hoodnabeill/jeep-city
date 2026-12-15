@@ -6,3 +6,4 @@ export * from "./normalize";
 export * from "./permissions";
 export * from "./salary";
 export * from "./dates";
+export * from "./web-bundle";
