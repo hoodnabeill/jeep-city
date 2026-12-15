@@ -222,6 +222,8 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
   const fid = useId();
   const { saving, submit } = useSubmitOnce();
   const canNew = useCan("item.manage") && kind === "purchase";
+  // Paying a purchase now is a supplier payment: only with the cash drawer permission (the server refuses it otherwise).
+  const canPay = useCan("cash.manage");
   const [ni, setNi] = useState<NewItem | null>(null); // the inline «صنف جديد» form
   const openNew = () => setNi({ name: q.trim(), type: "part", unit: "قطعة", grade: "original", price: "", code: "", qty: "1", cost: "" });
   const niOk = !!ni && ni.name.trim().length >= 2 && ni.price !== "" && toPt(ni.price) >= 0 && toMilli(ni.qty) > 0 && (toPt(ni.cost || "0") || 0) >= 0 && !ptFieldError(ni.price) && !qtyFieldError(ni.qty) && !ptFieldError(ni.cost);
@@ -266,7 +268,7 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
           <Field label="التاريخ" hint="سنة-شهر-يوم"><Input num value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           <Field label={kind === "purchase" ? "رقم فاتورة المورد" : "سبب المرتجع"} required={kind === "return"}><Input value={ref} onChange={(e) => setRef(e.target.value)} /></Field>
           <Field label={kind === "purchase" ? "الدفع" : "طريقة الرد"}>
-            <Segmented label="الدفع" value={payment} onChange={setPayment} options={kind === "purchase" ? [{ value: "credit", label: "آجل على الحساب" }, { value: "partial", label: "جزء مدفوع" }, { value: "paid", label: "مدفوعة" }] : [{ value: "credit", label: "خصم من الحساب" }, { value: "cash", label: "استلام كاش" }]} />
+            <Segmented label="الدفع" value={payment} onChange={setPayment} options={kind === "purchase" ? [{ value: "credit", label: "آجل على الحساب" }, ...(canPay ? [{ value: "partial" as const, label: "جزء مدفوع" }, { value: "paid" as const, label: "مدفوعة" }] : [])] : [{ value: "credit", label: "خصم من الحساب" }, { value: "cash", label: "استلام كاش" }]} />
           </Field>
           {kind === "purchase" && payment === "partial" && <Field label="المبلغ المدفوع" required error={paidAmt && !partialOk ? "لازم يكون أكبر من صفر وأقل من الإجمالي" : undefined}><Input num type="number" min={0} value={paidAmt} onChange={(e) => setPaidAmt(e.target.value)} /></Field>}
           {pays && <Field label="طريقة الدفع"><Select value={methodId} onChange={(e) => setMethodId(e.target.value)}>{methods.filter((m) => m.active && !m.isCredit).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select></Field>}

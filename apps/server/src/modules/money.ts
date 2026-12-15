@@ -152,7 +152,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         }
       }
       const at = e.spentAt ? new Date(e.spentAt) : new Date();
-      // A cash expense dated before the open session would fall outside the drawer's expected total (phase J).
+      // Phase J rule, kept: while a session is open a cash expense is dated within it (the drawer itself counts it when it is recorded).
       const s = e.fromCash && e.spentAt ? await openSession(tx) : null;
       if (s && at < s.openedAt) throw new AppError(400, "before_session", "مصروف من الصندوق لازم يكون بتاريخ النهارده بعد فتح اليومية. لو اتدفع قبل كده سجله «من برا الصندوق».");
       await tx.insert(expenses).values({ id, categoryId: e.categoryId, amountPt: e.amountPt, spentAt: at, paidBy: e.paidBy ?? null, notes: e.notes ?? null, fromCash: e.fromCash, fileId: e.fileId ?? null,
