@@ -9,7 +9,7 @@
  */
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import webpush from "web-push";
 import { z } from "zod";
@@ -130,9 +130,11 @@ export function pingRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
   });
 
   /** For the sender: pings still running and the last day's ended ones, with names and whether the person can get push. */
-  app.get("/pings", { preHandler: [auth, requirePerm("ping.send")] }, async () => {
+  /** The InstaPay checks (payment_confirm) are the owners' control over money paid to staff: only an owner lists them. */
+  app.get("/pings", { preHandler: [auth, requirePerm("ping.send")] }, async (req) => {
     const since = new Date(Date.now() - 864e5);
-    const rows = await db.select().from(pings).where(or(isNull(pings.endedAt), gt(pings.endedAt, since))).orderBy(desc(pings.createdAt)).limit(100);
+    const rows = await db.select().from(pings).where(and(or(isNull(pings.endedAt), gt(pings.endedAt, since)), actorOf(req).owner ? undefined : ne(pings.kind, "payment_confirm")))
+      .orderBy(desc(pings.createdAt)).limit(100);
     const ids = [...new Set(rows.flatMap((r) => [r.fromUserId, r.toUserId]))];
     const names = ids.length ? await db.select({ id: users.id, n: users.displayName }).from(users).where(inArray(users.id, ids)) : [];
     const subs = await db.select({ userId: pushSubscriptions.userId, n: sql<number>`count(*)::int` }).from(pushSubscriptions).groupBy(pushSubscriptions.userId);
@@ -163,6 +165,8 @@ export function pingRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     const { id } = Id.parse(req.params);
     const [p] = await db.select().from(pings).where(eq(pings.id, id));
     if (!p) throw notFound("التنبيه");
+    // Only the receiver answers an InstaPay check; stopping it is for an owner, so nobody can silence it before it is answered.
+    if (p.kind === "payment_confirm" && !actorOf(req).owner) throw new AppError(403, "owners_only", "سؤال «وصلك التحويل؟» بيوقفه المالك بس.");
     await end(db, id, "stopped");
     tellUser(p.toUserId, "ping", { id });
     return { ok: true };
