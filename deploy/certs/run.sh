@@ -20,13 +20,13 @@ umask 077
 creds=/tmp/cloudflare.ini
 printf 'dns_cloudflare_api_token = %s\n' "$CLOUDFLARE_DNS_API_TOKEN" > "$creds"
 
-if [ -n "${ACME_EMAIL:-}" ]; then contact="--email $ACME_EMAIL"; else contact="--register-unsafely-without-email"; fi
+# The Let's Encrypt contact, kept as one argument whatever it holds.
+if [ -n "${ACME_EMAIL:-}" ]; then set -- --email "$ACME_EMAIL"; else set -- --register-unsafely-without-email; fi
 
 while :; do
   # --keep-until-expiring: does nothing until the certificate is in its last 30 days. --cert-name keeps the files at
   # /etc/letsencrypt/live/$LAN_HOSTNAME/ where nginx reads them.
-  # shellcheck disable=SC2086
-  if certbot certonly --non-interactive --agree-tos $contact \
+  if certbot certonly --non-interactive --agree-tos "$@" \
       --dns-cloudflare --dns-cloudflare-credentials "$creds" --dns-cloudflare-propagation-seconds 30 \
       --cert-name "$LAN_HOSTNAME" -d "$LAN_HOSTNAME" --keep-until-expiring; then
     echo "certs: certificate for $LAN_HOSTNAME is in place; next check in 12 hours."
