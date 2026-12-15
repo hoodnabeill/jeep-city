@@ -31,8 +31,10 @@ describe("offline page cache on a shared PC", () => {
     const o = pageCacheOwner(owner);
     for (const p of ["/reports/income?from=2026-12-01", "/reports", "/cash/current", "/cash/movements?session=1", "/expenses?month=2026-12", "/partners/summary",
       "/customers/c1/ledger", "/suppliers/s1/ledger", "/suppliers", "/purchases?supplier=s1", "/audit?limit=50", "/users", "/staff/salaries", "/employees/e1", "/bonuses",
-      "/sync/pull?since=0", "/auth/me", "/pings/mine", "/push/key"]) expect(pageCacheKey(o, p), p).toBeNull();
-    for (const p of ["/customers/c1", "/customers?q=ali", "/work-orders/w1", "/statements?limit=6", "/items/low-stock", "/alerts", "/dashboard", "/usersettings"])
+      "/sync/pull?since=0", "/auth/me", "/pings/mine", "/push/key",
+      // The home page carries the drawer, customer debt and today's sales for report.view; attendance is people data.
+      "/dashboard", "/attendance?day=2026-12-16", "/attendance/month?month=2026-12"]) expect(pageCacheKey(o, p), p).toBeNull();
+    for (const p of ["/customers/c1", "/customers?q=ali", "/work-orders/w1", "/statements?limit=6", "/items/low-stock", "/alerts", "/usersettings", "/dashboards-x"])
       expect(pageCacheKey(o, p), p).toBe(`cache:${o}:${p}`);
   });
 });

@@ -23,9 +23,10 @@ export function pageCacheOwner(u: PageCacheUser | null | undefined): string {
 
 /**
  * Never kept on a device: live-only paths (sync, login, pings, push) and admin-only money and people data (D-20: cost,
- * profit, cash drawer, ledgers, reports, partners, payroll, the activity log, the user list).
+ * profit, cash drawer, ledgers, reports, partners, payroll, attendance, the activity log, the user list). The home page
+ * (/dashboard) carries the drawer, customer debt and today's sales for report.view: offline it is built from the local copy.
  */
-const NEVER = /^\/(sync|auth|pings|push|reports|cash|expenses|partners|bonuses|staff|employees|audit|users|suppliers|purchases)(?=[/?]|$)|\/ledger(?=[/?]|$)/;
+const NEVER = /^\/(sync|auth|pings|push|reports|cash|expenses|partners|bonuses|staff|employees|attendance|audit|users|suppliers|purchases|dashboard)(?=[/?]|$)|\/ledger(?=[/?]|$)/;
 
 /** The device key for a cached page, or null when this page is not cached for this owner. */
 export function pageCacheKey(owner: string, path: string): string | null {

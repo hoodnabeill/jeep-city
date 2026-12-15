@@ -315,8 +315,30 @@ export function logout() {
   if (t) setEndedLogins([...endedLogins().filter((x) => x !== t), t]);
   sessionEpoch++; refreshing = null;
   store.set(REFRESH_KEY, null); accessToken = null;
-  if (!t) return;
-  void api("/auth/logout", { method: "POST", body: { refreshToken: t } }).then(() => setEndedLogins(endedLogins().filter((x) => x !== t)), () => {});
+  if (t) void sendEndedLogins();
+}
+
+/**
+ * Ends on the server the logins waiting on the list, one by one, oldest first. Run at logout, at app start and whenever the
+ * server answers again after a cut, so a login let go of offline does not stay live (and its token readable on this PC)
+ * until the next login here. A token stays on the list until the server took it.
+ */
+let endingLogins: Promise<void> | null = null;
+function sendEndedLogins(): Promise<void> {
+  return (endingLogins ??= (async () => {
+    try {
+      for (let t = endedLogins()[0]; t; t = endedLogins()[0]) {
+        const res = await rawFetch("/auth/logout", { method: "POST", headers: { "content-type": "application/json", "x-device-id": deviceId, "x-client": clientKind }, body: JSON.stringify({ refreshToken: t }) });
+        if (!res.ok && res.status !== 400) break; // server trouble or too many requests: try again on the next reconnect
+        setEndedLogins(endedLogins().filter((x) => x !== t)); // ended, or a token the server will never take
+      }
+    } catch { /* no connection: kept for the next reconnect or login */ } finally { endingLogins = null; }
+  })());
+}
+if (typeof window !== "undefined") {
+  connListeners.add((c) => { if (c === "online" && endedLogins().length) void sendEndedLogins(); });
+  window.addEventListener("online", () => { if (endedLogins().length) void sendEndedLogins(); });
+  if (endedLogins().length) void sendEndedLogins();
 }
 
 const RECENT_KEY = "jc.recentUsers";
