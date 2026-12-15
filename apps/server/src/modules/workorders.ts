@@ -175,7 +175,9 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
 
   app.patch("/work-orders/:id", { preHandler: edit }, async (req) => {
     const { id } = Id.parse(req.params);
-    const p = Header.extend({ status: z.enum(["open", "ready", "closed"]).optional() }).parse(req.body);
+    // The estimate changes only through POST /approvals (estimate.approve), which records who on the customer's side agreed.
+    if (req.body && typeof req.body === "object" && "estimatePt" in req.body) throw new AppError(422, "estimate_by_approval", "التقدير بيتغير من «موافقات التكلفة» بس، علشان تتسجل موافقة العميل.");
+    const p = Header.omit({ estimatePt: true }).extend({ status: z.enum(["open", "ready", "closed"]).optional() }).parse(req.body);
     const actor = actorOf(req);
     await db.transaction(async (tx) => {
       const wo = await lockOpen(tx, id);
