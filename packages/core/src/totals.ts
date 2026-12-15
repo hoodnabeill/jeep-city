@@ -18,7 +18,7 @@
  * A line's category comes from its item type unless the line overrides it (D-08: the real statement
  * entered engine oil and materials as parts lines).
  */
-import { lineValuePt, percentOf } from "./money";
+import { mulDivRoundBig } from "./money";
 
 export const CATEGORIES = ["labor", "part", "oil", "material", "paint", "service"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -54,39 +54,69 @@ export type Totals = {
 
 const zero = (): PerCat => ({ labor: 0, part: 0, oil: 0, material: 0, paint: 0, service: 0 });
 
-export function discountPt(grossPt: number, d?: Discount): number {
-  if (!d) return 0;
-  const raw = d.mode === "amount" ? d.valuePt : percentOf(grossPt, d.valueBp);
-  if (raw < 0) throw new RangeError("discount cannot be negative");
-  return Math.min(raw, grossPt);
+const B = BigInt;
+const ZERO = B(0);
+function intIn(n: number, what: string): bigint {
+  if (!Number.isSafeInteger(n)) throw new RangeError(`${what} must be a safe integer, got ${n}`);
+  return B(n);
 }
 
+function discountBig(gross: bigint, d?: Discount): bigint {
+  if (!d) return ZERO;
+  const raw = d.mode === "amount" ? intIn(d.valuePt, "discount") : mulDivRoundBig(gross, intIn(d.valueBp, "discount"), B(10_000));
+  if (raw < ZERO) throw new RangeError("discount cannot be negative");
+  return raw < gross ? raw : gross;
+}
+
+export function discountPt(grossPt: number, d?: Discount): number {
+  return Number(discountBig(intIn(grossPt, "gross"), d));
+}
+
+/**
+ * The sums run in BigInt, so a big document never throws (a thrown error here blanks the screen). The answer is plain
+ * numbers; a total past 2^53 is no longer exact: check totalsInRange before saving one.
+ */
 export function computeTotals(input: TotalsInput): Totals {
-  const gross = zero(), discount = zero(), net = zero(), tax = zero();
+  const g: Record<Category, bigint> = { labor: ZERO, part: ZERO, oil: ZERO, material: ZERO, paint: ZERO, service: ZERO };
+  const d = { ...g }, n = { ...g }, x = { ...g };
   for (const l of input.lines) {
     if (l.qtyMilli < 0 || l.unitPricePt < 0) throw new RangeError("line quantity and price must not be negative");
-    gross[l.category] += lineValuePt(l.qtyMilli, l.unitPricePt);
+    g[l.category] += mulDivRoundBig(intIn(l.qtyMilli, "qtyMilli"), intIn(l.unitPricePt, "unitPricePt"), B(1000));
   }
   for (const c of CATEGORIES) {
-    discount[c] = discountPt(gross[c], input.discounts?.[c]);
-    net[c] = gross[c] - discount[c];
+    d[c] = discountBig(g[c], input.discounts?.[c]);
+    n[c] = g[c] - d[c];
     const rate = (c === "service" ? input.vatBp?.service ?? input.vatBp?.labor : input.vatBp?.[c]) ?? 0;
-    tax[c] = rate > 0 && !input.taxExempt ? percentOf(net[c], rate) : 0;
+    x[c] = rate > 0 && !input.taxExempt ? mulDivRoundBig(n[c], intIn(rate, "vat rate"), B(10_000)) : ZERO;
   }
-  const sum = (r: PerCat) => CATEGORIES.reduce((a, c) => a + r[c], 0);
+  const num = (r: Record<Category, bigint>): PerCat => {
+    const o = zero();
+    for (const c of CATEGORIES) o[c] = Number(r[c]);
+    return o;
+  };
+  const sum = (r: Record<Category, bigint>) => Number(CATEGORIES.reduce((a, c) => a + r[c], ZERO));
+  const gross = num(g), discount = num(d), net = num(n), tax = num(x);
   return {
     gross, discount, net, tax,
     laborGrossPt: gross.labor,
     partsGrossPt: gross.part,
-    discountPt: sum(discount),
+    discountPt: sum(d),
     laborNetPt: net.labor,
     partsNetPt: net.part,
     oilsNetPt: net.oil,
     materialsPt: net.material,
     servicesGrossPt: gross.service,
     servicesNetPt: net.service,
-    statementGrossPt: sum(gross),
-    taxPt: sum(tax),
-    amountDuePt: sum(net) + sum(tax),
+    statementGrossPt: sum(g),
+    taxPt: sum(x),
+    amountDuePt: Number(CATEGORIES.reduce((a, c) => a + n[c] + x[c], ZERO)),
   };
+}
+
+/** Every number of the totals is exact (≤ 2^53). A document whose totals are not is refused with LIMIT_MSG.statementTotal. */
+export function totalsInRange(t: Totals): boolean {
+  for (const v of Object.values(t)) {
+    if (typeof v === "number" ? !Number.isSafeInteger(v) : !Object.values(v).every(Number.isSafeInteger)) return false;
+  }
+  return true;
 }
