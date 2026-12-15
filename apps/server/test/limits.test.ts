@@ -117,3 +117,17 @@ describe("a NUL character in text", () => {
     expect(q.statusCode).toBe(422);
   });
 });
+
+describe("a NUL character in an offline queue", () => {
+  it("rejects only that write; the rest of the queue still syncs", async () => {
+    const [cat] = await t.db.select().from(expenseCategories).limit(1);
+    const mutations = [
+      { id: uuidv7(), method: "POST", path: "/expenses", body: { id: uuidv7(), categoryId: cat.id, amountPt: 1000, paidBy: "محمد\u0000", fromCash: false } },
+      { id: uuidv7(), method: "POST", path: "/expenses", body: { id: uuidv7(), categoryId: cat.id, amountPt: 1000, paidBy: "محمد", fromCash: false } },
+    ];
+    const r = await t.app.inject({ method: "POST", url: "/sync/push", headers: t.as(t.adminToken), payload: { mutations } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().results.map((x: { status: string; httpStatus: number }) => [x.status, x.httpStatus])).toEqual([["rejected", 422], ["ok", 201]]);
+  });
+});
+

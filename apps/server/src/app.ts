@@ -54,7 +54,9 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean } =
   // @fastify/cors 11 allows only GET/HEAD/POST by default: the apps' PATCH/PUT/DELETE were refused and looked like "no connection".
   await app.register(cors, { origin: APP_ORIGINS, methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], allowedHeaders: ["authorization", "content-type", "x-device-id", "x-client"], maxAge: 86400 });
   app.setErrorHandler(errorHandler);
+  // /sync/push is skipped: it replays each queued write through the app, where this check refuses that one write only.
   app.addHook("preValidation", async (req) => {
+    if (req.routeOptions.url === "/sync/push") return;
     if (hasNul(req.body) || hasNul(req.query) || hasNul(req.params)) throw new AppError(422, "bad_text", "في حرف مخفي غير مسموح في الكلام المكتوب. امسح الخانة واكتبها تاني.");
   });
   /** Health check for Docker and the README: database reachable, age of the last good backup. A database that does not
