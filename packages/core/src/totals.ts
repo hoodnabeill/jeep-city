@@ -152,3 +152,21 @@ export function returnValuePt(
   };
   return upTo(doneMilli + qtyMilli) - upTo(doneMilli);
 }
+
+/**
+ * The sales-return screen's sums, from the same returnValuePt the server books with: per line what was sold, already returned
+ * and still returnable, the quantity picked (never more than is left: `over` flags a pick past it) and its value, and the total.
+ */
+export function returnPlan<L extends { id: string; category: Category; qtyMilli: number; unitPricePt: number }>(
+  totals: Parameters<typeof returnValuePt>[0], lines: L[], returned: Record<string, number>, picks: Record<string, number>,
+) {
+  const out = lines.map((l) => {
+    const returnedMilli = returned[l.id] ?? 0;
+    const leftMilli = Math.max(0, l.qtyMilli - returnedMilli);
+    const picked = picks[l.id];
+    const qtyMilli = Number.isFinite(picked) && picked > 0 ? picked : 0;
+    const valuePt = qtyMilli ? returnValuePt(totals, l, returnedMilli, Math.min(qtyMilli, leftMilli)) : 0;
+    return { ...l, soldMilli: l.qtyMilli, returnedMilli, leftMilli, qtyMilli, valuePt, over: qtyMilli > leftMilli };
+  });
+  return { lines: out, totalPt: out.reduce((a, l) => a + l.valuePt, 0), count: out.filter((l) => l.qtyMilli > 0).length, over: out.some((l) => l.over) };
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   amountInWords, can, lookupRank, makeRanker, westernDigits, roleDefaults, spokenToSearch, computeTotals, divRound, egp, egyptMobile, lineValuePt, numberToArabicWords, salaryLine, suggestedAdvance,
   cairoDay, fillTemplate, firstName, isNewerVersion, toMilli, toPt, normalizePlate, parsePlate, PERMISSIONS, seesBillPrice, seesShelfPrice, plateKey, plateMatches, unusualPlateLetters, qty, searchKey, uuidv7, whatsappLink, type TotalsLine,
-  returnValuePt, savedVatBp,
+  returnPlan, returnValuePt, savedVatBp,
 } from "./index";
 
 describe("money", () => {
@@ -118,6 +118,34 @@ describe("sales return value", () => {
   });
   it("with no discount or tax it is just qty × price", () => {
     expect(returnValuePt({}, { category: "labor", unitPricePt: egp(250) }, 0, qty(2))).toBe(egp(500));
+  });
+
+  it("the return screen's plan: what is left per line, the value of what is picked, and a pick over what is left", () => {
+    const lines = [
+      { id: "a", category: "part" as const, qtyMilli: qty(3), unitPricePt: egp(333.33) },
+      { id: "b", category: "part" as const, qtyMilli: qty(1), unitPricePt: egp(100) },
+      { id: "c", category: "labor" as const, qtyMilli: qty(1), unitPricePt: egp(250) },
+    ];
+    const t = computeTotals({ lines, discounts: { part: { mode: "amount", valuePt: egp(77.77) } }, vatBp: { part: 1400, labor: 1400 } });
+    const p = returnPlan(t, lines, { a: qty(1) }, { a: qty(2), b: qty(1) });
+    expect(p.lines.map((l) => [l.id, l.soldMilli, l.returnedMilli, l.leftMilli, l.qtyMilli])).toEqual([["a", qty(3), qty(1), qty(2), qty(2)], ["b", qty(1), 0, qty(1), qty(1)], ["c", qty(1), 0, qty(1), 0]]);
+    // The same money the server books: each line from what was already returned of it.
+    expect(p.lines[0].valuePt).toBe(returnValuePt(t, lines[0], qty(1), qty(2)));
+    expect(p.lines[1].valuePt).toBe(returnValuePt(t, lines[1], 0, qty(1)));
+    expect(p.lines[2].valuePt).toBe(0);
+    expect(p.totalPt).toBe(p.lines[0].valuePt + p.lines[1].valuePt);
+    expect(p.count).toBe(2);
+    expect(p.over).toBe(false);
+    // Everything, bit by bit, adds up to the amount due.
+    const first = returnPlan(t, lines, {}, { a: qty(1) });
+    const rest = returnPlan(t, lines, { a: qty(1) }, { a: qty(2), b: qty(1), c: qty(1) });
+    expect(first.totalPt + rest.totalPt).toBe(t.amountDuePt);
+    // More than is left is flagged, and its value counts only what is left.
+    const over = returnPlan(t, lines, { a: qty(1) }, { a: qty(3) });
+    expect(over.over).toBe(true);
+    expect(over.lines[0]).toMatchObject({ over: true, valuePt: returnValuePt(t, lines[0], qty(1), qty(2)) });
+    // A box left empty, zero or not a number picks nothing.
+    expect(returnPlan(t, lines, {}, { a: Number.NaN, b: 0, c: -1000 })).toMatchObject({ totalPt: 0, count: 0, over: false });
   });
 });
 
