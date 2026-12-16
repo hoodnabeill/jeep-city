@@ -15,7 +15,8 @@ async function oilOrder(n: number) {
   const wo = await makeWorkOrder(t.db, t.adminId, n);
   const oil = await makeItem(t.db, { code: `OIL-${n}`, name: "زيت محرك", type: "oil", unit: "لتر", pricePt: egp(100) });
   await stockIn(t.db, oil.variantId, 10, egp(60));
-  await call("POST", `/work-orders/${wo.id}/issue`, { variantId: oil.variantId, qtyMilli: qty(5) });
+  const line = await call("POST", `/work-orders/${wo.id}/lines`, { id: uuidv7(), variantId: oil.variantId, qtyMilli: qty(5) });
+  expect(line.statusCode).toBe(201);
   return wo;
 }
 
