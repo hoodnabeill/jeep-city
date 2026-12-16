@@ -72,19 +72,19 @@ export async function level(db: Db, variantId: string) {
 }
 
 /**
- * The one rule for taking more than the shelf holds: offline PCs are accepted and flagged (D-42); otherwise engineers
- * are refused and admins need a reason, which is audited.
+ * The one rule for taking more than the shelf holds (D-42): without «الصرف بأكبر من الرصيد المتاح» it is refused, online or
+ * replayed from a device's queue (anyone can send /sync/push, B8). With it, online needs a typed reason (audited); a replayed
+ * write is accepted without one (the queued form could not ask) and flagged for review.
  */
 export async function guardOverIssue(tx: Db, actor: Actor, o: { variantId: string; availableMilli: number; qtyMilli: number; reason?: string } & ({ workOrderId: string } | { statementId: string })) {
   if (o.qtyMilli <= o.availableMilli) return;
   // Where it went: the work order it was issued to, or the statement (a direct sale or an edit) it was sold on.
   const detail = { qtyMilli: o.qtyMilli, ...("workOrderId" in o ? { workOrderId: o.workOrderId } : { statementId: o.statementId }) };
+  if (!can(actor, "stock.issueOverAvailable")) throw new AppError(409, "not_enough_stock", deniedMessage("stock.issueOverAvailable"), { availableMilli: o.availableMilli });
   if (actor.offline) {
-    // The part already left the shelf while the PC was offline.
-    await audit(tx, actor, "stock.offline_over_issue", "variant", o.variantId, { availableMilli: o.availableMilli }, detail);
+    await audit(tx, actor, "stock.offline_over_issue", "variant", o.variantId, { availableMilli: o.availableMilli }, { ...detail, ...(o.reason?.trim() ? { reason: o.reason } : {}) });
     return;
   }
-  if (!can(actor, "stock.issueOverAvailable")) throw new AppError(409, "not_enough_stock", deniedMessage("stock.issueOverAvailable"), { availableMilli: o.availableMilli });
   if (!o.reason?.trim()) throw new AppError(422, "reason_required", "اكتب سبب الصرف بأكثر من المتاح.");
   await audit(tx, actor, "stock.over_issue", "variant", o.variantId, { availableMilli: o.availableMilli }, { ...detail, reason: o.reason });
 }
@@ -97,7 +97,8 @@ export const lineCategory = (it: { type: (typeof items.$inferSelect)["type"]; is
  * More than available: engineers are refused; admins must give a reason (D-42).
  */
 export async function issueToWorkOrder(db: Db, actor: Actor, input: { workOrderId: string; variantId: string; qtyMilli: number; reason?: string; lineId?: string; technicianId?: string }) {
-  return db.transaction(async (tx) => {
+  // A repeat of `lineId` (a lost answer, the queue sending it again) answers the first issue and takes nothing more.
+  const r = await once(db, actor, docLines, input.lineId, async (tx) => {
     const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, input.workOrderId)).for("update");
     if (!wo) throw notFound("أمر الشغل");
     if (wo.status !== "open" && wo.status !== "ready") throw new AppError(409, "work_order_closed", "أمر الشغل مقفول. لا يمكن صرف قطع عليه.");
@@ -123,7 +124,21 @@ export async function issueToWorkOrder(db: Db, actor: Actor, input: { workOrderI
       lowStock = v.minQtyMilli > 0 && after.qtyAfter <= v.minQtyMilli;
     }
     return { lineId, qtyAfterMilli: after?.qtyAfter ?? null, lowStock };
+  }, async (line, tx) => {
+    const [m] = await tx.select().from(stockMovements).where(and(eq(stockMovements.refType, "doc_line"), eq(stockMovements.refId, line.id), eq(stockMovements.kind, "issue_out"))).orderBy(stockMovements.serverSeq).limit(1);
+    if (!m) return { lineId: line.id, qtyAfterMilli: null, lowStock: false };
+    const after = await qtyAfterMovement(tx, m);
+    const [v] = await tx.select({ min: itemVariants.minQtyMilli }).from(itemVariants).where(eq(itemVariants.id, m.variantId));
+    return { lineId: line.id, qtyAfterMilli: after, lowStock: (v?.min ?? 0) > 0 && after <= v!.min };
   });
+  return r.body;
+}
+
+/** The level right after a movement. Movements of one variant are serialized by the level lock, so server_seq orders them. */
+async function qtyAfterMovement(tx: Db, m: typeof stockMovements.$inferSelect) {
+  const [after] = await tx.select({ q: sql<string>`coalesce(sum(${stockMovements.qtyMilli}), 0)` }).from(stockMovements)
+    .where(and(eq(stockMovements.variantId, m.variantId), eq(stockMovements.warehouseId, m.warehouseId), sql`${stockMovements.serverSeq} <= ${m.serverSeq}`));
+  return Number(after.q);
 }
 
 /** Manual adjustment (Admin only, with reason). A repeat of `id` answers the first result (the level right after that movement). */
@@ -135,11 +150,8 @@ export async function adjust(db: Db, actor: Actor, input: { variantId: string; q
     await audit(tx, actor, "stock.adjust", "variant", input.variantId, null, { qtyMilli: input.qtyMilli, reason: input.reason });
     return r;
   }, async (m, tx) => {
-    // Movements of one variant are serialized by the level lock, so server_seq orders them.
-    const [after] = await tx.select({ q: sql<string>`coalesce(sum(${stockMovements.qtyMilli}), 0)` }).from(stockMovements)
-      .where(and(eq(stockMovements.variantId, m.variantId), eq(stockMovements.warehouseId, m.warehouseId), sql`${stockMovements.serverSeq} <= ${m.serverSeq}`));
     // An adjustment carries no cost, so the average after it is the one it stored.
-    return { movementId: m.id, qtyAfter: Number(after.q), avgCostPt: m.unitCostPt, unitCostPt: m.unitCostPt };
+    return { movementId: m.id, qtyAfter: await qtyAfterMovement(tx, m), avgCostPt: m.unitCostPt, unitCostPt: m.unitCostPt };
   });
   return r.body;
 }

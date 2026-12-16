@@ -259,24 +259,21 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     const actor = actorOf(req);
     reply.status(201);
     // Before the free-price check: whoever issues parts (stock.issue) may add one, since it sets no price.
+    // A repeat of the line id (a lost answer, the queue sending it again) answers the first result and adds nothing.
+    const typed = (row: Omit<typeof docLines.$inferInsert, "id" | "workOrderId">) => once(db, actor, docLines, l.id, async (tx) => {
+      await lockOpen(tx, id);
+      const lineId = l.id ?? uuidv7();
+      await tx.insert(docLines).values({ ...row, id: lineId, workOrderId: id });
+      return { lineId, qtyAfterMilli: null, lowStock: false };
+    }, (line) => ({ lineId: line.id, qtyAfterMilli: null, lowStock: false })).then((r) => r.body);
     if (l.customerSupplied) {
       if (!l.name) throw new AppError(422, "bad_line", "اكتب اسم قطعة العميل.");
-      return db.transaction(async (tx) => {
-        await lockOpen(tx, id);
-        const lineId = l.id ?? uuidv7();
-        await tx.insert(docLines).values({ id: lineId, workOrderId: id, category: "part", name: l.name!, qtyMilli: l.qtyMilli, unitPricePt: 0, customerSupplied: true, technicianId: l.technicianId ?? null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
-        return { lineId, qtyAfterMilli: null, lowStock: false };
-      });
+      return typed({ category: "part", name: l.name, qtyMilli: l.qtyMilli, unitPricePt: 0, customerSupplied: true, technicianId: l.technicianId ?? null, createdBy: actor.id, deviceId: actor.deviceId ?? null });
     }
     if (l.variantId) return issueToWorkOrder(db, actor, { workOrderId: id, variantId: l.variantId, qtyMilli: l.qtyMilli, reason: l.reason, lineId: l.id, technicianId: l.technicianId });
     if (!can(actor, "item.manage") && !(l.category === "labor" && can(actor, "labor.free"))) throw new AppError(403, "forbidden", "إضافة بند بسعر حر من صلاحية الإدارة. اختر الصنف من القائمة.");
     if (!l.category || !l.name || l.unitPricePt === undefined) throw new AppError(422, "bad_line", "البند يحتاج نوعًا واسمًا وسعرًا.");
-    return db.transaction(async (tx) => {
-      await lockOpen(tx, id);
-      const lineId = l.id ?? uuidv7();
-      await tx.insert(docLines).values({ id: lineId, workOrderId: id, category: l.category!, name: l.name!, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt!, technicianId: l.technicianId ?? null, createdBy: actor.id });
-      return { lineId, qtyAfterMilli: null, lowStock: false };
-    });
+    return typed({ category: l.category, name: l.name, qtyMilli: l.qtyMilli, unitPricePt: l.unitPricePt, technicianId: l.technicianId ?? null, createdBy: actor.id });
   });
 
   app.patch("/work-orders/:id/lines/:lineId", { preHandler: edit }, async (req) => {

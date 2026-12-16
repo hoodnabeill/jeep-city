@@ -40,15 +40,16 @@ describe("two PCs offline at the same time", () => {
     carA = (await makeCustomerCar(t.db)).vehicleId;
     carB = (await makeCustomerCar(t.db)).vehicleId;
     // While online, each PC gets temporary work-order numbers to show on jobs made offline.
-    blockA = await block(t.engineerToken, "pc-a");
+    blockA = await block(t.adminToken, "pc-a");
     blockB = await block(tokenB, "pc-b");
     batchA = offlineVisit(carA, blockA.from, filter, "cash", egp(1850), 1000);
     batchB = offlineVisit(carB, blockB.from, filter, "credit", egp(1850), 2000);
   });
 
+  // PC A is the admin's: only someone with «الصرف بأكبر من الرصيد المتاح» may take the last part twice, from the queue too (B8).
   it("both outboxes replay in order; numbers never collide; the last part is sold twice and flagged", async () => {
     const rb = await push(tokenB, "pc-b", batchB);
-    const ra = await push(t.engineerToken, "pc-a", batchA);
+    const ra = await push(t.adminToken, "pc-a", batchA);
     expect(rb.json().results.map((r: { status: string }) => r.status)).toEqual(["ok", "ok", "ok"]);
     expect(ra.json().results.map((r: { status: string }) => r.status)).toEqual(["ok", "ok", "ok"]);
     // Work-order numbers come only from the server too: the temporary device numbers are replaced, in arrival order.
@@ -65,7 +66,7 @@ describe("two PCs offline at the same time", () => {
 
   it("pushing the same outbox again changes nothing (exactly once)", async () => {
     const before = (await t.db.select().from(statements)).length;
-    const again = await push(t.engineerToken, "pc-a", batchA);
+    const again = await push(t.adminToken, "pc-a", batchA);
     expect(again.json().results.map((r: { status: string }) => r.status)).toEqual(["ok", "ok", "ok"]);
     expect(again.json().results[2].body.number).toBe(9310);
     expect((await t.db.select().from(statements)).length).toBe(before);

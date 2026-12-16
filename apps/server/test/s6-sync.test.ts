@@ -1,0 +1,140 @@
+/** S6: the offline queue on the server side — repeats answer the first result (C2), replay keeps the over-issue rule (B8). */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import { egp, qty, uuidv7 } from "@jc/core";
+import { auditLog, docLines, statements, stockMovements } from "../src/db/schema";
+import { level } from "../src/modules/stock";
+import { makeItem, makeWorkOrder, setup, stockIn } from "./helpers";
+
+let t: Awaited<ReturnType<typeof setup>>;
+beforeAll(async () => { t = await setup(); });
+afterAll(async () => { await t.close(); });
+
+type M = { id: string; method: "POST" | "PATCH" | "PUT" | "DELETE"; path: string; body?: unknown };
+const push = (token: string, mutations: M[]) =>
+  t.app.inject({ method: "POST", url: "/sync/push", headers: { authorization: `Bearer ${token}`, "x-device-id": "pc-s6" }, payload: { mutations } });
+const post = (token: string, url: string, payload: unknown) => t.app.inject({ method: "POST", url, headers: t.as(token), payload: payload as object });
+
+describe("a repeated write with the same body id answers the first result (C2)", () => {
+  it("direct sale: the second call answers the same sale, sells nothing more", async () => {
+    const part = await makeItem(t.db, { code: "S6-DS", name: "فلتر بنزين", type: "part", pricePt: egp(400) });
+    await stockIn(t.db, part.variantId, 5, egp(200));
+    const body = { id: uuidv7(), buyerName: "زبون", lines: [{ variantId: part.variantId, qtyMilli: qty(1) }], payments: [{ methodId: "cash", amountPt: egp(400) }] };
+    const first = await post(t.adminToken, "/direct-sales", body);
+    const again = await post(t.adminToken, "/direct-sales", body);
+    expect(first.statusCode).toBe(201);
+    expect(again.statusCode).toBe(201);
+    expect(again.json()).toEqual(first.json());
+    expect(await t.db.select().from(docLines).where(eq(docLines.statementId, body.id))).toHaveLength(1);
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(4));
+  });
+
+  it("job line from the catalog (part issue with a line id): one line, stock taken once, same answer", async () => {
+    const part = await makeItem(t.db, { code: "S6-PI", name: "بوجيه", type: "part", pricePt: egp(150), minMilli: qty(3) });
+    await stockIn(t.db, part.variantId, 5, egp(80));
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const body = { id: uuidv7(), variantId: part.variantId, qtyMilli: qty(2) };
+    const first = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, body);
+    const again = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, body);
+    expect(first.statusCode).toBe(201);
+    expect(again.statusCode).toBe(201);
+    expect(again.json()).toEqual(first.json());
+    expect(first.json()).toMatchObject({ lineId: body.id, qtyAfterMilli: qty(3), lowStock: true });
+    // A later issue of the same part does not change what the repeat answers.
+    await post(t.engineerToken, `/work-orders/${wo.id}/lines`, { id: uuidv7(), variantId: part.variantId, qtyMilli: qty(1) });
+    expect((await post(t.engineerToken, `/work-orders/${wo.id}/lines`, body)).json()).toEqual(first.json());
+    expect(await t.db.select().from(docLines).where(eq(docLines.id, body.id))).toHaveLength(1);
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(2));
+    // The older issue route with lineId as well.
+    const lineId = uuidv7();
+    const i1 = await post(t.engineerToken, `/work-orders/${wo.id}/issue`, { variantId: part.variantId, qtyMilli: qty(1), lineId });
+    const i2 = await post(t.engineerToken, `/work-orders/${wo.id}/issue`, { variantId: part.variantId, qtyMilli: qty(1), lineId });
+    expect([i1.statusCode, i2.statusCode]).toEqual([201, 201]);
+    expect(i2.json()).toEqual(i1.json());
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(1));
+    const moves = await t.db.select().from(stockMovements).where(and(eq(stockMovements.refId, lineId)));
+    expect(moves).toHaveLength(1);
+  });
+
+  it("customer's own part and a free line: one line each, same answer", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const own = { id: uuidv7(), name: "بطارية العميل", qtyMilli: qty(1), customerSupplied: true };
+    const a = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, own);
+    const b = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, own);
+    expect([a.statusCode, b.statusCode]).toEqual([201, 201]);
+    expect(b.json()).toEqual(a.json());
+    const free = { id: uuidv7(), category: "labor", name: "ضبط زوايا", qtyMilli: qty(1), unitPricePt: egp(300) };
+    const c = await post(t.adminToken, `/work-orders/${wo.id}/lines`, free);
+    const d = await post(t.adminToken, `/work-orders/${wo.id}/lines`, free);
+    expect([c.statusCode, d.statusCode]).toEqual([201, 201]);
+    expect(d.json()).toEqual(c.json());
+    expect(await t.db.select().from(docLines).where(eq(docLines.workOrderId, wo.id))).toHaveLength(2);
+  });
+
+  it("a repeat on a job that was closed meanwhile still answers the first result", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const own = { id: uuidv7(), name: "مساحات العميل", qtyMilli: qty(1), customerSupplied: true };
+    const a = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, own);
+    await t.db.execute(sql`update work_orders set status = 'delivered' where id = ${wo.id}`);
+    const b = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, own);
+    expect(b.statusCode).toBe(201);
+    expect(b.json()).toEqual(a.json());
+  });
+
+  it("the same body id sent again from the queue (a lost answer) is «ok», not a server error that blocks the queue", async () => {
+    const part = await makeItem(t.db, { code: "S6-Q", name: "فلتر زيت", type: "part", pricePt: egp(120) });
+    await stockIn(t.db, part.variantId, 3, egp(60));
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const line = { id: uuidv7(), variantId: part.variantId, qtyMilli: qty(1) };
+    expect((await post(t.engineerToken, `/work-orders/${wo.id}/lines`, line)).statusCode).toBe(201); // saved, answer lost
+    const after = { id: uuidv7(), method: "PATCH" as const, path: `/work-orders/${wo.id}`, body: { complaint: "صوت فرامل" } };
+    const r = await push(t.engineerToken, [{ id: uuidv7(), method: "POST", path: `/work-orders/${wo.id}/lines`, body: line }, after]);
+    expect(r.json().results.map((x: { status: string }) => x.status)).toEqual(["ok", "ok"]);
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(2));
+  });
+
+  it("someone else's id is refused, not answered", async () => {
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const own = { id: uuidv7(), name: "كاوتش العميل", qtyMilli: qty(1), customerSupplied: true };
+    await post(t.engineerToken, `/work-orders/${wo.id}/lines`, own);
+    const r = await post(t.adminToken, `/work-orders/${wo.id}/lines`, own);
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error.code).toBe("foreign_id");
+  });
+});
+
+describe("taking more than the shelf holds through the queue (B8)", () => {
+  it("an engineer is refused through /sync/push exactly as online", async () => {
+    const part = await makeItem(t.db, { code: "S6-B8", name: "طرمبة بنزين", type: "part", pricePt: egp(2500) });
+    await stockIn(t.db, part.variantId, 1, egp(1500));
+    const wo = await makeWorkOrder(t.db, t.engineerId);
+    const online = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, { variantId: part.variantId, qtyMilli: qty(5) });
+    expect(online.statusCode).toBe(409);
+    const r = await push(t.engineerToken, [{ id: uuidv7(), method: "POST", path: `/work-orders/${wo.id}/lines`, body: { id: uuidv7(), variantId: part.variantId, qtyMilli: qty(5) } }]);
+    expect(r.json().results[0]).toMatchObject({ status: "rejected", httpStatus: 409 });
+    expect(r.json().results[0].body.error.code).toBe("not_enough_stock");
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(1));
+    // A direct sale through the queue too.
+    const sale = await push(t.engineerToken, [{ id: uuidv7(), method: "POST", path: "/direct-sales", body: { id: uuidv7(), buyerName: "زبون", lines: [{ variantId: part.variantId, qtyMilli: qty(2) }], payments: [{ methodId: "cash", amountPt: egp(5000) }] } }]);
+    expect(sale.json().results[0]).toMatchObject({ status: "rejected", httpStatus: 409 });
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(1));
+  });
+
+  it("whoever holds the switch is accepted from the queue without a typed reason, and it is flagged", async () => {
+    const part = await makeItem(t.db, { code: "S6-B8A", name: "كويل", type: "part", pricePt: egp(900) });
+    await stockIn(t.db, part.variantId, 1, egp(500));
+    const wo = await makeWorkOrder(t.db, t.adminId);
+    const r = await push(t.adminToken, [{ id: uuidv7(), method: "POST", path: `/work-orders/${wo.id}/lines`, body: { id: uuidv7(), variantId: part.variantId, qtyMilli: qty(3) } }]);
+    expect(r.json().results[0].status).toBe("ok");
+    expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(-2));
+    const flags = await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.offline_over_issue"), eq(auditLog.entityId, part.variantId)));
+    expect(flags).toHaveLength(1);
+  });
+});
+
+describe("nothing else changed", () => {
+  it("a statement still exists only once after the sale repeats", async () => {
+    const n = (await t.db.select({ n: sql<number>`count(*)::int` }).from(statements).where(eq(statements.kind, "direct_sale")))[0].n;
+    expect(n).toBe(1);
+  });
+});

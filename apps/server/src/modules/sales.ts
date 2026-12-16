@@ -73,7 +73,8 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const counter = !d.customerId || d.customerId === WALK_IN_CUSTOMER_ID;
     const customerId = counter ? WALK_IN_CUSTOMER_ID : d.customerId!;
     const buyer = counter ? { buyerName: d.buyerName || COUNTER_NAME, buyerMobile: d.buyerMobile ? westernDigits(d.buyerMobile) : null } : {};
-    const res = await db.transaction(async (tx) => {
+    // A repeat of the sale id (a lost answer, the queue sending it again) answers the first sale and sells nothing more.
+    const { body: res } = await once(db, actor, statements, d.id, async (tx) => {
       const [c] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId));
       if (!c) throw notFound("العميل");
       const lines = [];
@@ -112,6 +113,9 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       await recordPayments(tx, actor, { id: d.id, customerId }, d.payments, methods, "statement");
       await audit(tx, actor, "directSale.create", "statement", d.id, null, { number, amountDuePt: totals.amountDuePt, ...buyer });
       return { id: d.id, number, totals, amountInWords: amountInWords(totals.amountDuePt) };
+    }, (st) => {
+      if (st.kind !== "direct_sale") throw new AppError(409, "foreign_id", "رقم التغيير ده مستخدم لتغيير تاني.");
+      return { id: st.id, number: st.number, totals: st.totals as Totals, amountInWords: amountInWords(st.amountDuePt) };
     });
     reply.status(201);
     return res;
