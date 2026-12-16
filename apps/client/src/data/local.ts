@@ -3,14 +3,17 @@
  * Online, screens read the server. Offline, reads come from here, and the counter's writes (receive a car,
  * add or change lines, hand over with a statement) are queued and applied to the local copy at once.
  */
-import { jobWithoutPrices, normalizePlate, plateKey, PULL_TABLES, searchKey, USER_PUBLIC_FIELDS, uuidv7, westernDigits, makeRanker } from "@jc/core";
+import { jobWithoutPrices, normalizePlate, offlineLabel, plateKey, PULL_TABLES, searchKey, settleQueue, undoWrite, USER_PUBLIC_FIELDS, uuidv7, westernDigits, makeRanker, type Undo } from "@jc/core";
 import { kvClear, kvGet, kvSet } from "./store";
 import type { CatalogHit, History, Line, LookupHit, WorkOrder, WorkOrderRow } from "./types";
 
 type Row = Record<string, any>;
 export type Mirror = Record<string, Row[]>;
-/** `tries`: how many pushes the server answered with a 5xx (assumption 12 of phase F). */
-export type Mutation = { id: string; method: "POST" | "PATCH" | "PUT" | "DELETE"; path: string; body?: any; createdAt: string; userId: string; label: string; tries?: number };
+/**
+ * `tries`: how many pushes the server answered with a 5xx (assumption 12 of phase F). `undo`: what it did to this device's
+ * copy, taken back if the server refuses it (C4).
+ */
+export type Mutation = { id: string; method: "POST" | "PATCH" | "PUT" | "DELETE"; path: string; body?: any; createdAt: string; userId: string; label: string; tries?: number; undo?: Undo };
 export type Failed = Mutation & { message: string };
 
 let mirror: Mirror = {};
@@ -29,16 +32,46 @@ const listeners = new Set<() => void>();
 export const onLocalChange = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const changed = () => listeners.forEach((f) => f());
 
+/*
+ * One copy and one outbox for every tab of the app (S6, C3). Each change runs alone (a Web Lock shared by the tabs, and in
+ * turn inside a tab), first picks up what another tab saved (fresh), then saves and tells the other tabs. The copy, the
+ * cursor and the number block carry a version, so a tab reloads the big copy only when another tab changed it.
+ * A function run by `exclusive` must never call another one that takes it (no nesting: it would wait for itself).
+ */
+let ver = 0, hydrated = false;
+const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("jc-local") : null;
+let tail: Promise<unknown> = Promise.resolve();
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  const run = () => (locks ? locks.request("jc-local", fn) as Promise<T> : fn());
+  const p = tail.then(run, run);
+  tail = p.catch(() => undefined);
+  return p;
+}
+async function fresh() {
+  outbox = (await kvGet<Mutation[]>("outbox")) ?? [];
+  failed = (await kvGet<Failed[]>("failed")) ?? [];
+  const v = (await kvGet<number>("copyVersion")) ?? 0;
+  if (hydrated && v === ver) return;
+  mirror = (await kvGet<Mirror>("mirror")) ?? {};
+  cursor = (await kvGet<number>("cursor")) ?? 0;
+  caughtUp = cursor > 0 && ((await kvGet<boolean>("caughtUp")) ?? true); // copies made before this flag existed were complete
+  block = (await kvGet<typeof block>("numberBlock")) ?? null;
+  ver = v; hydrated = true;
+}
+/** Under the lock: save what changed and tell the other tabs. */
+async function save(what: { mirror?: boolean; cursor?: boolean; block?: boolean; queue?: boolean }) {
+  if (what.mirror) await kvSet("mirror", mirror);
+  if (what.cursor) { await kvSet("cursor", cursor); await kvSet("caughtUp", caughtUp); }
+  if (what.block) await kvSet("numberBlock", block);
+  if (what.queue) { await kvSet("outbox", outbox); await kvSet("failed", failed); }
+  if (what.mirror || what.cursor || what.block) { ver += 1; await kvSet("copyVersion", ver); }
+  channel?.postMessage("changed");
+}
+channel?.addEventListener("message", () => { if (loaded) void exclusive(fresh).then(changed); });
+
 export function loadLocal() {
-  loaded ??= (async () => {
-    mirror = (await kvGet<Mirror>("mirror")) ?? {};
-    cursor = (await kvGet<number>("cursor")) ?? 0;
-    caughtUp = cursor > 0 && ((await kvGet<boolean>("caughtUp")) ?? true); // copies made before this flag existed were complete
-    outbox = (await kvGet<Mutation[]>("outbox")) ?? [];
-    failed = (await kvGet<Failed[]>("failed")) ?? [];
-    block = (await kvGet<typeof block>("numberBlock")) ?? null;
-    changed();
-  })();
+  loaded ??= exclusive(fresh).then(changed);
   return loaded;
 }
 
@@ -54,39 +87,53 @@ const keyOf = (name: string, r: Row) => (name === "settings" ? r.key : r.id);
 export async function adoptDb(dbId: string | undefined) {
   if (!dbId) return false;
   await loadLocal();
-  const known = await kvGet<string>("dbId");
-  if (known === dbId) return false;
-  const reset = !!known || cursor > 0;
-  if (reset) {
-    failed = [...failed, ...outbox.map((m) => ({ ...m, message: "تغيّرت قاعدة بيانات الخادم، فلم يُرسل هذا التغيير." }))];
-    const scope = await kvGet<boolean>("priceScope"), history = await kvGet<boolean>("historyScope");
-    const phoneScope = await kvGet<boolean>("phoneScope"), stockScope = await kvGet<boolean>("stockScope");
-    await kvClear();
-    mirror = {}; cursor = 0; outbox = []; block = null; caughtUp = false;
-    await kvSet("failed", failed);
-    if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
-    if (history !== undefined) await kvSet("historyScope", history);
-    for (const [k, v] of [["phoneScope", phoneScope], ["stockScope", stockScope]] as const) if (v !== undefined) await kvSet(k, v);
-  }
-  await kvSet("dbId", dbId);
+  const reset = await exclusive(async () => {
+    await fresh();
+    const known = await kvGet<string>("dbId");
+    if (known === dbId) return null;
+    const reset = !!known || cursor > 0;
+    if (reset) {
+      failed = [...failed, ...outbox.map(({ undo: _, ...m }) => ({ ...m, message: "تغيّرت قاعدة بيانات الخادم، فلم يُرسل هذا التغيير." }))];
+      const scope = await kvGet<boolean>("priceScope"), history = await kvGet<boolean>("historyScope");
+      const phoneScope = await kvGet<boolean>("phoneScope"), stockScope = await kvGet<boolean>("stockScope");
+      await kvClear();
+      mirror = {}; cursor = 0; outbox = []; block = null; caughtUp = false;
+      await save({ queue: true, cursor: true, block: true });
+      if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
+      if (history !== undefined) await kvSet("historyScope", history);
+      for (const [k, v] of [["phoneScope", phoneScope], ["stockScope", stockScope]] as const) if (v !== undefined) await kvSet(k, v);
+    }
+    await kvSet("dbId", dbId);
+    return reset;
+  });
+  if (reset === null) return false;
   changed();
   return reset;
 }
 
-export async function mergePull(rows: Record<string, Row[]>, nextCursor: number, done = true) {
-  for (const [name, list] of Object.entries(rows)) {
-    if (name === "paymentMethods" || name === "plateTypes") { mirror[name] = list; continue; }
-    const byKey = new Map(T(name).map((r) => [keyOf(name, r), r]));
-    for (const r of list) byKey.set(keyOf(name, r), r);
-    mirror[name] = [...byKey.values()];
-  }
-  cursor = nextCursor;
-  // A page with more behind it leaves a first download unfinished; a copy that was complete stays complete.
-  if (done) caughtUp = true;
-  await kvSet("mirror", mirror);
-  await kvSet("cursor", cursor);
-  await kvSet("caughtUp", caughtUp);
-  changed();
+/**
+ * Lay a pull (asked from `since`) over the copy. False when another tab moved the copy on meanwhile: nothing is merged and
+ * the caller pulls again from where the copy is now.
+ */
+export async function mergePull(rows: Record<string, Row[]>, nextCursor: number, done = true, since = cursor) {
+  await loadLocal();
+  const merged = await exclusive(async () => {
+    await fresh();
+    if (cursor !== since) return false;
+    for (const [name, list] of Object.entries(rows)) {
+      if (name === "paymentMethods" || name === "plateTypes") { mirror[name] = list; continue; }
+      const byKey = new Map(T(name).map((r) => [keyOf(name, r), r]));
+      for (const r of list) byKey.set(keyOf(name, r), r);
+      mirror[name] = [...byKey.values()];
+    }
+    cursor = nextCursor;
+    // A page with more behind it leaves a first download unfinished; a copy that was complete stays complete.
+    if (done) caughtUp = true;
+    await save({ mirror: true, cursor: true });
+    return true;
+  });
+  if (merged) changed();
+  return merged;
 }
 
 /**
@@ -97,34 +144,35 @@ export async function mergePull(rows: Record<string, Row[]>, nextCursor: number,
 export async function setPriceScope(canSee: boolean, allHistory = true, phones = true, stock = true) {
   await loadLocal();
   billScope = canSee;
-  const was = await kvGet<boolean>("priceScope"), wasAll = await kvGet<boolean>("historyScope");
-  const wasPhones = await kvGet<boolean>("phoneScope"), wasStock = await kvGet<boolean>("stockScope");
-  if (!canSee) for (const v of T("itemVariants")) delete v.sellPricePt;
-  // Reception only: no customer numbers and no stock stay on the device.
-  if (!phones) {
-    for (const c of T("customers")) { c.mobile = null; c.whatsapp = null; c.officePhone = null; c.homePhone = null; }
-    for (const s of T("statements")) s.buyerMobile = null;
-  }
-  if (!stock) mirror.stockLevels = [];
-  if (!allHistory || !canSee) {
-    for (const s of T("statements")) { delete s.amountDuePt; delete s.totals; delete s.discounts; }
-    for (const p of T("payments")) { delete p.amountPt; delete p.reference; }
-    for (const l of T("docLines")) if (l.statementId || !canSee) delete l.unitPricePt;
-    if (!canSee) for (const w of T("workOrders")) delete w.estimatePt;
-    if (!canSee) for (const a of T("estimateApprovals")) { delete a.oldPt; delete a.newPt; }
-  }
-  if (!canSee || !allHistory || !phones || !stock) {
-    await kvSet("mirror", mirror);
-    changed();
-  }
-  if ((canSee && was === false) || (allHistory && wasAll === false) || (phones && wasPhones === false) || (stock && wasStock === false)) {
-    cursor = 0; caughtUp = false;
-    await kvSet("cursor", cursor); await kvSet("caughtUp", false);
-  }
-  await kvSet("priceScope", canSee);
-  await kvSet("historyScope", allHistory);
-  await kvSet("phoneScope", phones);
-  await kvSet("stockScope", stock);
+  const wiped = await exclusive(async () => {
+    await fresh();
+    const was = await kvGet<boolean>("priceScope"), wasAll = await kvGet<boolean>("historyScope");
+    const wasPhones = await kvGet<boolean>("phoneScope"), wasStock = await kvGet<boolean>("stockScope");
+    if (!canSee) for (const v of T("itemVariants")) delete v.sellPricePt;
+    // Reception only: no customer numbers and no stock stay on the device.
+    if (!phones) {
+      for (const c of T("customers")) { c.mobile = null; c.whatsapp = null; c.officePhone = null; c.homePhone = null; }
+      for (const s of T("statements")) s.buyerMobile = null;
+    }
+    if (!stock) mirror.stockLevels = [];
+    if (!allHistory || !canSee) {
+      for (const s of T("statements")) { delete s.amountDuePt; delete s.totals; delete s.discounts; }
+      for (const p of T("payments")) { delete p.amountPt; delete p.reference; }
+      for (const l of T("docLines")) if (l.statementId || !canSee) delete l.unitPricePt;
+      if (!canSee) for (const w of T("workOrders")) delete w.estimatePt;
+      if (!canSee) for (const a of T("estimateApprovals")) { delete a.oldPt; delete a.newPt; }
+    }
+    const wipe = !canSee || !allHistory || !phones || !stock;
+    const again = (canSee && was === false) || (allHistory && wasAll === false) || (phones && wasPhones === false) || (stock && wasStock === false);
+    if (again) { cursor = 0; caughtUp = false; }
+    if (wipe || again) await save({ mirror: wipe, cursor: again });
+    await kvSet("priceScope", canSee);
+    await kvSet("historyScope", allHistory);
+    await kvSet("phoneScope", phones);
+    await kvSet("stockScope", stock);
+    return wipe;
+  });
+  if (wiped) changed();
 }
 
 /**
@@ -135,50 +183,70 @@ export async function setPriceScope(canSee: boolean, allHistory = true, phones =
 export async function setDataScope(scope: string[] | undefined) {
   if (!scope) return false; // a server from before S5 sends everything
   await loadLocal();
-  const was = await kvGet<string[]>("dataScope");
-  let wiped = false;
-  for (const t of PULL_TABLES) if (!scope.includes(t) && mirror[t]?.length) { mirror[t] = []; wiped = true; }
-  if (!scope.includes("customers.internalNotes")) for (const c of T("customers")) if ("internalNotes" in c) { delete c.internalNotes; wiped = true; }
-  if (!scope.includes("users.full")) {
-    const keep = new Set<string>(USER_PUBLIC_FIELDS);
-    for (const u of T("users")) for (const k of Object.keys(u)) if (!keep.has(k)) { delete u[k]; wiped = true; }
-  }
-  if (wiped) { await kvSet("mirror", mirror); changed(); }
-  await kvSet("dataScope", scope);
-  // No scope stored yet: the copy came from a server that sent everything, so nothing is missing.
-  if (!was || !scope.some((s) => !was.includes(s))) return false;
-  cursor = 0; caughtUp = false;
-  await kvSet("cursor", cursor); await kvSet("caughtUp", false);
-  return true;
+  const { wiped, again } = await exclusive(async () => {
+    await fresh();
+    const was = await kvGet<string[]>("dataScope");
+    let wiped = false;
+    for (const t of PULL_TABLES) if (!scope.includes(t) && mirror[t]?.length) { mirror[t] = []; wiped = true; }
+    if (!scope.includes("customers.internalNotes")) for (const c of T("customers")) if ("internalNotes" in c) { delete c.internalNotes; wiped = true; }
+    if (!scope.includes("users.full")) {
+      const keep = new Set<string>(USER_PUBLIC_FIELDS);
+      for (const u of T("users")) for (const k of Object.keys(u)) if (!keep.has(k)) { delete u[k]; wiped = true; }
+    }
+    if (wiped) await save({ mirror: true });
+    await kvSet("dataScope", scope);
+    // No scope stored yet: the copy came from a server that sent everything, so nothing is missing.
+    if (!was || !scope.some((s) => !was.includes(s))) return { wiped, again: false };
+    cursor = 0; caughtUp = false;
+    await save({ cursor: true });
+    return { wiped, again: true };
+  });
+  if (wiped) changed();
+  return again;
 }
 
 export const pending = () => outbox;
 export const failures = () => failed;
-export async function enqueue(m: Mutation) { outbox.push(m); await kvSet("outbox", outbox); changed(); }
+/** Add to the outbox as saved on disk, so a write queued in another tab is kept (C3). */
+export async function enqueue(m: Mutation) {
+  await loadLocal();
+  await exclusive(async () => { await fresh(); outbox.push(m); await save({ queue: true }); });
+  changed();
+}
 /** A change the server failed to save (5xx) this many times goes to the failures, so the ones after it can go on. */
 const MAX_TRIES = 20;
 export async function settle(done: string[], rejected: { id: string; message: string }[], serverFailed: string[] = []) {
-  if (!done.length && !rejected.length && !serverFailed.length) return; // nothing to save: do not write the outbox over another tab's
-  for (const m of outbox) {
-    if (!serverFailed.includes(m.id)) continue;
-    m.tries = (m.tries ?? 0) + 1;
-    if (m.tries >= MAX_TRIES) rejected = [...rejected, { id: m.id, message: "الخادم مقدرش يحفظ التغيير ده." }];
-  }
-  const gone = new Set([...done, ...rejected.map((r) => r.id)]);
-  failed.push(...rejected.map((r) => ({ ...outbox.find((m) => m.id === r.id)!, message: r.message })));
-  outbox = outbox.filter((m) => !gone.has(m.id));
-  await kvSet("outbox", outbox); await kvSet("failed", failed); changed();
+  if (!done.length && !rejected.length && !serverFailed.length) return;
+  await loadLocal();
+  await exclusive(async () => {
+    await fresh();
+    const r = settleQueue(outbox, failed, done, rejected, serverFailed, MAX_TRIES);
+    outbox = r.outbox;
+    failed = r.failed.map(({ undo: _, ...f }) => f);
+    // A refused write leaves this device's copy too: no ghost customer, car or job; status and stock as before (C4).
+    // Newest first, so each one puts back what was there before it.
+    const undone = r.rejected.filter((m) => m.undo);
+    for (const m of undone.reverse()) undoWrite(mirror, m.undo!, outbox.map((x) => x.undo));
+    await save({ queue: true, mirror: undone.length > 0 });
+  });
+  changed();
 }
-export async function dismissFailure(id: string) { failed = failed.filter((f) => f.id !== id); await kvSet("failed", failed); changed(); }
+export async function dismissFailure(id: string) {
+  await loadLocal();
+  await exclusive(async () => { await fresh(); failed = failed.filter((f) => f.id !== id); await save({ queue: true }); });
+  changed();
+}
 
 /* ---------- Work-order numbers reserved for this PC (D-15) ---------- */
 export const blockLeft = () => (block ? block.to - block.next + 1 : 0);
-export async function setBlock(from: number, to: number) { block = { from, to, next: from }; await kvSet("numberBlock", block); }
-async function takeNumber() {
+export async function setBlock(from: number, to: number) {
+  await loadLocal();
+  await exclusive(async () => { await fresh(); block = { from, to, next: from }; await save({ block: true }); });
+}
+/** Under the lock (localWrite): two tabs never take the same number. */
+function takeNumber() {
   if (!block || block.next > block.to) throw new Error("لا يوجد رصيد أرقام أوامر شغل على هذا الجهاز. اتصل بالخادم مرة واحدة ليحجز الجهاز أرقامًا.");
-  const n = block.next++;
-  await kvSet("numberBlock", block);
-  return n;
+  return block.next++;
 }
 
 const live = (r: Row) => !r.archivedAt;
@@ -302,47 +370,26 @@ export function localGet(path: string): unknown {
   return undefined;
 }
 
-const ID = "[0-9a-f-]{36}";
-const QUEUEABLE: [RegExp, string][] = [
-  [/^POST \/customers$/, "عميل جديد"],
-  [/^POST \/vehicles$/, "سيارة جديدة"],
-  [/^POST \/work-orders$/, "فتح أمر شغل"],
-  [/^PATCH \/work-orders\/[0-9a-f-]{36}$/, "تعديل أمر شغل"],
-  [/^POST \/work-orders\/[0-9a-f-]{36}\/lines$/, "إضافة بند"],
-  [/^PATCH \/work-orders\/[0-9a-f-]{36}\/lines\/[0-9a-f-]{36}$/, "تعديل بند"],
-  [/^DELETE \/work-orders\/[0-9a-f-]{36}\/lines\/[0-9a-f-]{36}$/, "حذف بند"],
-  [/^POST \/statements$/, "حفظ بيان"],
-  [/^PUT \/attendance$/, "حضور وانصراف"],
-  // Phase F: inventory and money writes (each money and stock create carries its form id, so a repeat is applied once).
-  [new RegExp(`^PUT /stock-counts/${ID}/lines$`), "إدخال جرد"],
-  [new RegExp(`^POST /stock-counts/${ID}/scan$`), "إدخال جرد"],
-  [/^POST \/purchases$/, "فاتورة مشتريات"],
-  [/^POST \/purchase-returns$/, "مرتجع مشتريات"],
-  [/^POST \/stock\/adjust$/, "تسوية رصيد"],
-  [/^POST \/items$/, "صنف جديد"],
-  [new RegExp(`^PATCH /items/${ID}$`), "تعديل صنف"],
-  [new RegExp(`^POST /customers/${ID}/payments$`), "دفعة عميل"],
-  [new RegExp(`^POST /suppliers/${ID}/payments$`), "دفعة مورد"],
-  [new RegExp(`^POST /suppliers/${ID}/old-invoices$`), "فاتورة مورد قديمة"],
-  [/^POST \/cash\/movements$/, "حركة خزنة"],
-  [/^POST \/expenses$/, "مصروف"],
-  [/^POST \/staff\/entries$/, "حركة موظف"],
-  [/^POST \/staff\/salaries$/, "قبض مرتب"],
-  [new RegExp(`^PATCH /users/${ID}$`), "تغيير اسم مستخدم"],
-];
-/** The queue label, or undefined for a write that needs the server. A user change queues only as a rename (the server replays nothing else). */
-export const queueLabel = (method: string, path: string, body?: unknown) => {
-  if (method === "PATCH" && path.startsWith("/users/") && Object.keys(body ?? {}).join() !== "displayName") return undefined;
-  return QUEUEABLE.find(([r]) => r.test(`${method} ${path}`))?.[1];
-};
+/** The queue label, or undefined for a write that needs the server (the one list in @jc/core, shared with the server's replay). */
+export const queueLabel = offlineLabel;
 /** A refusal made on this device that the screen handles like the server's (pick_grade, not_found). */
 const refuse = (status: number, code: string, message: string, details?: unknown) => Object.assign(new Error(message), { status, code, details });
 
-/** Add to this device's stock copy (purchase +, return −, adjustment ±). The next pull replaces it with the server's number. */
-function addStock(variantId: string, qtyMilli: number) {
+/**
+ * Add to this device's stock copy (purchase +, return −, adjustment ±, a part on a job −). The next pull replaces it with the
+ * server's number. Notes the change in `undo` so a refusal gives it back.
+ */
+function addStock(undo: Undo, variantId: string, qtyMilli: number) {
   const lvl = T("stockLevels").find((s) => s.variantId === variantId);
-  if (lvl) lvl.qtyMilli += qtyMilli; // only existing rows: a made-up row would survive the next pull (it merges by id)
+  if (!lvl) return; // only existing rows: a made-up row would survive the next pull (it merges by id)
+  lvl.qtyMilli += qtyMilli;
+  (undo.stock ??= []).push([variantId, qtyMilli, lvl.serverSeq]);
 }
+/** Note the fields a write is about to change on a row of the copy, as they are now. */
+function before(undo: Undo, table: string, row: Row, fields: string[]) {
+  (undo.changed ??= []).push({ table, key: keyOf(table, row), seq: row.serverSeq, before: Object.fromEntries([...new Set(fields)].map((k) => [k, row[k]])) });
+}
+const created = (undo: Undo, table: string, key: string) => { (undo.created ??= []).push([table, key]); };
 
 /** Put a counted number on a count sheet, adding the line from the device's items if needed. Null when the device does not know the item. */
 function patchCountLine(sheet: { lines: Row[] }, variantId: string, countedQtyMilli: number) {
@@ -398,70 +445,85 @@ function scanVariant(code: string) {
   return vs[0].id as string;
 }
 
-/** Apply an offline write to the local copy and return what the server would have answered (marked queued). */
-export async function localWrite(method: string, path: string, body: any, userId: string, pageKey: PageKey): Promise<{ body: any; result: any; method?: "PUT"; path?: string }> {
+type Written = { body: any; result: any; method?: "PUT"; path?: string; undo?: Undo };
+/**
+ * Apply an offline write to the local copy and return what the server would have answered (marked queued), with what it did
+ * to the copy (`undo`, kept with the queued write so a refusal takes it back). Runs alone across tabs, on the copy as saved.
+ */
+export async function localWrite(method: string, path: string, body: any, userId: string, pageKey: PageKey): Promise<Written> {
+  await loadLocal();
+  const r = await exclusive(async () => { await fresh(); return writeLocal(method, path, body, userId, pageKey); });
+  changed();
+  return r;
+}
+async function writeLocal(method: string, path: string, body: any, userId: string, pageKey: PageKey): Promise<Written> {
   const now = new Date().toISOString();
+  const undo: Undo = {};
   body = body && typeof body === "object" ? { ...body } : body;
   let m: RegExpMatchArray | null;
   if (method === "POST" && (path === "/customers" || path === "/vehicles")) {
     body.id ??= uuidv7();
+    created(undo, path === "/customers" ? "customers" : "vehicles", body.id);
     if (path === "/customers") T("customers").push({ ...body, nameKey: searchKey(body.name ?? ""), createdAt: now });
     else {
       const type = (mirror.plateTypes ?? []).find((t) => t.id === (body.plateType ?? "private"));
       const p = body.plateDigits ? normalizePlate({ letters: body.plateLetters, digits: body.plateDigits }, { digitsOnly: !!type?.digitsOnly }) : null;
       T("vehicles").push({ ...body, plateType: body.plateType ?? "private", plateLetters: p?.letters || null, plateDigits: p?.digits ?? null, plateKey: p ? plateKey(p) : null, createdAt: now });
     }
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { id: body.id, queued: true } };
+    await save({ mirror: true });
+    return { body, undo, result: { id: body.id, queued: true } };
   }
   if (method === "POST" && path === "/work-orders") {
     body.id ??= uuidv7();
-    body.number ??= await takeNumber();
+    body.number ??= takeNumber();
     const v = T("vehicles").find((x) => x.id === body.vehicleId);
     const prev = T("odometerReadings").filter((o) => o.vehicleId === body.vehicleId).reduce((a, o) => Math.max(a, o.km), -1);
     T("workOrders").push({ ...body, customerId: v?.customerId, status: "open", type: body.type ?? "repair", receptionUserId: body.receptionUserId ?? userId, enteredAt: now, technicianIds: body.technicianIds ?? [], createdAt: now });
-    T("odometerReadings").push({ id: uuidv7(), vehicleId: body.vehicleId, km: body.odometerIn, readAt: now, workOrderId: body.id });
-    for (const mk of body.marks ?? []) T("intakeMarks").push({ id: uuidv7(), workOrderId: body.id, ...mk });
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { id: body.id, number: body.number, previousKm: prev >= 0 ? prev : null, differenceKm: prev >= 0 ? body.odometerIn - prev : null, queued: true } };
+    const odo = uuidv7();
+    T("odometerReadings").push({ id: odo, vehicleId: body.vehicleId, km: body.odometerIn, readAt: now, workOrderId: body.id });
+    created(undo, "workOrders", body.id); created(undo, "odometerReadings", odo);
+    for (const mk of body.marks ?? []) { const id = uuidv7(); T("intakeMarks").push({ id, workOrderId: body.id, ...mk }); created(undo, "intakeMarks", id); }
+    await save({ mirror: true, block: true });
+    return { body, undo, result: { id: body.id, number: body.number, previousKm: prev >= 0 ? prev : null, differenceKm: prev >= 0 ? body.odometerIn - prev : null, queued: true } };
   }
   if ((m = path.match(/^\/work-orders\/([0-9a-f-]{36})$/)) && method === "PATCH") {
     const w = T("workOrders").find((x) => x.id === m![1]);
-    if (w) Object.assign(w, body, body.technicianIds ? { technicianIds: body.technicianIds } : {});
-    await kvSet("mirror", mirror); changed();
-    return { body, result: buildWorkOrder(m[1]) };
+    if (w) { before(undo, "workOrders", w, Object.keys(body)); Object.assign(w, body, body.technicianIds ? { technicianIds: body.technicianIds } : {}); }
+    await save({ mirror: true });
+    return { body, undo, result: buildWorkOrder(m[1]) };
   }
   if ((m = path.match(/^\/work-orders\/([0-9a-f-]{36})\/lines$/)) && method === "POST") {
     body.id ??= uuidv7();
     if (!body.variantId && body.name) { // free line (typed name and price), or «قطعة العميل» (price 0, as the server saves it)
       const cust = !!body.customerSupplied;
       T("docLines").push({ id: body.id, workOrderId: m[1], category: cust ? "part" : body.category, itemId: null, variantId: null, code: null, name: body.name, grade: null, unit: null, qtyMilli: body.qtyMilli, unitPricePt: cust ? 0 : body.unitPricePt, customerSupplied: cust, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
-      await kvSet("mirror", mirror); changed();
-      return { body, result: { lineId: body.id, lowStock: false, queued: true } };
+      created(undo, "docLines", body.id);
+      await save({ mirror: true });
+      return { body, undo, result: { lineId: body.id, lowStock: false, queued: true } };
     }
     const v = T("itemVariants").find((x) => x.id === body.variantId);
     const it = v && T("items").find((x) => x.id === v.itemId);
     if (!v || !it) throw new Error("الصنف غير موجود في النسخة المحلية على هذا الجهاز.");
     if (v.sellPricePt == null) throw new Error("سعر الصنف مش موجود في نسخة الجهاز.");
     T("docLines").push({ id: body.id, workOrderId: m[1], category: it.isService && it.type === "labor" ? "service" : it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr, grade: v.grade, unit: it.unit, qtyMilli: body.qtyMilli, unitPricePt: v.sellPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
-    const lvl = T("stockLevels").find((s) => s.variantId === v.id);
-    if (lvl && it.trackStock) lvl.qtyMilli -= body.qtyMilli;
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { lineId: body.id, lowStock: false, queued: true } };
+    created(undo, "docLines", body.id);
+    if (it.trackStock) addStock(undo, v.id, -body.qtyMilli);
+    await save({ mirror: true });
+    return { body, undo, result: { lineId: body.id, lowStock: false, queued: true } };
   }
   if ((m = path.match(/^\/work-orders\/([0-9a-f-]{36})\/lines\/([0-9a-f-]{36})$/))) {
     const l = T("docLines").find((x) => x.id === m![2]);
-    if (l && method === "DELETE") l.archivedAt = now;
-    if (l && method === "PATCH") Object.assign(l, body);
-    await kvSet("mirror", mirror); changed();
-    return { body, result: buildWorkOrder(m[1]) };
+    if (l && method === "DELETE") { before(undo, "docLines", l, ["archivedAt"]); l.archivedAt = now; }
+    if (l && method === "PATCH") { before(undo, "docLines", l, Object.keys(body)); Object.assign(l, body); }
+    await save({ mirror: true });
+    return { body, undo, result: buildWorkOrder(m[1]) };
   }
   if (method === "POST" && path === "/statements") {
     body.id ??= uuidv7();
     const w = T("workOrders").find((x) => x.id === body.workOrderId);
-    if (w) w.status = "delivered";
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { id: body.id, number: null, queued: true } };
+    if (w) { before(undo, "workOrders", w, ["status"]); w.status = "delivered"; }
+    await save({ mirror: true });
+    return { body, undo, result: { id: body.id, number: null, queued: true } };
   }
   if ((m = path.match(/^\/stock-counts\/([0-9a-f-]{36})\/(lines|scan)$/))) {
     // Offline a scan adds to the number this device shows and is sent as a typed number: the last write wins (phase F, assumption 7).
@@ -477,15 +539,14 @@ export async function localWrite(method: string, path: string, body: any, userId
       body = { variantId, countedQtyMilli };
     }
     const line = await setCountLine(pageKey, m[1], body.variantId, countedQtyMilli);
-    changed();
     return { body, method: "PUT", path: `/stock-counts/${m[1]}/lines`, result: { variantId: line.variantId, countedQtyMilli, systemQtyMilli: line.systemQtyMilli, queued: true } };
   }
   if (method === "POST" && (path === "/purchases" || path === "/purchase-returns" || path === "/stock/adjust")) {
     body.id ??= uuidv7();
-    if (path === "/stock/adjust") addStock(body.variantId, body.qtyMilli);
-    else for (const l of body.lines ?? []) addStock(l.variantId, path === "/purchases" ? l.qtyMilli : -l.qtyMilli);
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { id: body.id, number: null, queued: true } };
+    if (path === "/stock/adjust") addStock(undo, body.variantId, body.qtyMilli);
+    else for (const l of body.lines ?? []) addStock(undo, l.variantId, path === "/purchases" ? l.qtyMilli : -l.qtyMilli);
+    await save({ mirror: true });
+    return { body, undo, result: { id: body.id, number: null, queued: true } };
   }
   if (path === "/items" || (m = path.match(/^\/items\/([0-9a-f-]{36})$/))) {
     const create = path === "/items";
@@ -493,22 +554,24 @@ export async function localWrite(method: string, path: string, body: any, userId
     const id = create ? body.id : m![1];
     let it = T("items").find((x) => x.id === id);
     const { variants, ...fields } = body;
-    if (!it) { it = { trackStock: body.type !== "labor", active: true, createdAt: now, ...fields, id } as Row; T("items").push(it); } else Object.assign(it, fields);
+    if (!it) { it = { trackStock: body.type !== "labor", active: true, createdAt: now, ...fields, id } as Row; T("items").push(it); created(undo, "items", id); }
+    else { before(undo, "items", it, [...Object.keys(fields), "nameKey"]); Object.assign(it, fields); }
     it.nameKey = searchKey(`${it.nameAr ?? ""} ${it.nameEn ?? ""}`);
     for (const v of variants ?? []) {
       v.id ??= uuidv7(); // the same id on the server, so the next pull updates this row instead of adding a second one
       const { openingQtyMilli, openingCostPt, ...vf } = v;
       const row = T("itemVariants").find((x) => x.id === v.id);
-      if (row) Object.assign(row, vf); else T("itemVariants").push({ active: true, ...vf, itemId: id, createdAt: now });
+      if (row) { before(undo, "itemVariants", row, Object.keys(vf)); Object.assign(row, vf); }
+      else { T("itemVariants").push({ active: true, ...vf, itemId: id, createdAt: now }); created(undo, "itemVariants", v.id); }
     }
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { id, queued: true } };
+    await save({ mirror: true });
+    return { body, undo, result: { id, queued: true } };
   }
   if ((m = path.match(/^\/users\/([0-9a-f-]{36})$/))) {
     const u = T("users").find((x) => x.id === m![1]);
-    if (u) u.displayName = body.displayName;
-    await kvSet("mirror", mirror); changed();
-    return { body, result: { id: m[1], queued: true } };
+    if (u) { before(undo, "users", u, ["displayName"]); u.displayName = body.displayName; }
+    await save({ mirror: true });
+    return { body, undo, result: { id: m[1], queued: true } };
   }
   if (method === "POST" && queueLabel(method, path)) {
     // Money writes: nothing on this device holds their totals. Balances, the drawer and the salary sheet update after sync.

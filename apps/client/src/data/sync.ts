@@ -10,6 +10,10 @@ import { adoptDb, blockLeft, failures, getCursor, isCaughtUp, loadLocal, mergePu
 let running = false, userId = "", billPrice = true, allHistory = true, phones = true, stock = true;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let stream: AbortController | null = null;
+/** Each start of the live stream gets its own number: a loop of an earlier start (asleep in its 4 s wait) ends instead of running twice (C5). */
+let generation = 0;
+/** The newest change number the server announced, and the timer that pulls again while the cursor is held below it. */
+let announced = 0, repull: ReturnType<typeof setTimeout> | null = null;
 let offConn: (() => void) | null = null, offLocal: (() => void) | null = null;
 let pulling: Promise<void> | null = null, flushing: Promise<void> | null = null;
 
@@ -17,11 +21,13 @@ export function pullNow() {
   pulling ??= (async () => {
     try {
       for (let i = 0; i < 50; i++) {
-        const r = await api<{ dbId?: string; cursor: number; more: boolean; scope?: string[]; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${getCursor()}`);
+        const since = getCursor();
+        const r = await api<{ dbId?: string; cursor: number; more: boolean; scope?: string[]; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${since}`);
         if (await adoptDb(r.dbId)) { invalidateAll(); continue; }
         // This user may keep more than the copy holds (another user synced it): download again from 0.
         if (await setDataScope(r.scope)) { invalidateAll(); continue; }
-        await mergePull(r.rows, r.cursor, !r.more);
+        // Another tab moved the shared copy on meanwhile: pull again from where it is now.
+        if (!(await mergePull(r.rows, r.cursor, !r.more, since))) continue;
         if (!r.more) break;
       }
     } catch { /* offline: try again on the next event or timer */ } finally { pulling = null; }
@@ -35,7 +41,13 @@ export function pullNow() {
  */
 export function flush(): Promise<void> {
   if (!running) return Promise.resolve();
-  return flushing ??= sendBatch().finally(() => { flushing = null; }); // callers get the run in progress
+  return flushing ??= sendAlone().finally(() => { flushing = null; }); // callers get the run in progress
+}
+/** One tab sends a user's queue at a time (the outbox is shared by the tabs, C3); a tab that finds it taken leaves it to that one. */
+function sendAlone(): Promise<void> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks) return sendBatch();
+  return locks.request(`jc-flush:${userId}`, { ifAvailable: true }, (lock) => (lock ? sendBatch() : undefined));
 }
 async function sendBatch() {
   const batch = pending().filter((m) => m.userId === userId).slice(0, 50);
@@ -67,12 +79,24 @@ function ensureNumbers() {
   return reserving;
 }
 
+/**
+ * Pull and refresh what is on screen. The server holds the cursor below a change still being saved (a transaction open,
+ * C1): while the copy is behind what was announced, look again shortly.
+ */
+async function catchUp() {
+  await pullNow(); invalidateAll();
+  if (running && isOnline() && getCursor() < announced && !repull) repull = setTimeout(() => { repull = null; if (running) void catchUp(); }, 3000);
+}
+
 /** Live changes: the server says "changed up to N"; pull and refresh what is on screen. */
 async function listen() {
-  while (running) {
-    stream = new AbortController();
+  const gen = ++generation;
+  const live = () => running && gen === generation;
+  while (live()) {
+    const ctl = new AbortController();
+    stream = ctl;
     try {
-      const res = await fetch(`${await resolveApiBase()}/sync/events`, { headers: authHeaders(), signal: stream.signal });
+      const res = await fetch(`${await resolveApiBase()}/sync/events`, { headers: authHeaders(), signal: ctl.signal });
       if (res.status === 401) { await refreshSession().catch(() => false); throw new Error("auth"); }
       if (!res.ok || !res.body) throw new Error(String(res.status));
       const reader = res.body.getReader();
@@ -86,12 +110,15 @@ async function listen() {
           buf = buf.slice(m.index + m[0].length);
           // A ping for this user (started, repeated or ended): PingAlert reloads its list.
           if (m[1] === "ping") { window.dispatchEvent(new Event("jc:ping")); continue; }
-          if (m[1] === "seq" && Number(m[2]) > getCursor()) { await pullNow(); invalidateAll(); }
+          if (m[1] === "seq") announced = Number(m[2]);
+          if (m[1] === "seq" && Number(m[2]) > getCursor()) await catchUp();
         }
       }
     } catch (e) {
-      if (!running || (e as Error).name === "AbortError") return;
+      if (!live() || (e as Error).name === "AbortError") return;
       forgetApiBase();
+    } finally {
+      if (stream === ctl) stream = null;
     }
     await new Promise((r) => setTimeout(r, 4000));
   }
@@ -116,7 +143,10 @@ export async function startSync(id: string, seesBillPrice: boolean, seesAllHisto
 
 export function stopSync() {
   running = false;
+  generation++; // a loop asleep in its 4 s wait ends when it wakes, even if sync starts again meanwhile
   stream?.abort(); stream = null; setFlushHook(null);
+  if (repull) { clearTimeout(repull); repull = null; }
+  announced = 0;
   if (flushTimer) clearInterval(flushTimer);
   offConn?.(); offLocal?.();
   offConn = offLocal = null;

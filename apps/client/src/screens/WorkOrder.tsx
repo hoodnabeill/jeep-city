@@ -43,6 +43,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
   const users = useApi<User[]>(staff ? "/users" : null);
   const [sig, setSig] = useState<string | null>(null);
   const canDelete = useCan("workOrder.delete");
+  const canBill = useCan("statement.create"); // without it the server refuses the statement, online or from the queue
   const canCash = useCan("cash.manage"); // outside costs are money: only who runs the drawer sees them
   const billPrice = seesBillPrice(useSession().user);
   const canFreeLabor = useCan("labor.free"), canPrice = useCan("item.manage");
@@ -122,7 +123,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
             {wo.statement
               ? <Button variant="primary" icon={<ReceiptText />} onClick={() => go(`/statements/${wo.statement!.id}`)}>فتح البيان {f.s(wo.statement.number)}</Button>
               : checkup ? <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>تقرير الحالة</Button>
-              : wo.type !== "inquiry" && editable && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
+              : wo.type !== "inquiry" && editable && canBill && <Button variant="primary" icon={<ReceiptText />} disabled={!wo.lines.length} onClick={() => go(`/statements/new?wo=${wo.id}`)}>تحويل إلى بيان عميل</Button>}
             <Menu label="إجراءات أخرى" icon={<MoreHorizontal />} items={[
               { label: "اطبع كارت الإصلاح (Ctrl P)", icon: <Printer />, onSelect: () => go(`/print/job-card/${wo.id}`) },
               ...(!checkup ? [{ label: wo.type === "condition" ? "تقرير الحالة" : "تقرير الحالة (فحص العربية)", icon: <Stethoscope />, onSelect: () => go(`/condition/${wo.id}`) }] : []),
@@ -272,7 +273,7 @@ export function WorkOrderScreen({ id }: { id: string }) {
           <Button variant="primary" icon={<Stethoscope />} onClick={() => go(`/condition/${wo.id}`)}>{cond.data?.saved ? "افتح تقرير الحالة" : "ابدأ الفحص"}</Button>
         </div>
       )}
-      {(wo.statement || (wo.type !== "inquiry" && editable && wo.lines.length > 0)) && (
+      {(wo.statement || (wo.type !== "inquiry" && editable && canBill && wo.lines.length > 0)) && (
         <div className="wo-paybar phone-only">
           {!hidden && !wo.statement && <span className="wo-paybar__sum"><span>الإجمالي</span><Money pt={t.amountDuePt} /></span>}
           {wo.statement
