@@ -104,6 +104,23 @@ describe("a repeated write with the same body id answers the first result (C2)",
   });
 });
 
+describe("a refused write takes the writes that hang on it with it (C4)", () => {
+  it("a customer refused as a duplicate: the car and the job made for him offline are refused at once, not retried", async () => {
+    const mobile = "01009998877";
+    expect((await post(t.engineerToken, "/customers", { id: uuidv7(), name: "عميل قديم", mobile })).statusCode).toBe(201);
+    const c = uuidv7(), v = uuidv7(), w = uuidv7();
+    const r = await push(t.engineerToken, [
+      { id: uuidv7(), method: "POST", path: "/customers", body: { id: c, name: "عميل مكرر", mobile } },
+      { id: uuidv7(), method: "POST", path: "/vehicles", body: { id: v, customerId: c, plateType: "private", plateLetters: "س ص ع", plateDigits: "4321", make: "Jeep", model: "Cherokee" } },
+      { id: uuidv7(), method: "POST", path: "/work-orders", body: { id: w, vehicleId: v, odometerIn: 5000 } },
+    ]);
+    const res = r.json().results as { status: string; httpStatus: number; body: { error?: { message?: string } } }[];
+    expect(res.map((x) => x.status)).toEqual(["rejected", "rejected", "rejected"]);
+    expect(res[1].httpStatus).toBeLessThan(500);
+    expect(res[1].body.error?.message).not.toContain("حدث خطأ في الخادم");
+  });
+});
+
 describe("taking more than the shelf holds through the queue (B8)", () => {
   it("an engineer is refused through /sync/push exactly as online", async () => {
     const part = await makeItem(t.db, { code: "S6-B8", name: "طرمبة بنزين", type: "part", pricePt: egp(2500) });

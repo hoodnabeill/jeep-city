@@ -23,6 +23,11 @@ export function errorHandler(err: FastifyError | Error, req: FastifyRequest, rep
       },
     });
   }
+  // A write that points at a record the server does not have (a car for a customer the server refused, S6/C4): the
+  // user's data, not a server fault, so the queue refuses it at once instead of retrying it behind everything else.
+  if (pgCode(err) === "23503") {
+    return reply.status(422).send({ error: { code: "missing_link", message: "التغيير ده مربوط بحاجة مش موجودة على الخادم، فمتحفظش." } });
+  }
   const fe = err as FastifyError;
   if (fe.statusCode === 429) {
     return reply.status(429).send({ error: { code: "too_many_attempts", message: "محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى." } });
@@ -32,4 +37,12 @@ export function errorHandler(err: FastifyError | Error, req: FastifyRequest, rep
   }
   req.log.error(err);
   return reply.status(500).send({ error: { code: "server_error", message: "حدث خطأ في الخادم. لم يُحفظ أي تغيير. حاول مرة أخرى." } });
+}
+
+/** The PostgreSQL error code, also when the driver wraps the error (drizzle puts it in `cause`). */
+function pgCode(err: unknown): string | undefined {
+  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
+    if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) return e.code;
+  }
+  return undefined;
 }
