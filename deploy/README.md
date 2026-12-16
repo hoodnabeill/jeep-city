@@ -42,6 +42,20 @@ new PC needs it.
    Docker runs cloudflared).
 3. **Public hostname**: e.g. `jc.<your-domain>` → service **HTTP** → `web:80`.
 
+## 3b. HTTPS on the shop network (free certificate, D-103)
+
+The server gets a free Let's Encrypt certificate for `lan.jeepcity-system.com` and renews it by itself (the `certs` service). Cloudflare DNS proves the domain is ours, so nothing is opened on the router. With the certificate in place, shop PCs and phones talk to the server over https with nothing to install; plain http from shop devices no longer reaches the API (old apps are sent on to the tunnel), and pages move to `https://lan.jeepcity-system.com`.
+
+Setup (done for the shop on 2026-12-16):
+1. Cloudflare API token: «Edit zone DNS», zone `jeepcity-system.com` only. In `deploy/.env`: `CLOUDFLARE_DNS_API_TOKEN=…` and `LAN_HOSTNAME=lan.jeepcity-system.com` (`ACME_EMAIL` optional).
+2. Cloudflare DNS: A record `lan` → `192.168.1.24`, **DNS only** (grey cloud).
+3. Router: a local DNS entry `lan.jeepcity-system.com` → `192.168.1.24` (and allow it if the router blocks private answers), so the name works when the internet is down.
+4. `docker compose up -d`, then check: `docker compose logs certs` says the certificate is in place, `docker compose logs web` says HTTPS is on, and `https://lan.jeepcity-system.com/api/health` opens from a shop PC with no warning.
+
+- **Without the token** everything runs as before (HTTP only) and the logs say why.
+- **A broken certificate file** (power cut, full disk) never stops the web container: it starts on HTTP and HTTPS comes back with the next good certificate.
+- **Before switching**, make sure no shop browser has unsent changes: the browser address changes to `https://lan.…`, which starts with an empty local copy.
+
 ## 4. Cloud copy (rclone)
 
 ```bash
