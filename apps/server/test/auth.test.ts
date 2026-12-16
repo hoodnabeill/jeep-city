@@ -97,8 +97,9 @@ describe("auth", () => {
     expect(await liveSessions(u.id)).toHaveLength(0);
   });
 
-  it("an admin setting their own password keeps their device and ends the others", async () => {
+  it("an owner setting their own password keeps their device and ends the others", async () => {
     const u = await newUser("pwself1", "admin");
+    await t.db.update(users).set({ isOwner: true }).where(eq(users.id, u.id)); // an admin account is an owner's to change
     const a = await t.login(u, "10.4.0.7"), b = await t.login(u, "10.4.0.8");
     const r = await t.app.inject({ method: "PATCH", url: `/users/${u.id}`, headers: t.as(a.accessToken), payload: { password: "self-set-1234" } });
     expect(r.statusCode).toBe(200);

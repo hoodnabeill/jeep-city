@@ -38,9 +38,14 @@ describe("per-user permissions", () => {
     await setPerms(null);
   });
 
-  it("an admin cannot take user management away from themself", async () => {
-    const r = await call("PATCH", `/users/${t.adminId}`, t.adminToken, { permissions: roleDefaults("admin").filter((a) => a !== "settings.manage") });
+  it("a user manager cannot take user management away from themself", async () => {
+    // An engineer trusted with user management (an admin account is only an owner's to change).
+    const manager = [...roleDefaults("engineer"), "settings.manage"];
+    expect((await setPerms(manager)).statusCode).toBe(200);
+    const r = await call("PATCH", `/users/${t.engineerId}`, t.engineerToken, { permissions: roleDefaults("engineer") });
     expect(r.statusCode).toBe(422);
-    expect((await call("PATCH", `/users/${t.adminId}`, t.adminToken, { permissions: ["nope.fake"] })).statusCode).toBe(422);
+    expect(r.json().error.code).toBe("self_lockout");
+    expect((await call("PATCH", `/users/${t.engineerId}`, t.engineerToken, { permissions: ["nope.fake"] })).statusCode).toBe(422);
+    await setPerms(null);
   });
 });
