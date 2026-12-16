@@ -40,7 +40,7 @@ export async function profitSummary(db: Db, from: string, to: string) {
       coalesce(sum(s.amount_due_pt) filter (where s.kind <> 'byte'), 0) as "newSalesPt",
       coalesce(sum(coalesce((s.totals->>'taxPt')::bigint, 0)) filter (where s.kind <> 'byte'), 0) as "taxPt",
       coalesce(sum(s.amount_due_pt) filter (where s.kind = 'byte'), 0) as "byteSalesPt",
-      (select coalesce(sum(-m.qty_milli * m.unit_cost_pt / 1000), 0) from stock_movements m
+      (select coalesce(sum(${lineValueSql(sql`-m.qty_milli`, sql`m.unit_cost_pt`)}), 0) from stock_movements m
          left join doc_lines l on m.ref_type = 'doc_line' and l.id = m.ref_id
          join statements s2 on s2.id = coalesce(l.statement_id, case when m.ref_type = 'statement' then m.ref_id end)
          where s2.status = 'final' and s2.kind <> 'byte' and s2.statement_date between ${from} and ${to}) as "cogsPt",
@@ -52,7 +52,7 @@ export async function profitSummary(db: Db, from: string, to: string) {
          from sales_return_lines rl join sales_returns r on r.id = rl.return_id join doc_lines l on l.id = rl.line_id join statements s3 on s3.id = r.statement_id
          cross join lateral (select coalesce((s3.totals->'net'->>l.category::text)::bigint, 0) as n, coalesce((s3.totals->'tax'->>l.category::text)::bigint, 0) as tx) k
          where s3.status = 'final' and s3.kind <> 'byte' and ${day(sql`r.created_at`)} between ${from}::date and ${to}::date) as "returnsPt",
-      (select coalesce(sum(m.qty_milli * m.unit_cost_pt / 1000), 0) from stock_movements m
+      (select coalesce(sum(${lineValueSql(sql`m.qty_milli`, sql`m.unit_cost_pt`)}), 0) from stock_movements m
          join sales_returns r on m.ref_type = 'sales_return' and r.id = m.ref_id join statements s3 on s3.id = r.statement_id
          where m.kind = 'sales_return' and s3.status = 'final' and s3.kind <> 'byte' and ${day(sql`m.created_at`)} between ${from}::date and ${to}::date) as "returnedCostPt"
     from statements s where ${finalIn(from, to)}`);
@@ -225,7 +225,7 @@ export const REPORTS: Record<string, ReportDef> = {
   "top-items": {
     title: "أكثر الأصناف مبيعًا", ranged: true,
     async run(db, from, to) {
-      const rs = await rows(db, sql`select max(l.name) as name, max(l.code) as code, sum(l.qty_milli) as qty, sum(l.qty_milli * l.unit_price_pt / 1000) as value, count(distinct s.id)::int as statements
+      const rs = await rows(db, sql`select max(l.name) as name, max(l.code) as code, sum(l.qty_milli) as qty, sum(${lineValueSql(sql`l.qty_milli`, sql`l.unit_price_pt`)}) as value, count(distinct s.id)::int as statements
         from doc_lines l join statements s on s.id = l.statement_id
         where ${finalIn(from, to)} and l.archived_at is null and l.category not in ('labor', 'service')
         group by coalesce(l.variant_id::text, l.name) order by value desc limit 200`);
