@@ -105,7 +105,7 @@ describe("payments validation", () => {
     // fresh work order numbers must be unique
     const wo = await makeWorkOrder(t.db, t.adminId, 20001);
     const { variantId } = await makeItem(t.db, { code: "L-9", name: "كشف", type: "labor", pricePt: egp(500) });
-    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(1) } });
+    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(1) } });
     const r = await t.app.inject({ method: "POST", url: "/statements", headers: t.as(t.adminToken), payload: { id: uuidv7(), workOrderId: wo.id, payments: [{ methodId: "cash", amountPt: egp(400) }] } });
     expect(r.statusCode).toBe(422);
     expect(r.json().error.message).toBe("مجموع الدفعات (400) لا يساوي المطلوب (500).");
@@ -113,7 +113,7 @@ describe("payments validation", () => {
   it("electronic methods need a reference; credit becomes customer debt", async () => {
     const wo = await makeWorkOrder(t.db, t.adminId, 20002);
     const { variantId } = await makeItem(t.db, { code: "L-10", name: "كشف كهرباء", type: "labor", pricePt: egp(1000) });
-    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(1) } });
+    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(1) } });
     const noRef = await t.app.inject({ method: "POST", url: "/statements", headers: t.as(t.adminToken), payload: { id: uuidv7(), workOrderId: wo.id, payments: [{ methodId: "instapay", amountPt: egp(1000) }] } });
     expect(noRef.statusCode).toBe(422);
     expect(noRef.json().error.message).toBe("اكتب رقم المرجع لدفعة إنستا باي.");
@@ -137,7 +137,7 @@ describe("parts on a statement: admin edit and cancel move stock back", () => {
     const wo = await makeWorkOrder(t.db, t.adminId, 30001);
     const filter = await makeItem(t.db, { code: "P-2201", name: "فلتر زيت", type: "part", grade: "original", pricePt: egp(850) });
     await stockIn(t.db, filter.variantId, 10, egp(610));
-    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.engineerToken), payload: { variantId: filter.variantId, qtyMilli: qty(2) } });
+    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.engineerToken), payload: { variantId: filter.variantId, qtyMilli: qty(2) } });
     expect((await level(t.db, filter.variantId)).qtyMilli).toBe(qty(8));
 
     const id = uuidv7();

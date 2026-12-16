@@ -165,14 +165,6 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     reply.status(201);
     return { id };
   });
-  app.patch("/technicians/:id", { preHandler: staff }, async (req) => {
-    const { id } = Id.parse(req.params);
-    const t = TechIn.partial().parse(req.body);
-    await db.update(technicians).set({ ...t, updatedAt: new Date() }).where(eq(technicians.id, id));
-    // The technician's file follows its on/off switch (and PATCH /employees sets it back the other way).
-    if (t.active !== undefined) await db.update(employees).set({ active: t.active, updatedAt: new Date() }).where(eq(employees.technicianId, id));
-    return { id };
-  });
 
   app.get("/audit", { preHandler: [auth, requirePerm("audit.view")] }, async (req) => {
     const q = z.object({
@@ -197,6 +189,4 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       return { ...r, before: withoutCost(r.before, purchase), after: withoutCost(r.after, purchase) };
     });
   });
-
-  app.get("/server-time", { preHandler: auth }, async () => ({ now: new Date().toISOString(), seq: Number((await db.execute(sql`select last_value from change_seq`) as unknown as { rows: { last_value: string }[] }).rows[0].last_value) }));
 }

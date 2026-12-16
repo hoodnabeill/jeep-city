@@ -18,7 +18,7 @@ describe("general report", () => {
     const filter = await makeItem(t.db, { code: "F-1", name: "فلتر زيت", type: "part", pricePt: egp(850), minMilli: qty(5) });
     await stockIn(t.db, filter.variantId, 3, egp(400));
     const wo = await makeWorkOrder(t.db, t.engineerId);
-    expect((await call("POST", `/work-orders/${wo.id}/issue`, t.engineerToken, { variantId: filter.variantId, qtyMilli: qty(2) })).statusCode).toBe(201);
+    expect((await call("POST", `/work-orders/${wo.id}/lines`, t.engineerToken, { variantId: filter.variantId, qtyMilli: qty(2) })).statusCode).toBe(201);
     expect((await call("POST", `/work-orders/${wo.id}/lines`, t.adminToken, { category: "labor", name: "تغيير فلتر", qtyMilli: qty(1), unitPricePt: egp(300) })).statusCode).toBe(201); // free-text lines are Admin only (D-61)
     const st = await call("POST", "/statements", t.adminToken, { id: uuidv7(), workOrderId: wo.id, payments: [{ methodId: "cash", amountPt: egp(2000) }] });
     expect(st.statusCode).toBe(201);

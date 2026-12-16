@@ -6,7 +6,7 @@ import type { Config } from "./config";
 import type { Db } from "./db/client";
 import { reserveBlock } from "./modules/numbering";
 import { AppError } from "./errors";
-import { adjust, issueToWorkOrder, level } from "./modules/stock";
+import { adjust, level } from "./modules/stock";
 import { cancelStatement, editStatement, finalizeStatement, getStatement } from "./modules/statements";
 import { adminRoutes } from "./modules/admin";
 import { itemRoutes } from "./modules/items";
@@ -30,7 +30,6 @@ import { pingRoutes } from "./modules/pings";
 import { confirmRoutes } from "./modules/confirm";
 import { Id, qtyIn } from "./http";
 
-const Issue = z.object({ variantId: z.uuid(), qtyMilli: qtyIn.positive(), reason: z.string().max(500).optional(), lineId: z.uuid().optional(), technicianId: z.uuid().optional() });
 const Adjust = z.object({ id: z.uuid().optional(), variantId: z.uuid(), qtyMilli: qtyIn.refine((n) => n !== 0), reason: z.string().trim().min(3).max(500) });
 const Block = z.object({ series: z.literal("work_order"), size: z.number().int().min(1).max(200).default(20) });
 
@@ -66,10 +65,6 @@ export function routes(app: FastifyInstance, db: Db, cfg: Config) {
   app.patch("/statements/:id", { preHandler: [auth, requirePerm("statement.editSaved")] }, async (req) => editStatement(db, actorOf(req), Id.parse(req.params).id, req.body));
   app.post("/statements/:id/cancel", { preHandler: [auth, requirePerm("statement.cancel")] }, async (req) => cancelStatement(db, actorOf(req), Id.parse(req.params).id, req.body));
 
-  app.post("/work-orders/:id/issue", { preHandler: [auth, requirePerm("stock.issue")] }, async (req, reply) => {
-    reply.status(201);
-    return issueToWorkOrder(db, actorOf(req), { ...Issue.parse(req.body), workOrderId: Id.parse(req.params).id });
-  });
   app.post("/stock/adjust", { preHandler: [auth, requirePerm("stock.adjust")] }, async (req) => adjust(db, actorOf(req), Adjust.parse(req.body)));
   app.get("/stock/:id", { preHandler: [auth, requirePerm("item.view")] }, async (req) => {
     const l = await level(db, Id.parse(req.params).id);

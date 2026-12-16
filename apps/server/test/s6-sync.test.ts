@@ -47,10 +47,10 @@ describe("a repeated write with the same body id answers the first result (C2)",
     expect((await post(t.engineerToken, `/work-orders/${wo.id}/lines`, body)).json()).toEqual(first.json());
     expect(await t.db.select().from(docLines).where(eq(docLines.id, body.id))).toHaveLength(1);
     expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(2));
-    // The older issue route with lineId as well.
+    // The same line id sent twice (a lost answer): one line, one stock movement.
     const lineId = uuidv7();
-    const i1 = await post(t.engineerToken, `/work-orders/${wo.id}/issue`, { variantId: part.variantId, qtyMilli: qty(1), lineId });
-    const i2 = await post(t.engineerToken, `/work-orders/${wo.id}/issue`, { variantId: part.variantId, qtyMilli: qty(1), lineId });
+    const i1 = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, { variantId: part.variantId, qtyMilli: qty(1), id: lineId });
+    const i2 = await post(t.engineerToken, `/work-orders/${wo.id}/lines`, { variantId: part.variantId, qtyMilli: qty(1), id: lineId });
     expect([i1.statusCode, i2.statusCode]).toEqual([201, 201]);
     expect(i2.json()).toEqual(i1.json());
     expect((await level(t.db, part.variantId)).qtyMilli).toBe(qty(1));

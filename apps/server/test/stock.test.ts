@@ -16,7 +16,7 @@ describe("stock ledger", () => {
     await stockIn(t.db, variantId, 2, egp(3900)); // (4×3600 + 2×3900) / 6 = 3700
     expect(await level(t.db, variantId)).toMatchObject({ qtyMilli: qty(6), avgCostPt: egp(3700) });
     const wo = await makeWorkOrder(t.db, t.adminId);
-    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(1) } });
+    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(1) } });
     expect(r.statusCode).toBe(201);
     const [out] = await t.db.select().from(stockMovements).where(eq(stockMovements.kind, "issue_out"));
     expect(out.unitCostPt).toBe(egp(3700));
@@ -29,7 +29,7 @@ describe("stock ledger", () => {
     const { variantId } = await makeItem(t.db, { code: "P-7300", name: "كمبروسر", type: "part", grade: "used", pricePt: egp(9500) });
     await stockIn(t.db, variantId, 1, egp(5000));
     const wo = await makeWorkOrder(t.db, t.adminId);
-    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(2), reason: "قطعة وصلت ولم تُسجل" } });
+    await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(2), reason: "قطعة وصلت ولم تُسجل" } });
     expect((await level(t.db, variantId)).qtyMilli).toBe(qty(-1));
     await stockIn(t.db, variantId, 3, egp(5600));
     expect(await level(t.db, variantId)).toMatchObject({ qtyMilli: qty(2), avgCostPt: egp(5600) });
@@ -39,7 +39,7 @@ describe("stock ledger", () => {
     const { variantId } = await makeItem(t.db, { code: "O-0530", name: "زيت MOPAR 5W-30", type: "oil", unit: "لتر", pricePt: egp(750), minMilli: qty(20) });
     await stockIn(t.db, variantId, 24, egp(560));
     const wo = await makeWorkOrder(t.db, t.adminId);
-    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(6.5) } });
+    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(6.5) } });
     expect(r.json()).toMatchObject({ qtyAfterMilli: qty(17.5), lowStock: true });
     const [line] = await t.db.select().from(docLines).where(eq(docLines.id, r.json().lineId));
     expect(line).toMatchObject({ category: "oil", qtyMilli: 6500, unitPricePt: egp(750) });
@@ -49,12 +49,12 @@ describe("stock ledger", () => {
     const { variantId } = await makeItem(t.db, { code: "P-4410", name: "غطاء رادياتير", type: "part", grade: "copy", pricePt: egp(750) });
     await stockIn(t.db, variantId, 1, egp(430));
     const wo = await makeWorkOrder(t.db, t.adminId);
-    const eng = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(2) } });
+    const eng = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(2) } });
     expect(eng.statusCode).toBe(409);
     expect(eng.json().error.message).toContain("الصرف بالسالب من صلاحية الإدارة فقط");
-    const noReason = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(2) } });
+    const noReason = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(2) } });
     expect(noReason.statusCode).toBe(422);
-    const ok = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(2), reason: "القطعة على الرف ولم تُسجل" } });
+    const ok = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(2), reason: "القطعة على الرف ولم تُسجل" } });
     expect(ok.statusCode).toBe(201);
     expect((await level(t.db, variantId)).qtyMilli).toBe(qty(-1));
     const audits = await t.db.select().from(auditLog).where(and(eq(auditLog.action, "stock.over_issue"), eq(auditLog.entityId, variantId)));
@@ -64,7 +64,7 @@ describe("stock ledger", () => {
   it("labor is not stock-tracked", async () => {
     const { variantId } = await makeItem(t.db, { code: "L-1001", name: "صيانة دورية", type: "labor", pricePt: egp(2500) });
     const wo = await makeWorkOrder(t.db, t.adminId);
-    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(1) } });
+    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.engineerToken), payload: { variantId, qtyMilli: qty(1) } });
     expect(r.statusCode).toBe(201);
     expect(r.json().qtyAfterMilli).toBeNull();
     expect(await onHandFromLedger(t.db, variantId)).toBe(0);
@@ -87,7 +87,7 @@ describe("stock ledger", () => {
     const { variantId } = await makeItem(t.db, { code: "P-4502", name: "خرطوم", type: "part", pricePt: egp(300) });
     const wo = await makeWorkOrder(t.db, t.adminId);
     await t.db.execute(sql`update work_orders set status = 'delivered' where id = ${wo.id}`);
-    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/issue`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(1) } });
+    const r = await t.app.inject({ method: "POST", url: `/work-orders/${wo.id}/lines`, headers: t.as(t.adminToken), payload: { variantId, qtyMilli: qty(1) } });
     expect(r.statusCode).toBe(409);
   });
 

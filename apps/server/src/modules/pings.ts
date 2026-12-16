@@ -109,11 +109,6 @@ export function pingRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
       .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId: a.id, p256dh: b.keys.p256dh, auth: b.keys.auth, deviceId: a.deviceId ?? null } });
     return { ok: true };
   });
-  app.post("/push/unsubscribe", { preHandler: auth }, async (req) => {
-    const b = z.object({ endpoint: z.string().max(1000) }).parse(req.body);
-    await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.endpoint, b.endpoint), eq(pushSubscriptions.userId, actorOf(req).id)));
-    return { ok: true };
-  });
 
   app.post("/pings", { preHandler: [auth, requirePerm("ping.send")] }, async (req) => {
     const b = NewPing.parse(req.body);
