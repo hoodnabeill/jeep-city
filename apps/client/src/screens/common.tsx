@@ -7,6 +7,10 @@ import { usePlateTypes } from "../data/plates";
 import { invalidateAll, useAction, useApi, useSetting } from "../data/hooks";
 import { api, ApiError } from "../data/api";
 import type { PlateType, Vehicle, WOStatus, WOType, WorkOrderRow } from "../data/types";
+import type { Category } from "@jc/core";
+
+/** A line category as Settings and the statement name it («خصم المصنعيات», «خصم على الزيوت»). */
+export const CATEGORY_NAME: Record<Category, string> = { labor: "المصنعيات", part: "قطع الغيار", oil: "الزيوت", material: "الخامات", paint: "البويات", service: "الخدمات" };
 
 export const WO_STATUS: Record<WOStatus, { label: string; tone: "work" | "ok" | "neutral" | "bad" }> = {
   open: { label: "جاري الشغل", tone: "work" },
