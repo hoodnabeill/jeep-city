@@ -11,14 +11,15 @@ import { and, eq, isNull, like } from "drizzle-orm";
 import { searchKey, uuidv7 } from "@jc/core";
 import { loadConfig } from "../config";
 import { openDb } from "../db/client";
-import { auditLog, docLines, items, itemVariants, users } from "../db/schema";
+import { auditLog, docLines, items, itemVariants } from "../db/schema";
+import { importAdmin } from "./admin";
 
 const MIN = Number(process.argv[2] ?? 3);
 const GENERIC = new Set(["مصنعيات", "مصنعيه", "مصنعية", "مصنعيه اخرى", "بند"].map(searchKey));
 
 const cfg = loadConfig();
 const { db, close } = await openDb({ databaseUrl: cfg.databaseUrl, dataDir: cfg.pgliteDir });
-const [admin] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "admin"), eq(users.active, true))).limit(1);
+const admin = await importAdmin(db);
 
 const lines = await db.select({ name: docLines.name, pricePt: docLines.unitPricePt, at: docLines.createdAt }).from(docLines)
   .where(and(eq(docLines.category, "labor"), isNull(docLines.variantId), isNull(docLines.archivedAt)));
