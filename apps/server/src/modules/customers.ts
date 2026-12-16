@@ -9,13 +9,13 @@ import type { Db } from "../db/client";
 import { askPaymentConfirm } from "./confirm";
 import { resolveMethod } from "./paymentMethods";
 import {
-  customerLedger, customers, docLines, odometerReadings, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
+  customerLedger, customers, docLines, odometerReadings, payments, plateTypes, reminders, salesReturns, statements, users, vehicles, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
 import { hiddenStatements } from "./prices";
 import { once } from "./repeat";
-import { getSetting } from "./settings";
+import { updateSetting } from "./settings";
 import { insertCash } from "./cash";
 import { Id, opt, ptIn } from "../http";
 
@@ -178,28 +178,18 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
   /* Add a make to the new-car list. Reception adds cars, so this needs customer.manage, not settings.manage. */
   app.post("/vehicles/makes", { preHandler: manage }, async (req) => {
     const name = z.object({ name: z.string().trim().min(1).max(40) }).parse(req.body).name.replace(/\s+/g, " ");
-    const list = await getSetting<string[]>(db, "vehicles.makes");
-    if (list.some((m) => m.toLowerCase() === name.toLowerCase())) return list;
-    const next = [...list, name];
-    await db.insert(settings).values({ key: "vehicles.makes", value: next, updatedBy: actorOf(req).id })
-      .onConflictDoUpdate({ target: settings.key, set: { value: next, updatedAt: new Date(), updatedBy: actorOf(req).id } });
-    await audit(db, actorOf(req), "settings.update", "setting", "vehicles.makes", list, next);
-    return next;
+    return updateSetting<string[]>(db, actorOf(req), "vehicles.makes", (list) => list.some((m) => m.toLowerCase() === name.toLowerCase()) ? undefined : [...list, name]);
   });
 
   /* Add a model under a make (case ignored, no duplicates); same permission as makes. */
   app.post("/vehicles/models", { preHandler: manage }, async (req) => {
     const b = z.object({ make: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(60) }).parse(req.body);
     const make = b.make.replace(/\s+/g, " "), name = b.name.replace(/\s+/g, " ");
-    const map = await getSetting<Record<string, string[]>>(db, "vehicles.models");
-    const key = Object.keys(map).find((k) => k.toLowerCase() === make.toLowerCase()) ?? make;
-    const list = map[key] ?? [];
-    if (list.some((m) => m.toLowerCase() === name.toLowerCase())) return map;
-    const next = { ...map, [key]: [...list, name] };
-    await db.insert(settings).values({ key: "vehicles.models", value: next, updatedBy: actorOf(req).id })
-      .onConflictDoUpdate({ target: settings.key, set: { value: next, updatedAt: new Date(), updatedBy: actorOf(req).id } });
-    await audit(db, actorOf(req), "settings.update", "setting", "vehicles.models", map, next);
-    return next;
+    return updateSetting<Record<string, string[]>>(db, actorOf(req), "vehicles.models", (map) => {
+      const key = Object.keys(map).find((k) => k.toLowerCase() === make.toLowerCase()) ?? make;
+      const list = map[key] ?? [];
+      return list.some((m) => m.toLowerCase() === name.toLowerCase()) ? undefined : { ...map, [key]: [...list, name] };
+    });
   });
 
   app.post("/vehicles", { preHandler: manage }, async (req, reply) => {

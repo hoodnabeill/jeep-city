@@ -9,6 +9,7 @@ import type { Db } from "../db/client";
 import { auditLog, employees, numberSeries, paymentMethods, plateTypes, purchases, settings, statements, technicians, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { assertCanManage } from "../auth/manage";
+import { putSetting } from "./settings";
 import { bpIn, Id } from "../http";
 
 
@@ -36,9 +37,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     // VAT rates feed every statement's totals: a rate that is not 0–100% would break them.
     if (key === "vat") z.looseObject({ enabled: z.boolean(), rateBp: z.partialRecord(z.enum(CATEGORIES), bpIn) }).parse(value);
     const [old] = await db.select().from(settings).where(eq(settings.key, key));
-    await db.insert(settings).values({ key, value: value ?? null, updatedBy: actorOf(req).id })
-      .onConflictDoUpdate({ target: settings.key, set: { value: value ?? null, updatedAt: new Date(), updatedBy: actorOf(req).id } });
-    await audit(db, actorOf(req), "settings.update", "setting", key, old?.value ?? null, value);
+    await putSetting(db, actorOf(req), key, value, old?.value);
     return { key, value };
   });
 
