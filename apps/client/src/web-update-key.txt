@@ -2,3 +2,4 @@
 # (GitHub secret WEB_UPDATE_SIGNING_KEY). Put the key on its own line below: base64 of the 32-byte Ed25519 public key,
 # as printed by: node apps/mobile/scripts/web-bundle.mjs public-key <private-key.pem>
 # No key below = phones check the checksum only (the behaviour before signing). With a key, unsigned updates are refused.
+c6HSwcpn7mlzcIXNCEEXt2zpnSPm+e4/S73wDrQdPmk=
