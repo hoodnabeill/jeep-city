@@ -3,7 +3,7 @@
  * so the local copy and the outbox sit behind the same calls (local.ts, sync.ts).
  */
 import { appServers, PAGE_CACHE_PREFIX, pageCacheKey, pageCacheOwner, uuidv7, type PageCacheUser } from "@jc/core";
-import { enqueue, isCaughtUp, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
+import { isCaughtUp, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
 import { kvDeletePrefix, kvGet, kvSet } from "./store";
 
 export class ApiError extends Error {
@@ -245,10 +245,12 @@ async function queue<T>(method: Method, path: string, body: unknown, label: stri
 }
 
 async function queueOnce<T>(method: Method, path: string, body: unknown, label: string): Promise<T> {
-  const r = await localWrite(method, path, body, currentUserId, (p) => pageCacheKey(cacheOwner, p)).catch((e: Error & { status?: number; code?: string; details?: unknown }) => {
+  const userId = currentUserId;
+  const r = await localWrite(method, path, body, userId, (p) => pageCacheKey(cacheOwner, p), (r) => (
+    { id: uuidv7(), method: r.method ?? method as Exclude<Method, "GET">, path: r.path ?? path, body: r.body, createdAt: new Date().toISOString(), userId, label, ...(r.undo ? { undo: r.undo } : {}) }
+  )).catch((e: Error & { status?: number; code?: string; details?: unknown }) => {
     throw new ApiError(e.status ?? 0, e.code ?? "offline", e.message, e.details);
   });
-  await enqueue({ id: uuidv7(), method: r.method ?? method as Exclude<Method, "GET">, path: r.path ?? path, body: r.body, createdAt: new Date().toISOString(), userId: currentUserId, label, ...(r.undo ? { undo: r.undo } : {}) });
   return r.result as T;
 }
 

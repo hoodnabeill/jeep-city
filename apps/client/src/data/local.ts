@@ -55,7 +55,7 @@ async function fresh() {
   if (hydrated && v === ver) return;
   mirror = (await kvGet<Mirror>("mirror")) ?? {};
   cursor = (await kvGet<number>("cursor")) ?? 0;
-  caughtUp = cursor > 0 && ((await kvGet<boolean>("caughtUp")) ?? true); // copies made before this flag existed were complete
+  caughtUp = (await kvGet<boolean>("caughtUp")) ?? cursor > 0; // copies made before this flag existed were complete
   block = (await kvGet<typeof block>("numberBlock")) ?? null;
   ver = v; hydrated = true;
 }
@@ -70,8 +70,20 @@ async function save(what: { mirror?: boolean; cursor?: boolean; block?: boolean;
 }
 channel?.addEventListener("message", () => { if (loaded) void exclusive(fresh).then(changed); });
 
+/*
+ * Bumped when copies made by an older app may have missed rows: such a copy pulls again from 0 once (S6: cursors taken
+ * before the commit-safe pull could have passed a row saved by a slow transaction). The copy and the outbox stay, the pull
+ * lays every row over them, and a copy that was complete stays usable offline meanwhile.
+ */
+const SYNC_EPOCH = 1;
+async function upgradeCopy() {
+  if ((await kvGet<number>("syncEpoch")) === SYNC_EPOCH) return;
+  if (cursor > 0) { cursor = 0; await save({ cursor: true }); }
+  await kvSet("syncEpoch", SYNC_EPOCH);
+}
+
 export function loadLocal() {
-  loaded ??= exclusive(fresh).then(changed);
+  loaded ??= exclusive(async () => { await fresh(); await upgradeCopy(); }).then(changed);
   return loaded;
 }
 
@@ -99,6 +111,7 @@ export async function adoptDb(dbId: string | undefined) {
       await kvClear();
       mirror = {}; cursor = 0; outbox = []; block = null; caughtUp = false;
       await save({ queue: true, cursor: true, block: true });
+      await kvSet("syncEpoch", SYNC_EPOCH); // this copy starts from 0 anyway
       if (scope !== undefined) await kvSet("priceScope", scope); // the next price-allowed login must still refetch
       if (history !== undefined) await kvSet("historyScope", history);
       for (const [k, v] of [["phoneScope", phoneScope], ["stockScope", stockScope]] as const) if (v !== undefined) await kvSet(k, v);
@@ -451,9 +464,18 @@ type Written = { body: any; result: any; method?: "PUT"; path?: string; undo?: U
  * Apply an offline write to the local copy and return what the server would have answered (marked queued), with what it did
  * to the copy (`undo`, kept with the queued write so a refusal takes it back). Runs alone across tabs, on the copy as saved.
  */
-export async function localWrite(method: string, path: string, body: any, userId: string, pageKey: PageKey): Promise<Written> {
+/**
+ * Apply a write to the copy and, with `queue`, put the write it returns in the outbox in the same locked step, so a tab
+ * closed in between never leaves a change in the copy with no queued write (and no undo) behind it.
+ */
+export async function localWrite(method: string, path: string, body: any, userId: string, pageKey: PageKey, queue?: (r: Written) => Mutation): Promise<Written> {
   await loadLocal();
-  const r = await exclusive(async () => { await fresh(); return writeLocal(method, path, body, userId, pageKey); });
+  const r = await exclusive(async () => {
+    await fresh();
+    const r = await writeLocal(method, path, body, userId, pageKey);
+    if (queue) { outbox.push(queue(r)); await save({ queue: true }); }
+    return r;
+  });
   changed();
   return r;
 }
