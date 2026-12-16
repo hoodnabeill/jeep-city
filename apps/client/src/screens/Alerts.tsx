@@ -4,17 +4,12 @@ import { fillTemplate, firstName, whatsappLink } from "@jc/core";
 import { Button, Dialog, Field, Input, Money, Panel, Textarea, useFmt } from "@jc/ui";
 import { PageHead, PageState } from "../shell/Shell";
 import { api, type ApiError } from "../data/api";
-import { useAction, useApi, useLongStayDays } from "../data/hooks";
+import { useAction, useApi } from "../data/hooks";
 import { daysIn, Link, useCan } from "../lib";
 import type { WorkOrderRow } from "../data/types";
 import { carName, CarPlate, useWaTemplates } from "./common";
+import { useAlerts, type Reminder } from "./AlertList";
 
-export type Reminder = {
-  id: string; kind: "service" | "note"; dueDate: string | null; dueKm: number | null; note: string | null; doneAt: string | null; due: boolean;
-  vehicleId: string | null; customerId: string | null; customerName: string | null; mobile: string | null; whatsapp: string | null;
-  make: string | null; model: string | null; plateType: string | null; plateLetters: string | null; plateDigits: string | null; lastKm: number | null;
-};
-type AlertFeed = { reminders: Reminder[]; debts: { id: string; name: string; mobile: string | null; balance: number; since: string }[]; debtDays?: number };
 
 /** "يوم 2026/12/01" or "عند 120,000 كم" for the WhatsApp text and the list. */
 export function useWhen() {
@@ -51,10 +46,10 @@ export function Alerts() {
   const run = useAction();
   const seeDebts = useCan("customer.viewBalance");
   const tpl = useWaTemplates().find((t) => t.id === "reminder");
-  const feed = useApi<AlertFeed>("/alerts");
   const open = useApi<Reminder[]>("/reminders?status=open");
   const inShop = useApi<WorkOrderRow[]>("/work-orders?status=in_shop");
-  const longDays = useLongStayDays();
+  const alerts = useAlerts(inShop.data, { low: false });
+  const { feedQ: feed, longDays } = alerts;
   const [newOpen, setNewOpen] = useState(false);
   const [n, setN] = useState({ dueDate: "", note: "" });
   const done = (r: Reminder) => run(() => api(`/reminders/${r.id}`, { method: "PATCH", body: { done: true } }), "تم.");
@@ -76,8 +71,8 @@ export function Alerts() {
       <Panel title="تذكيرات حان موعدها" icon={<BellRing />} flush><Gate q={feed}>{(d) => table(d.reminders, "لا توجد تذكيرات مستحقة الآن.")}</Gate></Panel>
       <div className="grid-2">
         <Panel title={`سيارات في الورشة ${f.n(longDays)} أيام أو أكثر`} flush>
-          <Gate q={inShop}>{(rows) => {
-            const long = rows.filter((w) => daysIn(w.enteredAt) >= longDays);
+          <Gate q={inShop}>{() => {
+            const long = alerts.longStay;
             return (
               <div className="table-wrap"><table className="table table--compact">
                 <thead><tr><th>السيارة</th><th>أمر الشغل</th><th className="num">الأيام</th></tr></thead>

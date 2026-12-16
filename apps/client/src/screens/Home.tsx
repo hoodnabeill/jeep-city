@@ -1,10 +1,11 @@
 import { ArrowLeft, Plus, Search } from "lucide-react";
 import { useFmt } from "@jc/ui";
-import { daysIn, Link, useCan, useSession } from "../lib";
-import { useApi, useLongStayDays } from "../data/hooks";
+import { Link, useCan, useSession } from "../lib";
+import { useApi } from "../data/hooks";
 import type { WorkOrderRow } from "../data/types";
 import { visibleNav, visibleSections } from "../shell/sections";
 import { CarRow } from "./common";
+import { useAlerts } from "./AlertList";
 
 /** One count of the «النهارده» strip: a grey bar while it loads, «—» if its request failed, «مفيش» at 0. */
 function Today({ to, label, n, loading, error, sub, warn }: { to: string; label: string; n: number; loading: boolean; error: boolean; sub?: string; warn?: boolean }) {
@@ -26,10 +27,9 @@ export function Home() {
   const f = useFmt();
   const seeStock = useCan("item.view"), seeDebts = useCan("customer.viewBalance"), canIntake = useCan("workOrder.create");
   const inShop = useApi<WorkOrderRow[]>("/work-orders?status=in_shop");
-  const feed = useApi<{ reminders: unknown[]; debts: unknown[] }>("/alerts");
-  const low = useApi<unknown[]>(seeStock ? "/items/low-stock" : null);
-  const longDays = useLongStayDays();
-  const late = (inShop.data ?? []).filter((w) => daysIn(w.enteredAt) >= longDays).length;
+  const alerts = useAlerts(inShop.data);
+  const { feedQ: feed, lowQ: low, longDays } = alerts;
+  const late = alerts.longStay.length;
   const st = (r: { data?: unknown; error?: unknown; loading: boolean }) => ({ loading: r.loading && !r.data, error: !!r.error && !r.data });
   const cells = [
     <Today key="shop" to="/reception" label="في الورشة" n={inShop.data?.length ?? 0} {...st(inShop)} sub={late ? `منهم ${f.n(late)} متأخرة` : inShop.data?.length ? "ولا واحدة متأخرة" : ""} warn={late > 0} />,

@@ -3,17 +3,18 @@ import {
   ArrowRight, Bell, KeyRound, MonitorSmartphone, LayoutGrid, Mic, ChevronDown, CloudOff, FileText, LogOut, Package, RefreshCw,
   Search, Settings, Truck, Users, UserRoundCog, Wifi, Plus, Wrench, Receipt, History, Keyboard, Eye, EyeOff,
 } from "lucide-react";
-import { Avatar, Dialog, GRADE_LABEL, Kbd, Money, useDigits, useFmt, When } from "@jc/ui";
+import { Avatar, Dialog, Kbd, useDigits, useFmt, When } from "@jc/ui";
 import { api } from "../data/api";
-import { useApi, useLongStayDays, useSetting, qs } from "../data/hooks";
+import { useApi, useSetting, qs } from "../data/hooks";
 import { dismissFailure, userName, variantInfo, type Mutation } from "../data/local";
 import { useSyncState } from "../data/sync";
 import type { Customer, Item, LookupHit, StatementRow, Supplier, WorkOrderRow } from "../data/types";
 import { CarPlate } from "../screens/common";
-import { daysIn, go, Link, readMem, setTheme, setUiScale, theme, THEMES, typingOrDialog, UI_SCALES, uiScale, useHotkey, useCan, useSession, type Recent } from "../lib";
+import { go, Link, readMem, setTheme, setUiScale, theme, THEMES, typingOrDialog, UI_SCALES, uiScale, useHotkey, useCan, useSession, type Recent } from "../lib";
 import { can, seesBills } from "@jc/core";
 import { activeNav, isNavRoot, navLabel, sectionOf, visibleNav, visibleSections, type NavItem } from "./sections";
 import { SearchTools } from "../screens/SearchTools";
+import { AlertList, useAlerts } from "../screens/AlertList";
 import { PingAlert } from "../screens/Pings";
 import { canListen } from "../device";
 
@@ -133,7 +134,6 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
   useEffect(() => setMenu(""), [path]); // a menu never stays open over the next page
   const q = useSyncState();
   const ref = useRef<HTMLDivElement>(null);
-  const low = useApi<{ item: { id: string; nameAr: string; unit: string }; variant: { id: string; grade: keyof typeof GRADE_LABEL | null; qtyMilli: number; minQtyMilli: number } }[]>("/items/low-stock");
   useEffect(() => {
     const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setMenu(""); };
     addEventListener("mousedown", close);
@@ -146,11 +146,8 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
     syncing: { icon: <RefreshCw className="spin" />, label: "يتم الحفظ", cls: "is-syncing" },
     offline: { icon: <CloudOff />, label: q.pending ? `غير متصل · ${f.n(q.pending)} بانتظار الرفع` : "غير متصل", cls: "is-offline" },
   }[sync];
-  const feed = useApi<{ reminders: { id: string; customerName: string | null; note: string | null; dueDate: string | null; dueKm: number | null }[]; debts: { id: string; name: string; balance: number }[] }>("/alerts");
-  const longDays = useLongStayDays();
-  const longStay = inShop.filter((w) => daysIn(w.enteredAt) >= longDays);
-  const lowList = low.data ?? [];
-  const dueList = feed.data?.reminders ?? [], debtList = feed.data?.debts ?? [];
+  const alerts = useAlerts(inShop);
+  const { longStay, low: lowList, reminders: dueList, debts: debtList } = alerts;
   const alertCount = lowList.length + longStay.length + dueList.length + debtList.length;
   // What needs someone today; stock running low is listed under the bell, not counted as urgent on the phone.
   const urgentCount = longStay.length + dueList.length + debtList.length;
@@ -212,32 +209,8 @@ function TopBar({ path, onSearch, onVoice, inShop }: { path: string; onSearch: (
             <div className="pop pop--alerts" role="dialog" aria-label="التنبيهات">
               <p className="pop__title">التنبيهات</p>
               {alertCount === 0 && <p className="hint-line" style={{ padding: "0 16px 14px" }}>لا توجد تنبيهات الآن.</p>}
-              <ul className="alerts">
-                {dueList.slice(0, 4).map((r) => (
-                  <li key={r.id}><Link to="/alerts" onClick={() => setMenu("")}>
-                    <span className="alerts__tag warn">تذكير</span>
-                    <span><b>{r.customerName ?? r.note}</b><br /><span className="muted">{r.customerName && r.note ? `${r.note} · ` : ""}{r.dueDate ? f.date(r.dueDate) : `${f.n(r.dueKm ?? 0)} كم`}</span></span>
-                  </Link></li>
-                ))}
-                {debtList.slice(0, 3).map((d) => (
-                  <li key={d.id}><Link to={`/customers/${d.id}`} onClick={() => setMenu("")}>
-                    <span className="alerts__tag bad">مديونية</span>
-                    <span><b>{d.name}</b><br /><span className="muted"><Money pt={d.balance} /> متأخرة</span></span>
-                  </Link></li>
-                ))}
-                {lowList.slice(0, 5).map(({ item, variant }) => (
-                  <li key={variant.id}><Link to={`/items/${item.id}`} onClick={() => setMenu("")}>
-                    <span className={`alerts__tag ${variant.qtyMilli <= 0 ? "bad" : "warn"}`}>{variant.qtyMilli <= 0 ? "نفد" : "مخزون"}</span>
-                    <span><b>{item.nameAr}</b>{variant.grade ? ` · ${GRADE_LABEL[variant.grade]}` : ""}<br /><span className="muted">متبقي {f.n(variant.qtyMilli / 1000)} {item.unit} · الحد الأدنى {f.n(variant.minQtyMilli / 1000)}</span></span>
-                  </Link></li>
-                ))}
-                {longStay.map((w) => (
-                  <li key={w.id}><Link to={`/work-orders/${w.id}`} onClick={() => setMenu("")}>
-                    <span className="alerts__tag warn">ورشة</span>
-                    <span><b className="lat">{w.vehicle?.make} {w.vehicle?.model}</b> في الورشة منذ {f.n(daysIn(w.enteredAt))} أيام<br /><span className="muted">أمر شغل {f.s(w.number)}</span></span>
-                  </Link></li>
-                ))}
-              </ul>
+              <AlertList onPick={() => setMenu("")} items={[...dueList.slice(0, 4).map(alerts.item.reminder), ...debtList.slice(0, 3).map(alerts.item.debt),
+                ...lowList.slice(0, 5).map(alerts.item.low), ...longStay.map((w) => alerts.item.longStay(w))]} />
               {lowList.length > 0 && <Link to="/items?low=1" className="pop__more" onClick={() => setMenu("")}>كل الأصناف تحت الحد الأدنى</Link>}
               <Link to="/alerts" className="pop__more" onClick={() => setMenu("")}>كل المذكرات والتنبيهات</Link>
             </div>

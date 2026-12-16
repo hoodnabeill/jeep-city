@@ -1,11 +1,12 @@
 import { Bell, Plus, ShoppingCart } from "lucide-react";
-import { Badge, Button, GRADE_LABEL, Money, Panel, useFmt, When } from "@jc/ui";
-import { CarPlate, CarRow, CarTile, StatusBadge, useIsPhone, usePhoneSlice } from "./common";
+import { Badge, Button, Money, Panel, useFmt, When } from "@jc/ui";
+import { CarPlate, CarRow, CarTile, useIsPhone, usePhoneSlice } from "./common";
 import { PageHead, PageState } from "../shell/Shell";
 import { seesBills } from "@jc/core";
-import { daysIn, go, Link, useCan, useSession } from "../lib";
-import { useApi, useLongStayDays } from "../data/hooks";
+import { go, Link, useCan, useSession } from "../lib";
+import { useApi } from "../data/hooks";
 import type { Dashboard as Dash, StatementRow, WorkOrderRow } from "../data/types";
+import { AlertList, useAlerts } from "./AlertList";
 
 export function Dashboard() {
   const seeSales = useCan("report.view");
@@ -16,15 +17,15 @@ export function Dashboard() {
   const shop = useApi<WorkOrderRow[]>("/work-orders?status=in_shop");
   const delivered = useApi<WorkOrderRow[]>("/work-orders?status=delivered&limit=4");
   const recent = useApi<StatementRow[]>(seeBills ? "/statements?limit=6" : null);
-  const low = useApi<{ item: { id: string; nameAr: string; unit: string }; variant: { id: string; grade: keyof typeof GRADE_LABEL | null; qtyMilli: number; minQtyMilli: number } }[]>("/items/low-stock");
   const d = dash.data;
   const inShop = shop.data ?? [];
   const open = inShop.filter((w) => w.status === "open");
   const ready = inShop.filter((w) => w.status === "ready");
-  const longDays = useLongStayDays();
-  const longStay = inShop.filter((w) => daysIn(w.enteredAt) >= longDays);
+  // The board's debt row is the /dashboard total, not the /alerts list, so /alerts is not asked for here.
+  const alerts = useAlerts(shop.data, { feed: false });
+  const longDays = alerts.longDays;
   const phone = useIsPhone();
-  const lowRows = usePhoneSlice(low.data ?? [], "", 5); // a phone shows the first 5 short items, then «عرض المزيد»
+  const lowRows = usePhoneSlice(alerts.low, "", 5); // a phone shows the first 5 short items, then «عرض المزيد»
 
   return (
     <div className="stack">
@@ -94,27 +95,8 @@ export function Dashboard() {
         </Panel>}
 
         <Panel title="تنبيهات" icon={<Bell />} flush>
-          <ul className="alerts" style={{ maxHeight: "none" }}>
-            {longStay.map((w) => (
-              <li key={w.id}><Link to={`/work-orders/${w.id}`}>
-                <span className="alerts__tag warn">ورشة</span>
-                <span><b className="lat">{w.vehicle?.make} {w.vehicle?.model}</b> في الورشة منذ {f.n(daysIn(w.enteredAt))} أيام. {w.engineerNotes}<br /><span className="muted">أمر شغل {f.s(w.number)} · <StatusBadge status={w.status} /></span></span>
-              </Link></li>
-            ))}
-            {lowRows.rows.map(({ item, variant }) => (
-              <li key={variant.id}><Link to={`/items/${item.id}`}>
-                <span className={`alerts__tag ${variant.qtyMilli <= 0 ? "bad" : "warn"}`}>{variant.qtyMilli <= 0 ? "نفد" : "مخزون"}</span>
-                <span><b>{item.nameAr}</b>{variant.grade ? ` · ${GRADE_LABEL[variant.grade]}` : ""}<br /><span className="muted">متبقي {f.n(variant.qtyMilli / 1000)} {item.unit} · الحد الأدنى {f.n(variant.minQtyMilli / 1000)}</span></span>
-              </Link></li>
-            ))}
-            {seeDebts && !!d?.customerDebtPt && (
-              <li><Link to="/customers?debt=1">
-                <span className="alerts__tag bad">مديونية</span>
-                <span><b>مديونيات العملاء</b> <Money pt={d.customerDebtPt} /><br /><span className="muted">افتح قائمة العملاء المدينين</span></span>
-              </Link></li>
-            )}
-            {!longStay.length && !low.data?.length && !d?.customerDebtPt && <li className="hint-line" style={{ padding: "14px 16px" }}>لا توجد تنبيهات الآن.</li>}
-          </ul>
+          <AlertList style={{ maxHeight: "none" }} empty="لا توجد تنبيهات الآن." items={[...alerts.longStay.map((w) => alerts.item.longStay(w, true)), ...lowRows.rows.map(alerts.item.low),
+            ...(seeDebts && d?.customerDebtPt ? [alerts.item.debtTotal(d.customerDebtPt)] : [])]} />
           {lowRows.more}
         </Panel>
       </div>
