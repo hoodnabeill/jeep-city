@@ -50,16 +50,60 @@ export async function currentSeq(db: Db): Promise<number> {
   return r.rows[0].is_called ? Number(r.rows[0].last_value) : 0;
 }
 
+/*
+ * Commit-safe cursor (S6, C1). server_seq is taken when a row is written, not when its transaction commits, so a pull can
+ * see seq N+1 while a transaction holding N is still open; a cursor past N would skip that row for good. Every seq is
+ * taken after its transaction has an id (next_server_seq, migration 0026). A mark is (seq, the next transaction id) read in
+ * that order: every transaction holding a seq up to `seq` has an id below `xid`. Once the oldest transaction still running
+ * at a pull is at or above a mark's `xid`, all of them have ended, so that pull sees every row up to the mark's `seq`.
+ */
+export type SeqMark = { seq: number; xid: bigint };
+const MAX_MARKS = 512;
+const marksOf = new WeakMap<object, SeqMark[]>();
+
+/** Remember where the sequence is now (each pull and each «something changed» event takes one). */
+export async function markSeq(db: Db): Promise<SeqMark> {
+  const seq = await currentSeq(db);
+  const r = (await db.execute(sql`select pg_snapshot_xmax(pg_current_snapshot())::text as xid`)) as unknown as { rows: { xid: string }[] };
+  const mark = { seq, xid: BigInt(r.rows[0].xid) };
+  const list = marksOf.get(db) ?? [];
+  list.push(mark);
+  if (list.length > MAX_MARKS) list.splice(0, list.length - MAX_MARKS);
+  marksOf.set(db, list);
+  return mark;
+}
+
+/**
+ * The highest seq a pull whose oldest running transaction is `xmin` may hand out as its cursor (never below `since`).
+ * Marks older than the one used are dropped from `marks`: a later pull never needs them.
+ */
+export function safeSeq(marks: SeqMark[], xmin: bigint, since: number): number {
+  let best = since, at = -1;
+  marks.forEach((m, i) => { if (m.xid <= xmin && m.seq >= best) { best = m.seq; at = i; } });
+  if (at > 0) marks.splice(0, at);
+  return best;
+}
+
 /** Rows changed after `since`, at most `limit` per table; the cursor never skips a row of a table that hit its limit. */
 export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?: number | null }, since: number, limit = 2000) {
+  await markSeq(db); // before the snapshot below
+  // One snapshot for every table, so the cursor is judged against exactly what this pull read.
+  return db.transaction((tx) => pullIn(db, tx, who, since, limit), { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+async function pullIn(db: Db, tx: Db, who: PermissionHolder & { priceHistoryLimit?: number | null }, since: number, limit: number) {
+  const snap = (await tx.execute(sql`select pg_snapshot_xmin(pg_current_snapshot())::text as xmin`)) as unknown as { rows: { xmin: string }[] };
+  const safe = safeSeq(marksOf.get(db) ?? [], BigInt(snap.rows[0].xmin), since);
   const raw: Record<string, Row[]> = {};
   let cursor = Infinity, more = false;
   for (const t of PULL) {
-    const rows: Row[] = await db.select().from(t.table).where(gt(t.table.serverSeq, since)).orderBy(t.table.serverSeq).limit(limit + 1);
+    const rows: Row[] = await tx.select().from(t.table).where(gt(t.table.serverSeq, since)).orderBy(t.table.serverSeq).limit(limit + 1);
     if (rows.length > limit) { more = true; rows.length = limit; cursor = Math.min(cursor, Number(rows[limit - 1].serverSeq)); }
     raw[t.name] = rows;
   }
-  if (!more) cursor = Math.max(since, await currentSeq(db));
+  // A transaction still open holds a number below the next page: stop here, the next event or pull carries on.
+  if (more && safe < cursor) { cursor = safe; more = false; }
+  if (!more) cursor = Math.min(cursor, safe);
   const out: Record<string, Row[]> = {};
   // Filtered after the cursor is fixed, so who pulls never changes where the next pull starts.
   const scope = pullScope(who);
@@ -80,11 +124,11 @@ export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?:
   }
   // Technicians of a work order live in a link table; send them on the work order row.
   const woIds = out.workOrders.map((w) => w.id as string);
-  const links = woIds.length ? await db.select().from(workOrderTechnicians).where(inArray(workOrderTechnicians.workOrderId, woIds)) : [];
+  const links = woIds.length ? await tx.select().from(workOrderTechnicians).where(inArray(workOrderTechnicians.workOrderId, woIds)) : [];
   out.workOrders = out.workOrders.map((w) => ({ ...w, technicianIds: links.filter((l) => l.workOrderId === w.id).map((l) => l.technicianId) }));
-  out.paymentMethods = await db.select().from(paymentMethods).orderBy(paymentMethods.sort); // tiny, always whole
-  out.plateTypes = await db.select().from(plateTypes).orderBy(plateTypes.sort);
-  const [id] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, "system.dbId"));
+  out.paymentMethods = await tx.select().from(paymentMethods).orderBy(paymentMethods.sort); // tiny, always whole
+  out.plateTypes = await tx.select().from(plateTypes).orderBy(plateTypes.sort);
+  const [id] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, "system.dbId"));
   return { dbId: id?.value as string | undefined, cursor, more, scope, rows: out };
 }
 
@@ -124,7 +168,7 @@ function announce(db: Db) {
   if (!streams.size || pending) return;
   pending = setTimeout(async () => {
     pending = null;
-    const seq = await currentSeq(db).catch(() => null);
+    const seq = await markSeq(db).then((m) => m.seq, () => null);
     if (seq !== null) for (const s of streams.keys()) s.write(`event: seq\ndata: ${seq}\n\n`);
   }, 250);
 }

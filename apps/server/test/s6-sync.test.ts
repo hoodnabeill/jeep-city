@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { egp, qty, uuidv7 } from "@jc/core";
 import { auditLog, docLines, statements, stockMovements } from "../src/db/schema";
 import { level } from "../src/modules/stock";
+import { currentSeq, safeSeq, type SeqMark } from "../src/modules/sync";
 import { makeItem, makeWorkOrder, setup, stockIn } from "./helpers";
 
 let t: Awaited<ReturnType<typeof setup>>;
@@ -136,5 +137,29 @@ describe("nothing else changed", () => {
   it("a statement still exists only once after the sale repeats", async () => {
     const n = (await t.db.select({ n: sql<number>`count(*)::int` }).from(statements).where(eq(statements.kind, "direct_sale")))[0].n;
     expect(n).toBe(1);
+  });
+});
+
+describe("commit-safe pull cursor (C1; the real two-connection case is sync-cursor-pg.test.ts)", () => {
+  it("takes the newest mark whose transactions have all ended, never below since, and forgets older marks", () => {
+    const marks: SeqMark[] = [{ seq: 10, xid: 100n }, { seq: 20, xid: 105n }, { seq: 30, xid: 120n }];
+    expect(safeSeq([...marks], 99n, 5)).toBe(5); // a transaction older than every mark is still open
+    expect(safeSeq([...marks], 104n, 5)).toBe(10);
+    expect(safeSeq([...marks], 119n, 25)).toBe(25); // never backwards
+    const kept = [...marks];
+    expect(safeSeq(kept, 200n, 0)).toBe(30);
+    expect(kept).toEqual([{ seq: 30, xid: 120n }]);
+  });
+
+  it("every synced table takes its number after its transaction has an id (migration 0026)", async () => {
+    const r = await t.db.execute(sql`select count(*)::int as n from information_schema.columns where table_schema = 'public' and column_name = 'server_seq' and column_default <> 'next_server_seq()'`);
+    expect((r as unknown as { rows: { n: number }[] }).rows[0].n).toBe(0);
+  });
+
+  it("with nothing open a pull still reaches the latest change", async () => {
+    await makeWorkOrder(t.db, t.engineerId);
+    const r = (await t.app.inject({ method: "GET", url: "/sync/pull?since=0", headers: t.as(t.adminToken) })).json();
+    expect(r.cursor).toBe(await currentSeq(t.db));
+    expect(r.more).toBe(false);
   });
 });

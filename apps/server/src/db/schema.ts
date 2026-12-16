@@ -19,7 +19,7 @@ const base = () => ({
   updatedAt: ts("updated_at").notNull().defaultNow(),
   createdBy: uuid("created_by"),
   deviceId: text("device_id"),
-  serverSeq: bigint("server_seq", { mode: "number" }).notNull().default(sql`nextval('change_seq')`),
+  serverSeq: bigint("server_seq", { mode: "number" }).notNull().default(sql`next_server_seq()`),
 });
 const archived = () => ({ archivedAt: ts("archived_at") });
 
@@ -89,7 +89,7 @@ export const settings = pgTable("settings", {
   value: jsonb("value").notNull(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
   updatedBy: uuid("updated_by"),
-  serverSeq: bigint("server_seq", { mode: "number" }).notNull().default(sql`nextval('change_seq')`),
+  serverSeq: bigint("server_seq", { mode: "number" }).notNull().default(sql`next_server_seq()`),
 });
 
 export const technicians = pgTable("technicians", {
@@ -205,7 +205,7 @@ export const stockLevels = pgTable("stock_levels", {
   warehouseId: uuid("warehouse_id").notNull().references(() => warehouses.id),
   qtyMilli: bigint("qty_milli", { mode: "number" }).notNull().default(0),
   avgCostPt: money("avg_cost_pt").notNull().default(0),
-  serverSeq: bigint("server_seq", { mode: "number" }).notNull().default(sql`nextval('change_seq')`),
+  serverSeq: bigint("server_seq", { mode: "number" }).notNull().default(sql`next_server_seq()`),
 }, (t) => [primaryKey({ columns: [t.variantId, t.warehouseId] })]);
 
 export const stockMovements = pgTable("stock_movements", {

@@ -183,6 +183,13 @@
       "when": 1797360839706,
       "tag": "0025_check_status_note",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797447239706,
+      "tag": "0026_commit_safe_seq",
+      "breakpoints": true
     }
   ]
 }
