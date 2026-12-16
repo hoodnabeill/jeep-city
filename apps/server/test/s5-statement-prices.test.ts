@@ -59,7 +59,7 @@ describe("statement amounts without bill price", () => {
     const none = await userWith(t, []);
     expect((await call("GET", "/statements?limit=50", none.token)).statusCode).toBe(403);
     expect((await call("GET", `/statements/${stId}`, none.token)).statusCode).toBe(403);
-    for (const p of ["workOrder.edit", "customer.manage", "statement.create", "report.view"]) {
+    for (const p of ["workOrder.edit", "customer.manage", "statement.create", "report.view", "statement.editSaved", "statement.cancel", "salesReturn.manage"]) {
       const u = await userWith(t, [p]);
       expect((await call("GET", "/statements?limit=50", u.token)).statusCode, p).toBe(200);
       expect((await call("GET", `/statements/${stId}`, u.token)).statusCode, p).toBe(200);

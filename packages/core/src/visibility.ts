@@ -38,10 +38,11 @@ export function pullScope(who: PermissionHolder | undefined | null): string[] {
 
 /**
  * Who may list and open saved bills (GET /statements, /statements/:id): the screens that link to them. The job and the
- * customers screen show a car's bill, billing and direct sale make one, and the reports list them. The device copy (BILLS
- * above) stays with the job and the customers screen only: a smaller copy than the screens is not a leak.
+ * customers screen show a car's bill, billing and direct sale make one, the reports list them, and whoever may edit,
+ * cancel or return against a saved bill must open it first. The device copy (BILLS above) stays with the job and the
+ * customers screen only: a smaller copy than the screens is not a leak.
  */
-export const BILL_READERS: readonly Action[] = ["workOrder.edit", "customer.manage", "statement.create", "report.view"];
+export const BILL_READERS: readonly Action[] = ["workOrder.edit", "customer.manage", "statement.create", "report.view", "statement.editSaved", "statement.cancel", "salesReturn.manage"];
 export const seesBills = (who: PermissionHolder | undefined | null) => BILL_READERS.some((a) => can(who, a));
 
 /** The user-row fields every user's device keeps (what GET /users gives a non-manager, plus what the copy needs to merge). */
