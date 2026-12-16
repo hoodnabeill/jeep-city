@@ -8,7 +8,7 @@ import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { and, asc, eq, ne, notInArray } from "drizzle-orm";
 import { can, seesBillPrice, uuidv7 } from "@jc/core";
 import { z } from "zod";
-import { actorOf, requirePerm } from "../auth/auth";
+import { actorOf, requireAnyPerm, requirePerm } from "../auth/auth";
 import { audit } from "../audit";
 import { ptIn } from "../http";
 import type { Db } from "../db/client";
@@ -43,7 +43,8 @@ export async function requireReport(db: Db, wo: { id: string; type: string | nul
 }
 
 export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
-  app.get("/work-orders/:id/condition", { preHandler: auth }, async (req) => {
+  // Reading: the job's users (workOrder.edit, as the job's photos and signature) and whoever writes the report.
+  app.get("/work-orders/:id/condition", { preHandler: [auth, requireAnyPerm(["workOrder.edit", "conditionReport.manage"])] }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { report } = await load(db, id);
     const [by] = report?.createdBy ? await db.select({ name: users.displayName }).from(users).where(eq(users.id, report.createdBy)) : [];
@@ -60,7 +61,7 @@ export function conditionRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
     return { saved: false, updatedAt: null, summary: null, by: null, items: list.map((x) => ({ ...x, custom: false, status: "unchecked", note: null, recommendedText: null, recommendedPricePt: null, photoId: null })) };
   });
 
-  // Writing needs «تقارير الحالة» (conditionReport.manage); reading stays with the job (the work-order screen shows it).
+  // Writing needs «تقارير الحالة» (conditionReport.manage).
   app.put("/work-orders/:id/condition", { preHandler: [auth, requirePerm("conditionReport.manage")] }, async (req) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { items, summary } = z.object({ items: z.array(Item).min(1).max(200), summary: z.string().trim().max(4000).nullable().optional() }).parse(req.body);

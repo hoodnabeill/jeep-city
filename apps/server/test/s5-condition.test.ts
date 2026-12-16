@@ -23,6 +23,10 @@ describe("condition report permission", () => {
     const read = await call("GET", `/work-orders/${wo.id}/condition`, noSwitch.token);
     expect(read.statusCode).toBe(200);
     expect(read.json().summary).toBe("تشخيص");
+    // a user with no job switches cannot read the engineer's findings either
+    expect((await call("GET", `/work-orders/${wo.id}/condition`, none.token)).statusCode).toBe(403);
+    const writerOnly = await userWith(t, ["conditionReport.manage"]);
+    expect((await call("GET", `/work-orders/${wo.id}/condition`, writerOnly.token)).statusCode).toBe(200);
   });
 
   it("a delivered or closed job's report cannot be changed", async () => {
