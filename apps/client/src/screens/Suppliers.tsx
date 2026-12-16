@@ -1,15 +1,15 @@
 import { useEffect, useId, useState } from "react";
 import { Banknote, FilePlus2, History, Pencil, Plus, RotateCcw, Search, Trash2, Truck, UserPlus, X } from "lucide-react";
-import { Badge, Button, Dialog, EmptyState, Field, GradeBadge, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, When } from "@jc/ui";
+import { Badge, Button, Dialog, EmptyState, Field, GradeBadge, GRADE_LABEL, IconButton, Input, Money, Panel, Segmented, Select, Switch, useFmt, When } from "@jc/ui";
 import { uuidv7, toPt, toMilli, cairoDay, ptFieldError, qtyFieldError } from "@jc/core";
 import { lineAmount } from "./lines";
 import { PageHead, PageState } from "../shell/Shell";
 import { queryParam, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
-import type { CatalogHit, LedgerRow, PaymentMethod, Supplier, SupplierInvoices } from "../data/types";
+import type { CatalogHit, Grade, LedgerRow, PaymentMethod, Supplier, SupplierInvoices } from "../data/types";
 import { useIsPhone, WhatsAppButton } from "./common";
-import { noEnter, useSubmitOnce } from "./Items";
+import { noEnter, TYPE_LABEL, useSubmitOnce } from "./Items";
 
 const NO_SUPPLIER = { name: "", contact: "", phone: "", whatsapp: "", address: "", opening: "", methodId: "", details: "" };
 const STATUS: Record<string, { tone: "ok" | "warn" | "bad"; label: string }> = { paid: { tone: "ok", label: "مدفوعة" }, partial: { tone: "warn", label: "جزء" }, unpaid: { tone: "bad", label: "آجل" } };
@@ -200,9 +200,10 @@ export function Suppliers() {
   );
 }
 
-const NEW_TYPES = { part: "قطع غيار", oil: "زيوت", material: "خامات", paint: "بويات" } as const;
-const GRADES = { original: "أصلي", copy: "تقليد", used: "مستعمل" } as const;
-type NewItem = { name: string; type: keyof typeof NEW_TYPES; unit: string; grade: keyof typeof GRADES; price: string; code: string; qty: string; cost: string };
+// The names are the ones every other screen shows (TYPE_LABEL, GRADE_LABEL), so «كوبي» here is «كوبي» on the item and its label.
+const NEW_TYPES = ["part", "oil", "material", "paint"] as const;
+const GRADES: Grade[] = ["original", "copy", "used"];
+type NewItem = { name: string; type: (typeof NEW_TYPES)[number]; unit: string; grade: Grade; price: string; code: string; qty: string; cost: string };
 type PLine = { key: string; hit: CatalogHit; qty: string; cost: string };
 function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kind: "purchase" | "return"; suppliers: Supplier[]; supplierId?: string; methods: PaymentMethod[]; onClose: () => void }) {
   const f = useFmt();
@@ -295,9 +296,9 @@ function PurchaseDialog({ kind, suppliers, supplierId, methods, onClose }: { kin
             <div className="panel" style={{ padding: 16 }}>
               <div className="form-grid" style={{ ["--cols" as string]: 3 }}>
                 <Field label="الاسم" required><Input value={ni.name} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, name: e.target.value })} /></Field>
-                <Field label="النوع"><Select value={ni.type} onChange={(e) => setNi({ ...ni, type: e.target.value as NewItem["type"], unit: e.target.value === "oil" ? "لتر" : ni.unit })}>{(Object.keys(NEW_TYPES) as NewItem["type"][]).map((t) => <option key={t} value={t}>{NEW_TYPES[t]}</option>)}</Select></Field>
+                <Field label="النوع"><Select value={ni.type} onChange={(e) => setNi({ ...ni, type: e.target.value as NewItem["type"], unit: e.target.value === "oil" ? "لتر" : ni.unit })}>{NEW_TYPES.map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</Select></Field>
                 <Field label="الوحدة"><Input value={ni.unit} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, unit: e.target.value })} /></Field>
-                <Field label="الجودة"><Select value={ni.grade} onChange={(e) => setNi({ ...ni, grade: e.target.value as NewItem["grade"] })}>{(Object.keys(GRADES) as NewItem["grade"][]).map((g) => <option key={g} value={g}>{GRADES[g]}</option>)}</Select></Field>
+                <Field label="الجودة"><Select value={ni.grade} onChange={(e) => setNi({ ...ni, grade: e.target.value as NewItem["grade"] })}>{GRADES.map((g) => <option key={g} value={g}>{GRADE_LABEL[g]}</option>)}</Select></Field>
                 <Field label="سعر البيع" required error={ptFieldError(ni.price)}><Input num type="number" min={0} value={ni.price} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, price: e.target.value })} /></Field>
                 <Field label="الكود" hint="يتعمل لوحده لو سبته فاضي"><Input className="lat" dir="ltr" value={ni.code} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, code: e.target.value })} /></Field>
                 <Field label="الكمية" required error={qtyFieldError(ni.qty)}><Input num type="number" min={0} value={ni.qty} onKeyDown={noEnter} onChange={(e) => setNi({ ...ni, qty: e.target.value })} /></Field>

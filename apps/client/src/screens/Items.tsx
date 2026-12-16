@@ -14,7 +14,8 @@ import { SearchTools } from "./SearchTools";
 import { PhoneFilters, usePhoneSlice } from "./common";
 
 type ItemType = Item["type"];
-const TYPE_LABEL: Record<ItemType, string> = { part: "قطع غيار", oil: "زيوت", material: "خامات", labor: "مصنعيات", paint: "بويات", service: "خدمات" };
+/** One name per item type, in the items list and the supplier invoice's «صنف جديد». */
+export const TYPE_LABEL: Record<ItemType, string> = { part: "قطع غيار", oil: "زيوت", material: "خامات", labor: "مصنعيات", paint: "بويات", service: "خدمات" };
 const MOVE_LABEL: Record<string, string> = {
   opening: "رصيد افتتاحي", purchase_in: "شراء", purchase_return: "مرتجع مشتريات", issue_out: "صرف لأمر شغل", issue_return: "مرتجع من أمر شغل",
   sale_out: "بيع مباشر", sales_return: "مرتجع مبيعات", adjustment: "تسوية", count: "جرد", statement_edit: "تعديل بيان", statement_cancel: "إلغاء بيان",
