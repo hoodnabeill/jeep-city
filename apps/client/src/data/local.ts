@@ -3,7 +3,7 @@
  * Online, screens read the server. Offline, reads come from here, and the counter's writes (receive a car,
  * add or change lines, hand over with a statement) are queued and applied to the local copy at once.
  */
-import { jobWithoutPrices, normalizePlate, offlineLabel, plateKey, PULL_TABLES, searchKey, settleQueue, undoWrite, USER_PUBLIC_FIELDS, uuidv7, westernDigits, makeRanker, type Undo } from "@jc/core";
+import { jobWithoutPrices, lineCategory, normalizePlate, offlineLabel, plateKey, PULL_TABLES, searchKey, settleQueue, undoWrite, USER_PUBLIC_FIELDS, uuidv7, westernDigits, makeRanker, type Undo } from "@jc/core";
 import { kvClear, kvGet, kvSet } from "./store";
 import type { CatalogHit, History, Line, LookupHit, WorkOrder, WorkOrderRow } from "./types";
 
@@ -303,6 +303,7 @@ function catalog(q: string, kind?: string | null): CatalogHit[] {
   return T("itemVariants").filter((v) => live(v) && v.active && items.has(v.itemId)).map((v) => ({ v, i: items.get(v.itemId)! }))
     .filter(({ i }) => (kind === "labor" ? i.type === "labor" : kind === "parts" ? i.type !== "labor" : true))
     .filter(({ i, v }) => String(i.nameKey).includes(key) || String(i.code).toLowerCase().includes(text.toLowerCase()) || v.barcode === text || String(i.nameEn ?? "").toLowerCase().includes(text.toLowerCase()))
+    .sort((a, b) => String(a.i.code).localeCompare(String(b.i.code))) // by code, as the server's /catalog (H21)
     .slice(0, 20)
     .map(({ i, v }) => ({
       variantId: v.id, itemId: i.id, code: i.code, name: i.nameAr, nameEn: i.nameEn, type: i.type, isService: !!i.isService, unit: i.unit, location: i.location, grade: v.grade,
@@ -505,7 +506,7 @@ async function writeLocal(method: string, path: string, body: any, userId: strin
     const it = v && T("items").find((x) => x.id === v.itemId);
     if (!v || !it) throw new Error("الصنف غير موجود في النسخة المحلية على هذا الجهاز.");
     if (v.sellPricePt == null) throw new Error("سعر الصنف مش موجود في نسخة الجهاز.");
-    T("docLines").push({ id: body.id, workOrderId: m[1], category: it.isService && it.type === "labor" ? "service" : it.type, itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr, grade: v.grade, unit: it.unit, qtyMilli: body.qtyMilli, unitPricePt: v.sellPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
+    T("docLines").push({ id: body.id, workOrderId: m[1], category: lineCategory(it as { type: string; isService?: boolean }), itemId: it.id, variantId: v.id, code: it.code, name: it.nameAr, grade: v.grade, unit: it.unit, qtyMilli: body.qtyMilli, unitPricePt: v.sellPricePt, technicianId: body.technicianId ?? null, finishedAt: null, createdAt: now });
     created(undo, "docLines", body.id);
     if (it.trackStock) addStock(undo, v.id, -body.qtyMilli);
     await save({ mirror: true });

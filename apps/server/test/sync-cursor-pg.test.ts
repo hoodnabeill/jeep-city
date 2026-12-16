@@ -54,10 +54,25 @@ describe.skipIf(!url)("pull cursor on a real PostgreSQL (C1)", () => {
     expect(second.rows.customers.find((r) => r.id === c.id)?.notes).toBe("اتعدل");
   });
 
+  it("a first download held back by an open transaction says so (the device must not count it as complete)", async () => {
+    // A fresh API process (no marks yet), as after a restart.
+    const second = await openDb({ databaseUrl: url! });
+    try {
+      await held.query("begin");
+      await held.query("insert into customers (id, name, name_key) values ($1, $2, $3)", Object.values(customer("عميل والسيرفر لسه قايم")));
+      await second.db.insert(customers).values(customer("عميل تاني بعد القيام"));
+      const r = await pull(second.db, admin, 0);
+      expect(r).toMatchObject({ cursor: 0, more: false, held: true });
+      await held.query("commit");
+      expect(await pull(second.db, admin, 0)).toMatchObject({ held: false, more: false });
+    } finally { await second.close(); }
+  });
+
   it("with nothing open the cursor reaches the latest change at once", async () => {
     await db.insert(customers).values(customer("عميل أخير"));
     const r = await pull(db, admin, 0);
     expect(r.cursor).toBe(await currentSeq(db));
     expect(r.more).toBe(false);
+    expect(r.held).toBe(false);
   });
 });

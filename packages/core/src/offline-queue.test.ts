@@ -88,3 +88,12 @@ describe("undoing a refused write on the device copy (C4)", () => {
     expect(m.settings).toEqual([]);
   });
 });
+
+describe("a catalog line's category, the same offline (H21)", () => {
+  it("a labor item flagged «خدمة» bills as a service, anything else as its type", async () => {
+    const { lineCategory } = await import("./index");
+    expect(lineCategory({ type: "labor", isService: true })).toBe("service");
+    expect(lineCategory({ type: "labor", isService: false })).toBe("labor");
+    expect(lineCategory({ type: "part" })).toBe("part");
+  });
+});

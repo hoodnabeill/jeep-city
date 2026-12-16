@@ -22,13 +22,14 @@ export function pullNow() {
     try {
       for (let i = 0; i < 50; i++) {
         const since = getCursor();
-        const r = await api<{ dbId?: string; cursor: number; more: boolean; scope?: string[]; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${since}`);
+        const r = await api<{ dbId?: string; cursor: number; more: boolean; held?: boolean; scope?: string[]; rows: Record<string, Record<string, unknown>[]> }>(`/sync/pull?since=${since}`);
         if (await adoptDb(r.dbId)) { invalidateAll(); continue; }
         // This user may keep more than the copy holds (another user synced it): download again from 0.
         if (await setDataScope(r.scope)) { invalidateAll(); continue; }
         // Another tab moved the shared copy on meanwhile: pull again from where it is now.
-        if (!(await mergePull(r.rows, r.cursor, !r.more, since))) continue;
-        if (!r.more) break;
+        // `held`: the server kept rows back (a transaction still open, C1): not complete yet; catchUp pulls again shortly.
+        if (!(await mergePull(r.rows, r.cursor, !r.more && !r.held, since))) continue;
+        if (!r.more || r.held) break;
       }
     } catch { /* offline: try again on the next event or timer */ } finally { pulling = null; }
   })();
@@ -39,15 +40,19 @@ export function pullNow() {
  * Send this user's queued writes, oldest first. Rejections move to the failures list with the server's Arabic message.
  * The server stops at the first «retry»: that one and every change after it (missing or «retry» in the results) stay waiting, in order.
  */
-export function flush(): Promise<void> {
+export const flush = (): Promise<void> => flushRun(false);
+function flushRun(wait: boolean): Promise<void> {
   if (!running) return Promise.resolve();
-  return flushing ??= sendAlone().finally(() => { flushing = null; }); // callers get the run in progress
+  return flushing ??= sendAlone(wait).finally(() => { flushing = null; }); // callers get the run in progress
 }
-/** One tab sends a user's queue at a time (the outbox is shared by the tabs, C3); a tab that finds it taken leaves it to that one. */
-function sendAlone(): Promise<void> {
+/**
+ * One tab sends a user's queue at a time (the outbox is shared by the tabs, C3). A tab that finds it taken leaves it to that
+ * one, unless it must wait (an online-only write goes after the queue: api.ts).
+ */
+function sendAlone(wait: boolean): Promise<void> {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (!locks) return sendBatch();
-  return locks.request(`jc-flush:${userId}`, { ifAvailable: true }, (lock) => (lock ? sendBatch() : undefined));
+  return locks.request(`jc-flush:${userId}`, { ifAvailable: !wait }, (lock) => (lock ? sendBatch() : undefined));
 }
 async function sendBatch() {
   const batch = pending().filter((m) => m.userId === userId).slice(0, 50);
@@ -131,7 +136,7 @@ export async function startSync(id: string, seesBillPrice: boolean, seesAllHisto
   await loadLocal();
   await pulling; // a pull of the previous user must not land after the price cleanup
   await setPriceScope(seesBillPrice, seesAllHistory, seesPhones, seesStock);
-  setFlushHook(flush);
+  setFlushHook(() => flushRun(true));
   offConn = onConn((c) => { if (c === "online") { void flush(); void ensureNumbers(); } });
   offLocal = onLocalChange(() => { if (isOnline()) void flush(); });
   flushTimer = setInterval(() => { void flush(); if (!isOnline()) void pullNow(); }, 15_000);

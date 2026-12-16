@@ -178,5 +178,6 @@ describe("commit-safe pull cursor (C1; the real two-connection case is sync-curs
     const r = (await t.app.inject({ method: "GET", url: "/sync/pull?since=0", headers: t.as(t.adminToken) })).json();
     expect(r.cursor).toBe(await currentSeq(t.db));
     expect(r.more).toBe(false);
+    expect(r.held).toBe(false);
   });
 });

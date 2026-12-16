@@ -104,6 +104,8 @@ async function pullIn(db: Db, tx: Db, who: PermissionHolder & { priceHistoryLimi
   // A transaction still open holds a number below the next page: stop here, the next event or pull carries on.
   if (more && safe < cursor) { cursor = safe; more = false; }
   if (!more) cursor = Math.min(cursor, safe);
+  // Rows past the cursor were left for later (held back): the device's copy is not complete yet, even with nothing more to page.
+  const held = !more && PULL.some((t) => raw[t.name].some((r) => Number(r.serverSeq) > cursor));
   const out: Record<string, Row[]> = {};
   // Filtered after the cursor is fixed, so who pulls never changes where the next pull starts.
   const scope = pullScope(who);
@@ -129,7 +131,7 @@ async function pullIn(db: Db, tx: Db, who: PermissionHolder & { priceHistoryLimi
   out.paymentMethods = await tx.select().from(paymentMethods).orderBy(paymentMethods.sort); // tiny, always whole
   out.plateTypes = await tx.select().from(plateTypes).orderBy(plateTypes.sort);
   const [id] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, "system.dbId"));
-  return { dbId: id?.value as string | undefined, cursor, more, scope, rows: out };
+  return { dbId: id?.value as string | undefined, cursor, more, held, scope, rows: out };
 }
 
 /**

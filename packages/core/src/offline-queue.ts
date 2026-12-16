@@ -41,6 +41,9 @@ export function offlineLabel(method: string, path: string, body?: unknown): stri
   return OFFLINE_WRITES.find(([r]) => r.test(`${method} ${path}`))?.[1];
 }
 
+/** A catalog line's category, the same on the server and on an offline device (H21): a labor item flagged «خدمة» (washing) bills as a service, anything else as its type. */
+export const lineCategory = <T extends string>(it: { type: T; isService?: boolean | null }): T | "service" => (it.isService ? "service" : it.type);
+
 type Queued = { id: string; tries?: number };
 export const SERVER_FAILED_MESSAGE = "الخادم مقدرش يحفظ التغيير ده.";
 

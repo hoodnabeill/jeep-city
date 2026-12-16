@@ -7,7 +7,7 @@
  * when goods arrive, the average resets to the new cost.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { can, deniedMessage, uuidv7, weightedAvg } from "@jc/core";
+import { can, deniedMessage, lineCategory, uuidv7, weightedAvg } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import { docLines, items, itemVariants, stockLevels, stockMovements, warehouses, workOrders } from "../db/schema";
@@ -89,8 +89,7 @@ export async function guardOverIssue(tx: Db, actor: Actor, o: { variantId: strin
   await audit(tx, actor, "stock.over_issue", "variant", o.variantId, { availableMilli: o.availableMilli }, { ...detail, reason: o.reason });
 }
 
-/** A catalog line's category: a labor item flagged «خدمة» (washing) bills as a service, anything else as its type. */
-export const lineCategory = (it: { type: (typeof items.$inferSelect)["type"]; isService: boolean }) => (it.isService ? "service" as const : it.type);
+export { lineCategory }; // one rule with the offline device (@jc/core)
 
 /**
  * Parts issue (إذن صرف): add a line to an open work order and take the stock out now (D-14).
