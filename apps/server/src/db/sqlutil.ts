@@ -28,3 +28,6 @@ const KEY_TO = "ااااهيوي" + "0123456789" + "0123456789";
  */
 export const searchKeySql = (col: AnyColumn | SQLWrapper) =>
   sql`lower(regexp_replace(translate(coalesce(${col}, ''), ${KEY_FROM}, ${KEY_TO}), ${KEY_DROP}, '', 'g'))`;
+
+/** core lineValuePt() in SQL: qty (thousandths) × price (piasters), rounded half-up to the piaster per row (D-07). */
+export const lineValueSql = (qtyMilli: AnyColumn | SQLWrapper, pricePt: AnyColumn | SQLWrapper) => sql`round(${qtyMilli}::numeric * ${pricePt} / 1000)`;

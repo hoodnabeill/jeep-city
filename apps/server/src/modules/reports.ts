@@ -9,7 +9,7 @@ import { z } from "zod";
 import { cairoDay, can, deniedMessage, owedAfterPt, type Action } from "@jc/core";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { cairoDate, rows } from "../db/sqlutil";
+import { cairoDate, lineValueSql, rows } from "../db/sqlutil";
 import { AppError } from "../errors";
 import { payrollSheet } from "./staff";
 import { lowStockWhere } from "./items";
@@ -237,7 +237,7 @@ export const REPORTS: Record<string, ReportDef> = {
   "stock-value": {
     title: "قيمة المخزون", ranged: false, costKeys: ["cost", "value"],
     async run(db) {
-      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, max(sl.avg_cost_pt) as cost, sum(sl.qty_milli * sl.avg_cost_pt / 1000) as value, sum(sl.qty_milli * v.sell_price_pt / 1000) as "sellValue"
+      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, max(sl.avg_cost_pt) as cost, sum(${lineValueSql(sql`sl.qty_milli`, sql`sl.avg_cost_pt`)}) as value, sum(${lineValueSql(sql`sl.qty_milli`, sql`v.sell_price_pt`)}) as "sellValue"
         from stock_levels sl join item_variants v on v.id = sl.variant_id join items i on i.id = v.item_id
         where sl.qty_milli > 0 and i.archived_at is null group by i.id order by value desc`);
       return { rows: rs, totals: sum(rs, ["value", "sellValue"]), columns: [
@@ -260,7 +260,7 @@ export const REPORTS: Record<string, ReportDef> = {
   "slow-movers": {
     title: "الأصناف الراكدة (لم تُصرف 90 يومًا)", ranged: false, costKeys: ["value"],
     async run(db) {
-      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, sum(sl.qty_milli * sl.avg_cost_pt / 1000) as value,
+      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, sum(${lineValueSql(sql`sl.qty_milli`, sql`sl.avg_cost_pt`)}) as value,
           (select max(${day(sql`m.created_at`)})::text from stock_movements m join item_variants v2 on v2.id = m.variant_id where v2.item_id = i.id and m.qty_milli < 0) as "lastOut"
         from stock_levels sl join item_variants v on v.id = sl.variant_id join items i on i.id = v.item_id
         where sl.qty_milli > 0 and i.archived_at is null and not exists (
