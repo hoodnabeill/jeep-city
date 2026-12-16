@@ -2,18 +2,20 @@ import { Bell, Plus, ShoppingCart } from "lucide-react";
 import { Badge, Button, GRADE_LABEL, Money, Panel, useFmt, When } from "@jc/ui";
 import { CarPlate, CarRow, CarTile, StatusBadge, useIsPhone, usePhoneSlice } from "./common";
 import { PageHead, PageState } from "../shell/Shell";
-import { daysIn, go, Link, useCan } from "../lib";
+import { seesBills } from "@jc/core";
+import { daysIn, go, Link, useCan, useSession } from "../lib";
 import { useApi, useLongStayDays } from "../data/hooks";
 import type { Dashboard as Dash, StatementRow, WorkOrderRow } from "../data/types";
 
 export function Dashboard() {
   const seeSales = useCan("report.view");
   const seeDebts = useCan("customer.viewBalance");
+  const seeBills = seesBills(useSession().user); // GET /statements needs one of the bill switches
   const f = useFmt();
   const dash = useApi<Dash>("/dashboard");
   const shop = useApi<WorkOrderRow[]>("/work-orders?status=in_shop");
   const delivered = useApi<WorkOrderRow[]>("/work-orders?status=delivered&limit=4");
-  const recent = useApi<StatementRow[]>("/statements?limit=6");
+  const recent = useApi<StatementRow[]>(seeBills ? "/statements?limit=6" : null);
   const low = useApi<{ item: { id: string; nameAr: string; unit: string }; variant: { id: string; grade: keyof typeof GRADE_LABEL | null; qtyMilli: number; minQtyMilli: number } }[]>("/items/low-stock");
   const d = dash.data;
   const inShop = shop.data ?? [];
@@ -73,7 +75,7 @@ export function Dashboard() {
       </section>
 
       <div className="grid-2">
-        <Panel title="أحدث البيانات" flush actions={<Link to="/statements" className="link dash-more" style={{ fontSize: "var(--fs-sm)" }}>كل البيانات</Link>}>
+        {seeBills && <Panel title="أحدث البيانات" flush actions={<Link to="/statements" className="link dash-more" style={{ fontSize: "var(--fs-sm)" }}>كل البيانات</Link>}>
           <table className="table table--compact dash-stm">
             <thead><tr><th>البيان</th><th>العميل</th><th className="hide-sm">السيارة</th><th className="num">المطلوب</th><th>الحالة</th></tr></thead>
             <tbody>
@@ -89,7 +91,7 @@ export function Dashboard() {
               {recent.data?.length === 0 && <tr><td colSpan={5} className="hint-line" style={{ textAlign: "center" }}>لا توجد بيانات بعد.</td></tr>}
             </tbody>
           </table>
-        </Panel>
+        </Panel>}
 
         <Panel title="تنبيهات" icon={<Bell />} flush>
           <ul className="alerts" style={{ maxHeight: "none" }}>

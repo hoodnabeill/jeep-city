@@ -146,6 +146,13 @@ export function requirePerm(action: Action) {
   };
 }
 
+/** Any one of these switches opens the route (a screen several switches lead to). */
+export function requireAnyPerm(actions: readonly Action[]) {
+  return async (req: FastifyRequest) => {
+    if (!actions.some((a) => can(actorOf(req), a))) throw new AppError(403, "forbidden", "ليس لديك صلاحية لهذا الإجراء. اطلب من الإدارة تفعيلها.");
+  };
+}
+
 const Refresh = z.object({ refreshToken: z.string().min(20).max(200) });
 const Login = z.object({
   username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256), deviceId: z.string().max(64).optional(), deviceKey: z.string().max(128).optional(),

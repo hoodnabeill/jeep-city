@@ -27,8 +27,15 @@ describe("statement amounts without bill price", () => {
     expect(one).toMatchObject({ amountDuePt: null, totals: null, pricesHidden: true });
     expect(one.lines[0].unitPricePt).toBeNull();
     expect(one.payments[0].amountPt).toBeNull();
+    expect(one.payments[0].reference).toBeNull(); // the InstaPay reference goes with the amount
     const hist = (await call("GET", `/vehicles/${wo.vehicleId}/history`, rec.token)).json();
     expect(hist.visits[0].statement).toMatchObject({ amountDuePt: null, pricesHidden: true });
+    // the device copy carries no amount and no reference either
+    const pulled = (await call("GET", "/sync/pull?since=0&limit=5000", rec.token)).json();
+    const pay = (pulled.rows.payments as Record<string, unknown>[]).find((p) => p.statementId === stId)!;
+    expect(pay).toBeTruthy();
+    expect(pay).not.toHaveProperty("amountPt");
+    expect(pay).not.toHaveProperty("reference");
   });
 
   it("an admin-role account with custom switches and no bill price sees no amounts either", async () => {
@@ -48,8 +55,20 @@ describe("statement amounts without bill price", () => {
     expect(page2.statement).toMatchObject({ amountDuePt: egp(500), paidPt: egp(500) });
   });
 
+  it("a user with no switches cannot list or open bills; each switch that shows bills on a screen still can", async () => {
+    const none = await userWith(t, []);
+    expect((await call("GET", "/statements?limit=50", none.token)).statusCode).toBe(403);
+    expect((await call("GET", `/statements/${stId}`, none.token)).statusCode).toBe(403);
+    for (const p of ["workOrder.edit", "customer.manage", "statement.create", "report.view"]) {
+      const u = await userWith(t, [p]);
+      expect((await call("GET", "/statements?limit=50", u.token)).statusCode, p).toBe(200);
+      expect((await call("GET", `/statements/${stId}`, u.token)).statusCode, p).toBe(200);
+    }
+  });
+
   it("the engineer with the default switches still sees today's bill", async () => {
     const one = (await call("GET", `/statements/${stId}`, t.engineerToken)).json();
     expect(one.amountDuePt).toBe(egp(500));
+    expect(one.payments[0].reference).toBe("R1");
   });
 });

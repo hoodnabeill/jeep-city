@@ -108,7 +108,7 @@ export async function setPriceScope(canSee: boolean, allHistory = true, phones =
   if (!stock) mirror.stockLevels = [];
   if (!allHistory || !canSee) {
     for (const s of T("statements")) { delete s.amountDuePt; delete s.totals; delete s.discounts; }
-    for (const p of T("payments")) delete p.amountPt;
+    for (const p of T("payments")) { delete p.amountPt; delete p.reference; }
     for (const l of T("docLines")) if (l.statementId || !canSee) delete l.unitPricePt;
     if (!canSee) for (const w of T("workOrders")) delete w.estimatePt;
     if (!canSee) for (const a of T("estimateApprovals")) { delete a.oldPt; delete a.newPt; }

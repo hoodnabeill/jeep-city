@@ -1,7 +1,7 @@
 import { Banknote, BarChart3, BellRing, CarTaxiFront, Bell, CalendarDays, Landmark, Scale, CarFront, ClipboardCheck, FileText, Fingerprint, HandCoins, History, Handshake, HardHat, LayoutDashboard, Package, QrCode, Receipt, TrendingUp, Truck, UserRoundCog, Users, Wallet, type LucideIcon } from "lucide-react";
-import { can, type Action, type PermissionHolder, type Section } from "@jc/core";
+import { BILL_READERS, can, type Action, type PermissionHolder, type Section } from "@jc/core";
 
-export type NavItem = { to: string; label: string; icon: LucideIcon; perm?: Action; count?: true; /** the phone sub-tab, where width is short */ short?: string };
+export type NavItem = { to: string; label: string; icon: LucideIcon; perm?: Action; /** any one of these switches shows it */ anyOf?: readonly Action[]; count?: true; /** the phone sub-tab, where width is short */ short?: string };
 export type AppSection = { id: Section; label: string; short: string; sub: string; icon: LucideIcon; nav: NavItem[] };
 
 /** The home tiles. A tile (and each page in it) shows only to users with the page's permission. */
@@ -11,7 +11,7 @@ export const SECTIONS: AppSection[] = [
     nav: [
       { to: "/board", label: "لوحة الورشة", short: "اللوحة", icon: LayoutDashboard },
       { to: "/reception", label: "الاستقبال", short: "الاستقبال", icon: CarFront, count: true },
-      { to: "/statements", label: "بيانات العملاء", short: "البيانات", icon: FileText },
+      { to: "/statements", label: "بيانات العملاء", short: "البيانات", icon: FileText, anyOf: BILL_READERS },
       { to: "/customers", label: "العملاء والسيارات", short: "العملاء", icon: Users },
       { to: "/alerts", label: "المذكرات والتنبيهات", short: "التذكيرات", icon: Bell },
     ],
@@ -58,7 +58,7 @@ export const SECTIONS: AppSection[] = [
   },
 ];
 
-export const visibleNav = (s: AppSection, who: PermissionHolder | null | undefined) => s.nav.filter((n) => !n.perm || can(who, n.perm));
+export const visibleNav = (s: AppSection, who: PermissionHolder | null | undefined) => s.nav.filter((n) => (!n.perm || can(who, n.perm)) && (!n.anyOf || n.anyOf.some((a) => can(who, a))));
 export const visibleSections = (who: PermissionHolder | null | undefined) => SECTIONS.filter((s) => visibleNav(s, who).length > 0);
 
 /** The nav entry a path belongs to (detail pages light up their list page). */

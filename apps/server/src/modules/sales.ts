@@ -2,9 +2,9 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, deniedMessage, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
+import { amountInWords, BILL_READERS, cairoDay, can, deniedMessage, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
 import { audit } from "../audit";
-import { actorOf, requirePerm } from "../auth/auth";
+import { actorOf, requireAnyPerm, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import {
   customerLedger, customers, docLines, items, itemVariants, paymentMethods, payments, salesReturnLines, salesReturns,
@@ -21,7 +21,8 @@ import { int, ptIn, qtyIn } from "../http";
 
 
 export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
-  app.get("/statements", { preHandler: auth }, async (req) => {
+  // Bills: only the switches whose screens show them (BILL_READERS); amounts then follow the price switches (prices.ts).
+  app.get("/statements", { preHandler: [auth, requireAnyPerm(BILL_READERS)] }, async (req) => {
     const q = z.object({ q: z.string().max(60).optional(), status: z.enum(["final", "cancelled"]).optional(), kind: z.enum(["statement", "direct_sale", "byte"]).optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), customerId: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(20000).default(200) }).parse(req.query);
     const key = q.q ? searchKey(q.q) : "";
     const rows = await db.select({ s: statements, c: { id: customers.id, name: customers.name }, v: { id: vehicles.id, plateType: vehicles.plateType, plateLetters: vehicles.plateLetters, plateDigits: vehicles.plateDigits }, woNumber: workOrders.number, by: users.displayName })

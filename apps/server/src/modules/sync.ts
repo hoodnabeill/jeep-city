@@ -74,7 +74,7 @@ export async function pull(db: Db, who: PermissionHolder & { priceHistoryLimit?:
   if (!can(who, "item.view")) out.stockLevels = []; // no stock on a device whose user cannot see the stock
   if (priceHistoryLimit(who) !== null || !seesBillPrice(who)) {
     out.statements = out.statements.map((r) => omit(r, "amountDuePt", "totals", "discounts"));
-    out.payments = out.payments.map((r) => omit(r, "amountPt"));
+    out.payments = out.payments.map((r) => omit(r, "amountPt", "reference")); // as GET /statements/:id: no amount, no InstaPay reference
     out.docLines = out.docLines.map((r) => (r.statementId || !seesBillPrice(who) ? omit(r, "unitPricePt") : r));
     if (!seesBillPrice(who)) out.workOrders = out.workOrders.map((r) => omit(r, "estimatePt"));
   }

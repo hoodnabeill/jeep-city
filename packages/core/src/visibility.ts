@@ -3,7 +3,7 @@
  * a table reaches the device only for a user who may open it on the server. One rule for the server (what it sends)
  * and the app (what it wipes when a user with fewer switches logs in, and when to download again).
  */
-import { can, type PermissionHolder } from "./permissions";
+import { can, type Action, type PermissionHolder } from "./permissions";
 
 /** The tables /sync/pull sends, in its order. paymentMethods and plateTypes are always whole and are not listed. */
 export const PULL_TABLES = [
@@ -35,6 +35,14 @@ export function pullScope(who: PermissionHolder | undefined | null): string[] {
   if (can(who, "settings.manage")) out.push("users.full");
   return out;
 }
+
+/**
+ * Who may list and open saved bills (GET /statements, /statements/:id): the screens that link to them. The job and the
+ * customers screen show a car's bill, billing and direct sale make one, and the reports list them. The device copy (BILLS
+ * above) stays with the job and the customers screen only: a smaller copy than the screens is not a leak.
+ */
+export const BILL_READERS: readonly Action[] = ["workOrder.edit", "customer.manage", "statement.create", "report.view"];
+export const seesBills = (who: PermissionHolder | undefined | null) => BILL_READERS.some((a) => can(who, a));
 
 /** The user-row fields every user's device keeps (what GET /users gives a non-manager, plus what the copy needs to merge). */
 export const USER_PUBLIC_FIELDS = ["id", "displayName", "role", "title", "active", "archivedAt", "createdAt", "updatedAt", "serverSeq"] as const;

@@ -11,7 +11,7 @@ import { useSyncState } from "../data/sync";
 import type { Customer, Item, LookupHit, StatementRow, Supplier, WorkOrderRow } from "../data/types";
 import { CarPlate } from "../screens/common";
 import { daysIn, go, Link, readMem, setTheme, setUiScale, theme, THEMES, typingOrDialog, UI_SCALES, uiScale, useHotkey, useCan, useSession, type Recent } from "../lib";
-import { can } from "@jc/core";
+import { can, seesBills } from "@jc/core";
 import { activeNav, isNavRoot, navLabel, sectionOf, visibleNav, visibleSections, type NavItem } from "./sections";
 import { SearchTools } from "../screens/SearchTools";
 import { PingAlert } from "../screens/Pings";
@@ -297,6 +297,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   const [res, setRes] = useState<{ q: string; hits: Hit[] } | null>(null); // the answer, tagged with the query it answers
   const f = useFmt();
   const seeSuppliers = useCan("supplier.manage");
+  const seeBills = seesBills(useSession().user); // GET /statements needs one of the bill switches
   const userId = useSession().user?.id;
   useEffect(() => {
     const d = ref.current!;
@@ -307,7 +308,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
   const actions: Hit[] = [
     { key: "a1", group: "إجراءات", title: "استقبال سيارة وفتح أمر شغل", to: "/intake", lead: <Plus /> },
     { key: "a2", group: "إجراءات", title: "أوامر الشغل في الورشة", to: "/reception", lead: <Wrench /> },
-    { key: "a3", group: "إجراءات", title: "بيانات العملاء", to: "/statements", lead: <Receipt /> },
+    ...(seeBills ? [{ key: "a3", group: "إجراءات", title: "بيانات العملاء", to: "/statements", lead: <Receipt /> }] : []),
   ];
   useEffect(() => {
     const text = q.trim();
@@ -318,7 +319,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
         api<LookupHit[]>(`/lookup?${qs({ q: text })}`).catch(() => []),
         api<{ rows: Customer[] }>(`/customers?${qs({ q: text })}`).then((r) => r.rows).catch(() => [] as Customer[]),
         api<Item[]>(`/items?${qs({ q: text })}`).catch(() => []),
-        api<StatementRow[]>(`/statements?${qs({ q: text, limit: 5 })}`).catch(() => []),
+        seeBills ? api<StatementRow[]>(`/statements?${qs({ q: text, limit: 5 })}`).catch(() => []) : Promise.resolve([] as StatementRow[]),
         api<WorkOrderRow[]>(`/work-orders?${qs({ q: text, limit: 5 })}`).catch(() => []),
         seeSuppliers ? api<Supplier[]>(`/suppliers?${qs({ q: text })}`).catch(() => []) : Promise.resolve([] as Supplier[]),
       ]);
@@ -339,7 +340,7 @@ function CommandPalette({ open, onClose, listening }: { open: boolean; onClose: 
       setSel(0);
     }, 180);
     return () => { alive = false; clearTimeout(t); };
-  }, [q, seeSuppliers]);
+  }, [q, seeSuppliers, seeBills]);
 
   // Empty search: the pages this user opened last, then the quick actions.
   const recent: Hit[] = open ? readMem<Recent[]>(userId, "recent", []).map((r) => ({ key: "r" + r.to, group: "فتحتها مؤخرًا", title: r.title, sub: r.sub, to: r.to, lead: <History /> })) : [];

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { can } from "@jc/core";
-import { actorOf, authenticate, requirePerm } from "./auth/auth";
+import { BILL_READERS, can } from "@jc/core";
+import { actorOf, authenticate, requireAnyPerm, requirePerm } from "./auth/auth";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
 import { reserveBlock } from "./modules/numbering";
@@ -61,7 +61,7 @@ export function routes(app: FastifyInstance, db: Db, cfg: Config) {
     reply.status(201);
     return finalizeStatement(db, actorOf(req), req.body);
   });
-  app.get("/statements/:id", { preHandler: [auth] }, async (req) => getStatement(db, actorOf(req), Id.parse(req.params).id));
+  app.get("/statements/:id", { preHandler: [auth, requireAnyPerm(BILL_READERS)] }, async (req) => getStatement(db, actorOf(req), Id.parse(req.params).id));
   // Saved statements are locked for engineers: the permission check runs before the body is read.
   app.patch("/statements/:id", { preHandler: [auth, requirePerm("statement.editSaved")] }, async (req) => editStatement(db, actorOf(req), Id.parse(req.params).id, req.body));
   app.post("/statements/:id/cancel", { preHandler: [auth, requirePerm("statement.cancel")] }, async (req) => cancelStatement(db, actorOf(req), Id.parse(req.params).id, req.body));
