@@ -5,7 +5,7 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, LIMIT_MSG, savedVatBp, totalsInRange, uuidv7, type Category, type Discount, type Totals, type VatRates } from "@jc/core";
+import { amountInWords, cairoDay, can, CATEGORIES, netByMethod, computeTotals, deniedMessage, LIMIT_MSG, savedVatBp, totalsInRange, uuidv7, type Category, type Discount, type Totals, type VatRates } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import {
@@ -111,8 +111,8 @@ export async function recordPayments(tx: Db, actor: Actor, st: { id: string; cus
 
 /** Net paid per method for a statement (payments minus refunds), only the methods still holding money: the revision record. */
 async function netPayments(tx: Db, statementId: string) {
-  const rows = await tx.select({ methodId: payments.methodId, net: sql<string>`sum(${payments.amountPt})` }).from(payments).where(eq(payments.statementId, statementId)).groupBy(payments.methodId);
-  return rows.map((r) => ({ methodId: r.methodId, amountPt: Number(r.net) })).filter((r) => r.amountPt > 0);
+  const rows = await tx.select({ methodId: payments.methodId, amountPt: payments.amountPt }).from(payments).where(eq(payments.statementId, statementId)).orderBy(payments.createdAt);
+  return netByMethod(rows).map(({ methodId, amountPt }) => ({ methodId, amountPt }));
 }
 
 /** Signed net per method of every payment row on a statement: payments, refunds, and the refunds of its sales returns. */

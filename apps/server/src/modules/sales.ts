@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, BILL_READERS, cairoDay, can, deniedMessage, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
+import { amountInWords, BILL_READERS, cairoDay, can, deniedMessage, netByMethod, paidNetPt, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requireAnyPerm, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -18,6 +18,12 @@ import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statem
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { insertCash } from "./cash";
 import { searchKeySql } from "../db/sqlutil";
+
+/** One statement's paid amount and the methods still holding money (core netByMethod), from per-method nets. */
+function paidOf(pays: { statementId: string | null; methodId: string; net: string }[], methods: { id: string; isCredit: boolean }[], id: string) {
+  const rows = pays.filter((p) => p.statementId === id).map((p) => ({ methodId: p.methodId, amountPt: Number(p.net) }));
+  return { paidPt: paidNetPt(rows, (m) => !!methods.find((x) => x.id === m)?.isCredit), held: netByMethod(rows).map((x) => x.methodId) };
+}
 import { resolveMethod } from "./paymentMethods";
 import { int, ptIn, qtyIn } from "../http";
 
@@ -40,12 +46,11 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const methods = await db.select().from(paymentMethods);
     const hidden = await hiddenStatements(db, actorOf(req), rows.map(({ s }) => s));
     return rows.map(({ s, c, v, woNumber, by }) => {
-      const mine = pays.filter((p) => p.statementId === s.id && Number(p.net) > 0);
-      const paidPt = mine.filter((p) => !methods.find((m) => m.id === p.methodId)?.isCredit).reduce((a, p) => a + Number(p.net), 0);
+      const { paidPt, held } = paidOf(pays, methods, s.id);
       const off = hidden.has(s.id);
       return {
         id: s.id, number: s.number, kind: s.kind, status: s.status, date: s.statementDate, exitAt: s.exitAt, amountDuePt: off ? null : s.amountDuePt, paidPt: off ? null : paidPt,
-        methods: mine.map((p) => p.methodId), customer: s.buyerName ? { ...c, name: s.buyerName } : c, vehicle: v?.id ? v : null, workOrderNumber: woNumber, by, ...(off ? { pricesHidden: true } : {}),
+        methods: held, customer: s.buyerName ? { ...c, name: s.buyerName } : c, vehicle: v?.id ? v : null, workOrderNumber: woNumber, by, ...(off ? { pricesHidden: true } : {}),
       };
     });
   });
@@ -141,7 +146,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const hidden = await hiddenStatements(db, actorOf(req), rows.map(({ s }) => s));
     return rows.map(({ s, c }) => {
       const names = lines.filter((l) => l.statementId === s.id).map((l) => l.name);
-      const paidPt = pays.filter((p) => p.statementId === s.id && Number(p.net) > 0 && !methods.find((m) => m.id === p.methodId)?.isCredit).reduce((a, p) => a + Number(p.net), 0);
+      const { paidPt } = paidOf(pays, methods, s.id);
       const off = hidden.has(s.id);
       return {
         id: s.id, number: s.number, date: s.statementDate, exitAt: s.exitAt, status: s.status, counter: s.customerId === WALK_IN_CUSTOMER_ID,
