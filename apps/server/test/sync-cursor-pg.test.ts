@@ -41,6 +41,69 @@ describe.skipIf(!url)("pull cursor on a real PostgreSQL (C1)", () => {
     expect(got).toContain(quick.id);
   });
 
+  it("a transaction open alone, with nothing committed after it got its id, is not skipped", async () => {
+    // The plainest case (review of C1): no other write moves PostgreSQL's «latest completed» past the open transaction.
+    const since = await currentSeq(db);
+    const slow = customer("عميل لوحده في معاملة مفتوحة");
+    await held.query("begin");
+    await held.query("insert into customers (id, name, name_key) values ($1, $2, $3)", [slow.id, slow.name, slow.nameKey]);
+    const first = await pull(db, admin, since);
+    expect(first.rows.customers.map((c) => c.id)).not.toContain(slow.id);
+    expect(first.cursor).toBe(since);
+    await held.query("commit");
+    const second = await pull(db, admin, first.cursor);
+    expect(second.rows.customers.map((c) => c.id)).toContain(slow.id);
+  });
+
+  it("many writers at once, a device pulling all the time: every row and every last change arrives", async () => {
+    const pool = new pg.Pool({ connectionString: url, max: 12 });
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    try {
+      let cursor = await currentSeq(db);
+      const seen = new Map<string, unknown>();
+      const want = new Map<string, string>();
+      let writing = true;
+      const device = (async () => {
+        while (writing) {
+          const r = await pull(db, admin, cursor);
+          for (const c of r.rows.customers) seen.set(c.id as string, c.notes);
+          cursor = r.cursor;
+          await wait(5);
+        }
+      })();
+      await Promise.all(Array.from({ length: 60 }, async (_, i) => {
+        const c = customer(`عميل زحمة ${i}`);
+        const conn = await pool.connect();
+        try {
+          await wait(Math.random() * 30);
+          await conn.query("begin");
+          await conn.query("insert into customers (id, name, name_key) values ($1, $2, $3)", [c.id, c.name, c.nameKey]);
+          want.set(c.id, "أول");
+          await conn.query("update customers set notes = 'أول' where id = $1", [c.id]);
+          await wait(Math.random() * 60);
+          if (i % 3 === 0) {
+            await conn.query("update customers set notes = 'تاني' where id = $1", [c.id]);
+            want.set(c.id, "تاني");
+          }
+          await conn.query("commit");
+        } finally { conn.release(); }
+      }));
+      writing = false;
+      await device;
+      // Everything has committed: a few more pulls bring the device to the latest change.
+      for (let n = 0; n < 5; n++) {
+        const r = await pull(db, admin, cursor);
+        for (const c of r.rows.customers) seen.set(c.id as string, c.notes);
+        cursor = r.cursor;
+      }
+      expect(cursor).toBe(await currentSeq(db));
+      const missing = [...want.keys()].filter((id) => !seen.has(id));
+      expect(missing).toEqual([]);
+      const stale = [...want].filter(([id, notes]) => seen.get(id) !== notes);
+      expect(stale).toEqual([]);
+    } finally { await pool.end(); }
+  }, 30_000);
+
   it("an update made by a transaction left open is not skipped either", async () => {
     const c = customer("عميل يتعدل ببطء");
     await db.insert(customers).values(c);

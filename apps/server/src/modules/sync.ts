@@ -53,9 +53,13 @@ export async function currentSeq(db: Db): Promise<number> {
 /*
  * Commit-safe cursor (S6, C1). server_seq is taken when a row is written, not when its transaction commits, so a pull can
  * see seq N+1 while a transaction holding N is still open; a cursor past N would skip that row for good. Every seq is
- * taken after its transaction has an id (next_server_seq, migration 0026). A mark is (seq, the next transaction id) read in
- * that order: every transaction holding a seq up to `seq` has an id below `xid`. Once the oldest transaction still running
- * at a pull is at or above a mark's `xid`, all of them have ended, so that pull sees every row up to the mark's `seq`.
+ * taken after its transaction has an id (next_server_seq, migration 0026). A mark is (seq, xid) read in that order, where
+ * `xid` is a NEW transaction id handed out (and committed) after the seq was read: every transaction holding a seq up to
+ * `seq` has an id below `xid`. Once the oldest transaction still running at a pull is at or above a mark's `xid`, all of
+ * them have ended, so that pull sees every row up to the mark's `seq`.
+ * Not pg_snapshot_xmax: that is one past the latest COMPLETED id, so a transaction still open can hold exactly that id
+ * and be in neither the snapshot's xmin nor its running list. Taking a fresh id and committing it moves «latest
+ * completed» past every older id, so each one still open shows in later snapshots (review of C1).
  */
 export type SeqMark = { seq: number; xid: bigint };
 const MAX_MARKS = 512;
@@ -64,7 +68,8 @@ const marksOf = new WeakMap<object, SeqMark[]>();
 /** Remember where the sequence is now (each pull and each «something changed» event takes one). */
 export async function markSeq(db: Db): Promise<SeqMark> {
   const seq = await currentSeq(db);
-  const r = (await db.execute(sql`select pg_snapshot_xmax(pg_current_snapshot())::text as xid`)) as unknown as { rows: { xid: string }[] };
+  // Its own statement, after the seq read and outside any transaction, so it commits before this mark is ever used.
+  const r = (await db.execute(sql`select pg_current_xact_id()::text as xid`)) as unknown as { rows: { xid: string }[] };
   const mark = { seq, xid: BigInt(r.rows[0].xid) };
   const list = marksOf.get(db) ?? [];
   list.push(mark);
