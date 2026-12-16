@@ -199,7 +199,7 @@ function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
   const [openSec, setOpenSec] = useState<string[]>([]); // a phone shows the figures on top; each section opens on a tap
   const profit = v(NET);
   const base = daily ? v("المبيعات من غير ضريبة") : v("صافي الإيرادات");
-  const kpis: { label: string; pt: number; note: ReactNode; tone?: "ok" | "bad" }[] = daily
+  const all: { label: string; pt: number; note: ReactNode; tone?: "ok" | "bad" }[] = daily
     ? [
       { label: "المبيعات", pt: v("البيانات والبيع المباشر"), note: <>{f.n(Number(r.rows.find((x) => x.item === "البيانات والبيع المباشر")?.count ?? 0))} بيان · خصومات <Money pt={v("الخصومات")} cur={false} /></> },
       { label: "اتحصّل فعلًا", pt: v("إجمالي اللي اتحصّل فعلًا"), note: `${pct(v("إجمالي اللي اتحصّل فعلًا"), v("البيانات والبيع المباشر"))} من المبيعات` },
@@ -212,6 +212,8 @@ function StatementView({ r, daily }: { r: ReportData; daily: boolean }) {
       { label: "إجمالي المصروفات", pt: -v("إجمالي المصروفات"), note: `${pct(-v("إجمالي المصروفات"), base)} من الإيرادات` },
       { label: NET, pt: profit, note: `هامش ${pct(profit, base)}`, tone: profit < 0 ? "bad" : profit > 0 ? "ok" : undefined },
     ];
+  // Without «يشوف سعر التكلفة والربح» the server sends no profit rows: no «صافي الربح 0.00» in their place.
+  const kpis = r.rows.some((x) => x.item === NET) ? all : all.filter((k) => k.label !== NET);
   return (
     <>
       <div className="strip">
