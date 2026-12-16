@@ -11,6 +11,13 @@ import { AppError, notFound } from "../errors";
 import { bpIn, Id } from "../http";
 
 
+/** An audit row's before/after without cost fields; `money`: without any amount either (a purchase row). */
+function withoutCost(v: unknown, money: boolean): unknown {
+  if (Array.isArray(v)) return v.map((x) => withoutCost(x, money));
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !/cost/i.test(k) && !(money && /(Pt|price)$/i.test(k))).map(([k, x]) => [k, withoutCost(x, money)]));
+}
+
 export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {
   const admin = [auth, requirePerm("settings.manage")];
 
@@ -180,8 +187,15 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       q.from ? gte(auditLog.at, new Date(`${q.from}T00:00:00+02:00`)) : undefined, q.to ? lte(auditLog.at, new Date(`${q.to}T23:59:59.999+02:00`)) : undefined,
       q.userId ? eq(auditLog.userId, q.userId) : undefined, q.kind ? kind[q.kind] : undefined, q.before ? lt(auditLog.at, new Date(q.before)) : undefined,
     );
-    return db.select({ id: auditLog.id, at: auditLog.at, action: auditLog.action, entity: auditLog.entity, entityId: auditLog.entityId, before: auditLog.before, after: auditLog.after, user: users.displayName })
+    const rows = await db.select({ id: auditLog.id, at: auditLog.at, action: auditLog.action, entity: auditLog.entity, entityId: auditLog.entityId, before: auditLog.before, after: auditLog.after, user: users.displayName })
       .from(auditLog).leftJoin(users, eq(users.id, auditLog.userId)).where(where).orderBy(desc(auditLog.at)).limit(q.limit);
+    if (can(actorOf(req), "cost.view")) return rows;
+    // Without «يشوف سعر التكلفة والربح» the rows stay but the cost in them goes: every cost field (an item's opening cost),
+    // and every amount on a purchase row (a purchase's total is what the parts cost).
+    return rows.map((r) => {
+      const purchase = r.entity === "purchase" || /purchase/i.test(r.action);
+      return { ...r, before: withoutCost(r.before, purchase), after: withoutCost(r.after, purchase) };
+    });
   });
 
   app.get("/server-time", { preHandler: auth }, async () => ({ now: new Date().toISOString(), seq: Number((await db.execute(sql`select last_value from change_seq`) as unknown as { rows: { last_value: string }[] }).rows[0].last_value) }));
