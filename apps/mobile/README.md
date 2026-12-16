@@ -4,8 +4,12 @@ The same React client as the web app, in native Android and iOS shells (`android
 (bottom navigation, safe areas) comes from the client's CSS. Phones sync whenever they reach the server, on the
 shop Wi-Fi (LAN address) or anywhere through the Cloudflare Tunnel (D-88).
 
-- **Android:** GitHub Actions → workflow **Apps** → job `android` → artifact `android-apk`. Install the APK on any
-  phone (allow "install unknown apps"). A Play Store release needs a signing key (to add later as repository secrets).
+- **Android:** GitHub Actions → workflow **Apps** → job `android` → artifact `android-apk`: a release APK signed with the
+  shop keystore (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, optional
+  `ANDROID_KEY_PASSWORD`). Without them a test build is signed with a throwaway debug key and a release tag fails. Keep
+  the keystore and passwords in a password manager: losing them means every phone must reinstall (D-99). Screen updates
+  (web.zip) are signed with `WEB_UPDATE_SIGNING_KEY`; the public half lives in `apps/client/src/web-update-key.txt`
+  (`node apps/mobile/scripts/web-bundle.mjs public-key <pem>` prints it).
 - **iOS:** the `ios` job builds for the simulator to prove it compiles. Installing on iPhones needs an
   **Apple Developer account** ($99/year): then add the signing certificate and profile as repository secrets and the
   job can produce an `.ipa` for TestFlight.
