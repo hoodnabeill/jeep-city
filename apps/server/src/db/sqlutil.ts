@@ -14,3 +14,17 @@ export const cairoDate = (col: AnyColumn | SQLWrapper) => sql`(${col} at time zo
 
 /** True when the column's shop day is from..to (YYYY-MM-DD, both included). The dates go as parameters. */
 export const cairoBetween = (col: AnyColumn | SQLWrapper, from: string, to: string) => sql`${cairoDate(col)} between ${from}::date and ${to}::date`;
+
+// What core searchKey() drops once the digits are Western (the tashkeel range holds ٠-٩): tashkeel and tatweel,
+// every space JavaScript's \s knows, and - _ . / (hyphen last).
+const KEY_DROP = "[\u064B-\u0670\u0640\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff_./-]";
+// What it maps first: one form per letter, Arabic-Indic and Persian digits to 0-9.
+const KEY_FROM = "أإآٱةىؤئ" + "٠١٢٣٤٥٦٧٨٩" + "۰۱۲۳۴۵۶۷۸۹";
+const KEY_TO = "ااااهيوي" + "0123456789" + "0123456789";
+
+/**
+ * core searchKey() in SQL, for typed text with no stored key column (a direct sale's buyer name). Keep it in step with
+ * packages/core/src/normalize.ts: test/buyer-search.test.ts compares the two on every kind of text.
+ */
+export const searchKeySql = (col: AnyColumn | SQLWrapper) =>
+  sql`lower(regexp_replace(translate(coalesce(${col}, ''), ${KEY_FROM}, ${KEY_TO}), ${KEY_DROP}, '', 'g'))`;

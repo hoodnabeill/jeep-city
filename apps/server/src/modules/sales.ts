@@ -17,6 +17,7 @@ import { once } from "./repeat";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { insertCash } from "./cash";
+import { searchKeySql } from "../db/sqlutil";
 import { resolveMethod } from "./paymentMethods";
 import { int, ptIn, qtyIn } from "../http";
 
@@ -122,10 +123,6 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     return res;
   });
 
-  /** searchKey() in SQL, for the typed buyer name (no key column): drop marks, tatweel, spaces and dots; one form per letter. */
-  const keyOf = (col: typeof statements.buyerName) =>
-    sql`lower(translate(regexp_replace(coalesce(${col}, ''), ${"[ً-ٰـ \t._/-]"}, '', 'g'), 'أإآٱةىؤئ', 'ااااهيوي'))`;
-
   /** «سجل البيع المباشر»: direct sales newest first, with the buyer (typed or registered), items and amounts; old-price rules apply. */
   app.get("/direct-sales", { preHandler: [auth, requirePerm("statement.create")] }, async (req) => {
     const q = z.object({ q: z.string().max(60).optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
@@ -135,7 +132,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const rows = await db.select({ s: statements, c: { name: customers.name, mobile: customers.mobile } }).from(statements).innerJoin(customers, eq(customers.id, statements.customerId))
       .where(and(
         eq(statements.kind, "direct_sale"), q.from ? gte(statements.statementDate, q.from) : undefined, q.to ? lte(statements.statementDate, q.to) : undefined,
-        key ? or(sql`${statements.number}::text like ${like}`, sql`${keyOf(statements.buyerName)} like ${like}`, phones ? ilike(statements.buyerMobile, like) : undefined, ilike(customers.nameKey, like), phones ? ilike(customers.mobile, like) : undefined) : undefined,
+        key ? or(sql`${statements.number}::text like ${like}`, sql`${searchKeySql(statements.buyerName)} like ${like}`, phones ? ilike(statements.buyerMobile, like) : undefined, ilike(customers.nameKey, like), phones ? ilike(customers.mobile, like) : undefined) : undefined,
       )).orderBy(desc(statements.statementDate), desc(statements.createdAt)).limit(q.limit);
     const ids = rows.map((r) => r.s.id);
     const lines = ids.length ? await db.select({ statementId: docLines.statementId, name: docLines.name }).from(docLines).where(and(inArray(docLines.statementId, ids), isNull(docLines.archivedAt))).orderBy(docLines.createdAt) : [];
@@ -165,7 +162,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         eq(statements.kind, "direct_sale"), eq(statements.customerId, WALK_IN_CUSTOMER_ID), isNotNull(statements.buyerName),
         // The default name with no mobile says nothing about who it was.
         sql`not (${statements.buyerName} = ${COUNTER_NAME} and ${statements.buyerMobile} is null)`,
-        key ? or(sql`${keyOf(statements.buyerName)} like ${`%${key}%`}`, digits ? ilike(statements.buyerMobile, `%${digits}%`) : undefined) : undefined,
+        key ? or(sql`${searchKeySql(statements.buyerName)} like ${`%${key}%`}`, digits ? ilike(statements.buyerMobile, `%${digits}%`) : undefined) : undefined,
       )).groupBy(statements.buyerName, statements.buyerMobile).orderBy(sql`${last} desc`).limit(8);
     return rows;
   });
