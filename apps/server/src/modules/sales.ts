@@ -17,6 +17,7 @@ import { once } from "./repeat";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { insertCash } from "./cash";
+import { resolveMethod } from "./paymentMethods";
 import { int, ptIn, qtyIn } from "../http";
 
 
@@ -192,8 +193,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       if (st.status === "cancelled") throw new AppError(409, "cancelled", "البيان ملغي. لا يمكن عمل مرتجع منه.");
       // The return's value is an amount of the statement: a user who may not see its prices cannot make one.
       if (await statementHidden(tx, actor, st.id)) throw new AppError(403, "prices_hidden", "الأسعار القديمة مخفية لحسابك. المرتجع من البيان ده يعمله حد يشوف أسعاره.");
-      const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, r.refundMethodId));
-      if (!m || !m.active) throw new AppError(422, "bad_method", "اختر طريقة رد المبلغ.");
+      const m = await resolveMethod(tx, r.refundMethodId, { credit: true, badMessage: "اختر طريقة رد المبلغ." });
       // The hidden «عميل كاونتر» has no account to hold a credit: a counter buyer gets the money back.
       if (m.isCredit && st.customerId === WALK_IN_CUSTOMER_ID) throw new AppError(422, "counter_credit", "عميل الكاونتر بياخد فلوسه. اختار طريقة رد غير الآجل.");
       const totals = (st.totals ?? {}) as Partial<Totals>;

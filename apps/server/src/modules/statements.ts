@@ -19,8 +19,9 @@ import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "
 import { repeatOf } from "./repeat";
 import { bpIn, int, ptIn, qtyIn } from "../http";
 import { requireReport } from "./condition";
-import { askPaymentConfirm, checkReceiver, confirmationsFor, stopPaymentConfirms } from "./confirm";
+import { askPaymentConfirm, confirmationsFor, stopPaymentConfirms } from "./confirm";
 import { insertCash } from "./cash";
+import { checkMethod } from "./paymentMethods";
 
 const DiscountIn = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("amount"), valuePt: ptIn.nonnegative() }),
@@ -87,11 +88,7 @@ const CATEGORY_LABEL: Partial<Record<Category, string>> = { labor: "المصنع
 export async function validatePayments(tx: Db, list: z.infer<typeof PaymentIn>[], duePt: number) {
   const methods = await tx.select().from(paymentMethods);
   for (const p of list) {
-    const m = methods.find((x) => x.id === p.methodId);
-    if (!m || !m.active) throw new AppError(422, "bad_method", "طريقة الدفع غير موجودة أو غير مفعّلة.");
-    if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
-    if (p.receiverId && (m.isCash || m.isCredit)) throw new AppError(422, "bad_receiver", "المستلم بيتحدد لدفعة إنستاباي أو تحويل بس.");
-    if (p.receiverId) await checkReceiver(tx, p.receiverId);
+    await checkMethod(tx, methods.find((x) => x.id === p.methodId), { credit: true, reference: p.reference, receiverId: p.receiverId, badMessage: "طريقة الدفع غير موجودة أو غير مفعّلة." });
   }
   const sum = list.reduce((a, p) => a + p.amountPt, 0);
   if (sum !== duePt) throw new AppError(422, "payments_mismatch", `مجموع الدفعات (${ptText(sum)}) لا يساوي المطلوب (${ptText(duePt)}).`, { sumPt: sum, duePt });

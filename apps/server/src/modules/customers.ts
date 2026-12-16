@@ -6,9 +6,10 @@ import { can, deniedMessage, seesPhones, egyptMobile, normalizePlate, parsePlate
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { askPaymentConfirm, checkReceiver } from "./confirm";
+import { askPaymentConfirm } from "./confirm";
+import { resolveMethod } from "./paymentMethods";
 import {
-  customerLedger, customers, docLines, odometerReadings, paymentMethods, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
+  customerLedger, customers, docLines, odometerReadings, payments, plateTypes, reminders, salesReturns, settings, statements, users, vehicles, workOrders,
 } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { customerBalancePt } from "./ledger";
@@ -328,11 +329,7 @@ export function customerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHoo
     const p = z.object({ id: z.uuid().optional(), methodId: z.string(), amountPt: ptIn.positive(), reference: z.string().trim().max(64).optional(), receiverId: z.uuid().optional() }).parse(req.body);
     const actor = actorOf(req);
     const r = await once(db, actor, payments, p.id, async (tx) => {
-      const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, p.methodId));
-      if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية (كاش، فيزا، تحويل).");
-      if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
-      if (p.receiverId && m.isCash) throw new AppError(422, "bad_receiver", "المستلم بيتحدد لدفعة إنستاباي أو تحويل بس.");
-      if (p.receiverId) await checkReceiver(tx, p.receiverId);
+      const m = await resolveMethod(tx, p.methodId, { reference: p.reference, receiverId: p.receiverId, badMessage: "اختر طريقة دفع فعلية (كاش، فيزا، تحويل)." });
       // Lock the customer row so two collectors at once cannot both pass the balance check.
       await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, id)).for("update");
       const balance = await customerBalancePt(tx, id);

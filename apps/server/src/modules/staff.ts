@@ -10,13 +10,14 @@ import { cairoDay, salaryLine, suggestedAdvance, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { employees, paymentMethods, salaryPayments, staffEntries, users } from "../db/schema";
+import { employees, salaryPayments, staffEntries, users } from "../db/schema";
 import { rows, cairoBetween, type Row } from "../db/sqlutil";
 import { AppError, notFound, ptText } from "../errors";
 import { Id, int, ptIn } from "../http";
 import { findEmployee, oneOf, owed } from "./employees";
 import { once } from "./repeat";
 import { insertCash } from "./cash";
+import { resolveMethod } from "./paymentMethods";
 
 /** A salary payment of month m that nobody cancelled (p is its alias). */
 const PAID = (m: string) => sql`p.month = ${m} and p.reversal_of is null and not exists (select 1 from salary_payments r where r.reversal_of = p.id)`;
@@ -128,10 +129,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const money = !!CASH[e.kind]; // debt and deduction move no money: no method
       let method: string | null = money ? "cash" : null;
       if (money && e.paymentMethodId) {
-        const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, e.paymentMethodId));
-        if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "طريقة الدفع دي مش متاحة.");
-        if (cash && !m.isCash) throw new AppError(422, "not_cash", `${m.label} مش بيعدّي على خزنة المحل. اختار «من برا الخزنة» أو كاش.`);
-        method = m.id;
+        method = (await resolveMethod(tx, e.paymentMethodId, { drawer: !!cash })).id;
       }
       const at = e.at ? new Date(`${e.at}T12:00:00+02:00`) : new Date();
       await tx.insert(staffEntries).values({ id, employeeId: person.id, userId: person.userId, technicianId: person.technicianId, kind: e.kind, amountPt: e.amountPt, at, fromCash: !!cash, note: e.note ?? null, approvedBy: e.approvedById ?? actor.id, paymentMethodId: method, createdBy: actor.id });

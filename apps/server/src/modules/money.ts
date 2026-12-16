@@ -15,6 +15,7 @@ import { int, ptIn } from "../http";
 import { findEmployee, oneOf } from "./employees";
 import { once } from "./repeat";
 import { lowStockWhere } from "./items";
+import { resolveMethod } from "./paymentMethods";
 import { dbNow, insertCash } from "./cash";
 
 
@@ -136,10 +137,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       // Only a sent method is checked: an old or queued body (none) saves exactly as before, a drawer one as cash.
       let method: string | null = e.fromCash ? "cash" : null;
       if (e.paymentMethodId) {
-        const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, e.paymentMethodId));
-        if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "طريقة الدفع دي مش متاحة.");
-        if (e.fromCash && !m.isCash) throw new AppError(422, "not_cash", `${m.label} مش بيعدّي على خزنة المحل. اختار «من برا الخزنة» أو كاش.`);
-        method = m.id;
+        method = (await resolveMethod(tx, e.paymentMethodId, { drawer: e.fromCash })).id;
       }
       if (e.billPricePt && !e.workOrderId) throw new AppError(422, "bill_needs_wo", "اختار أمر الشغل اللي المصروف يتحسب عليه.");
       let billLineId: string | null = null;

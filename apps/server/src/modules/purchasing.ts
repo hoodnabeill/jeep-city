@@ -6,22 +6,22 @@ import { can, deniedMessage, egyptMobile, LIMIT_MSG, lineValuePt, searchKey, uui
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { paymentMethods, purchaseLines, purchases, stockLevels, supplierLedger, suppliers } from "../db/schema";
+import { purchaseLines, purchases, stockLevels, supplierLedger, suppliers } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { nextNumber } from "./numbering";
 import { move } from "./stock";
 import { supplierBalancePt } from "./ledger";
 import { once } from "./repeat";
 import { insertCash } from "./cash";
+import { resolveMethod } from "./paymentMethods";
 import { Id, int, opt, ptIn, qtyIn } from "../http";
 
 const SupplierIn = z.object({ id: z.uuid().optional(), name: z.string().trim().min(2).max(120), contact: opt(80), phone: opt(30), whatsapp: opt(30), address: opt(200), notes: opt(1000), openingBalancePt: ptIn.optional(), paymentMethodId: z.string().max(40).nullable().optional(), paymentDetails: opt(300) });
 
+const SUPPLIER_METHOD = "اختر طريقة دفع فعلية للمورد.";
 /** The usual method of a supplier: an active real (non-credit) payment method, or none. */
 async function checkUsualMethod(tx: Db, methodId: string | null | undefined) {
-  if (!methodId) return;
-  const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, methodId));
-  if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية للمورد.");
+  if (methodId) await resolveMethod(tx, methodId, { badMessage: SUPPLIER_METHOD });
 }
 
 type PayOpts = { reference?: string; note?: string; fromCash?: boolean; paidAt?: Date; ledgerId?: string };
@@ -30,9 +30,7 @@ type PayOpts = { reference?: string; note?: string; fromCash?: boolean; paidAt?:
  * writes a cash movement; other methods, and cash from outside the drawer, never touch it. `ledgerId`: a supplier payment's body id (phase F).
  */
 async function payOut(tx: Db, actor: { id: string }, supplierId: string, methodId: string, amountPt: number, refType: string, refId: string, o: PayOpts = {}) {
-  const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, methodId));
-  if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "اختر طريقة دفع فعلية للمورد.");
-  if (m.needsReference && !o.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
+  const m = await resolveMethod(tx, methodId, { reference: o.reference, badMessage: SUPPLIER_METHOD });
   const fromCash = m.isCash && (o.fromCash ?? true);
   const now = new Date();
   await tx.insert(supplierLedger).values({ id: o.ledgerId ?? uuidv7(), supplierId, amountPt: -amountPt, kind: "payment", refType, refId, methodId, reference: o.reference ?? null, note: o.note ?? null, fromCash, paidAt: o.paidAt ?? now, createdBy: actor.id });
