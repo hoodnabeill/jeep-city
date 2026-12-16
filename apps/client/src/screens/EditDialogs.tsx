@@ -6,7 +6,7 @@ import { useAction, useApi } from "../data/hooks";
 import { useCan } from "../lib";
 import type { Customer, Vehicle } from "../data/types";
 import { usePlateTypes } from "../data/plates";
-import { carName, ColorInput, EMPTY_PLATE, MakeSelect, ModelSelect, plateError, PlateInput } from "./common";
+import { CarFields, carBody, carFormOf, carName, plateError, type CarForm } from "./common";
 
 type CustomerForm = { name: string; mobile: string; whatsapp: string; officePhone: string; address: string; notes: string };
 
@@ -45,31 +45,23 @@ export function EditCustomerDialog({ customerId, open, onClose, onSaved }: { cus
   );
 }
 
-type CarForm = typeof EMPTY_PLATE & { chassis: string; make: string; model: string; year: string; color: string; licenseNo: string };
-
 /** Edit a car: plate (type, letters, digits), chassis, make, model, year, colour, license. */
 export function EditCarDialog({ car, open, onClose, onSaved }: { car: Vehicle; open: boolean; onClose: () => void; onSaved?: (v: Vehicle) => void }) {
   const run = useAction();
   const plateTypes = usePlateTypes();
   const [e, setE] = useState<CarForm | null>(null);
   useEffect(() => {
-    setE(open ? { plateType: car.plateType, plateLetters: car.plateLetters ?? "", plateDigits: car.plateDigits ?? "", chassis: car.chassis ?? "", make: car.make ?? "", model: car.model ?? "", year: car.year ? String(car.year) : "", color: car.color ?? "", licenseNo: car.licenseNo ?? "" } : null);
+    setE(open ? carFormOf(car) : null);
   }, [open, car]);
   return (
     <Dialog open={open} onClose={onClose} title={`تعديل السيارة ${carName(car)}`}
       footer={<><Button onClick={onClose}>رجوع</Button><Button variant="primary" disabled={!e || !!plateError(e, plateTypes)} onClick={async () => {
-        const body = { plateType: e!.plateType, plateLetters: e!.plateLetters, plateDigits: e!.plateDigits, chassis: e!.chassis.trim() || null, make: e!.make.trim() || null, model: e!.model || null, year: e!.year ? Number(e!.year) : null, color: e!.color.trim() || null, licenseNo: e!.licenseNo.trim() || null };
+        const body = carBody(e!);
         const r = await run(() => api(`/vehicles/${car.id}`, { method: "PATCH", body }), "تم حفظ بيانات السيارة.");
         if (r) { onSaved?.({ ...car, ...body }); onClose(); }
       }}>حفظ</Button></>}>
       {e && <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
-        <PlateInput value={e} onChange={(p) => setE({ ...e, ...p })} />
-        <Field label="الشاسيه"><Input className="lat" dir="ltr" maxLength={17} value={e.chassis} onChange={(x) => setE({ ...e, chassis: x.target.value })} /></Field>
-        <Field label="الماركة"><MakeSelect value={e.make} onChange={(make) => setE({ ...e, make })} /></Field>
-        <Field label="الموديل"><ModelSelect make={e.make} value={e.model} onChange={(model) => setE({ ...e, model })} /></Field>
-        <Field label="السنة"><Input num value={e.year} onChange={(x) => setE({ ...e, year: x.target.value })} /></Field>
-        <Field label="اللون"><ColorInput value={e.color} onChange={(x) => setE({ ...e, color: x.target.value })} /></Field>
-        <Field label="رقم الرخصة"><Input num value={e.licenseNo} onChange={(x) => setE({ ...e, licenseNo: x.target.value })} /></Field>
+        <CarFields value={e} onChange={setE} />
       </div>}
     </Dialog>
   );

@@ -3,14 +3,14 @@ import {
   Lock, Building2, Cpu, UserPlus, UsersRound, DatabaseBackup, Hash, IdCard, MessageCircle, Percent, Printer, Receipt, ScanLine, Settings2, Wallet, ArrowUp, ArrowDown,
 } from "lucide-react";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Panel, Segmented, Select, Switch, Textarea, useDigits, useFmt } from "@jc/ui";
-import { bpFieldError, PERMISSION_INFO, roleDefaults, SECTION_LABEL, toBp, westernDigits, type Action, type Category, type Role, type Section } from "@jc/core";
+import { bpFieldError, CATEGORIES, PERMISSION_INFO, roleDefaults, SECTION_LABEL, toBp, westernDigits, type Action, type Category, type Role, type Section } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { api } from "../data/api";
 import { useAction, useApi } from "../data/hooks";
 import { go, useSession } from "../lib";
 import type { PaymentMethod, PlateType, User } from "../data/types";
 import { loadPlateTypes } from "../data/plates";
-import { CarPlate } from "./common";
+import { CarPlate, CATEGORY_NAME } from "./common";
 import { submitWith, useBusy } from "./StaffEntry";
 
 const SECTIONS = [
@@ -194,7 +194,7 @@ function TextsSec({ s }: { s: Settings }) {
 
 function TaxSec({ s }: { s: Settings }) {
   const save = useSaveSettings();
-  const ALL: [Category, string][] = [["labor", "المصنعيات"], ["part", "قطع الغيار"], ["oil", "الزيوت"], ["material", "الخامات"], ["paint", "البويات"], ["service", "الخدمات"]];
+  const ALL = CATEGORIES.map((c) => [c, CATEGORY_NAME[c]] as const);
   const [cats, setCats] = useState<Category[]>((s["discounts.categories"] as Category[]) ?? ["labor", "part"]);
   const vat0 = (s["vat"] as { enabled: boolean; rateBp: Partial<Record<Category, number>> }) ?? { enabled: false, rateBp: {} };
   const [vat, setVat] = useState(vat0);

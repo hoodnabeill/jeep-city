@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, Undo2, XCircle } from "lucide-react";
 import { Badge, Button, DL, Dialog, Field, IconButton, Input, Menu, Money, Panel, Segmented, Select, Textarea, useFmt, useToast, When } from "@jc/ui";
-import { amountInWords, bpError, ptError, savedVatBp, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
+import { amountInWords, bpError, CATEGORIES, ptError, savedVatBp, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, useHotkey, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
 import { invalidateAll, useAction, useApi, useSetting } from "../data/hooks";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type Technician, type WorkOrder } from "../data/types";
 import { LinesTable, NO_VAT, totalsOf, wordsOf, type Vat } from "./lines";
-import { carName, CarPlate, WhatsAppButton } from "./common";
+import { carName, CarPlate, CATEGORY_NAME, WhatsAppButton } from "./common";
 import { ConfirmBadge, isInstapay, ReceiverPick, useReceivers } from "./Receiver";
 import { noReturnReason, ReturnsPanel, type StatementReturns } from "./SalesReturn";
 
@@ -57,9 +57,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const techs = useApi<Technician[]>("/technicians").data ?? [];
   const [editing, setEditing] = useState(!saved);
   const [lines, setLines] = useState<Line[]>(saved?.lines ?? wo?.lines ?? []);
-  const [dLabor, setDLabor] = useState<Disc>(fromDiscount(saved?.discounts.labor));
-  const [dParts, setDParts] = useState<Disc>(fromDiscount(saved?.discounts.part));
-  const [dServices, setDServices] = useState<Disc>(fromDiscount(saved?.discounts.service));
+  const [disc, setDisc] = useState(() => Object.fromEntries(CATEGORIES.map((c) => [c, fromDiscount(saved?.discounts[c])])) as Record<Category, Disc>);
   const [notDone, setNotDone] = useState(saved?.notDone ?? "");
   /** Per method net of every payment row; a return refunded on a method the sale was not paid with leaves it below zero. */
   const nets = new Map<string, number>();
@@ -84,13 +82,13 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const hidden = !!saved?.pricesHidden;
   // «مرتجع مبيعات» (salesReturn.manage): on a saved statement that is not being edited and still has something to give back.
   const returnable = !!saved && canReturn && !editing && !!rets && !noReturnReason(saved, rets.returned);
-  const discounts: Partial<Record<Category, Discount>> = {};
-  const dl = toDiscount(dLabor), dp = toDiscount(dParts), ds = toDiscount(dServices);
-  if (dl) discounts.labor = dl;
-  if (dp) discounts.part = dp;
-  if (ds) discounts.service = ds;
   // «الخدمات» shows only on statements that have service lines, so older ones look as before.
   const hasServices = lines.some((l) => l.category === "service");
+  // One discount box per category switched on in Settings › الخصومات (labor and parts always, the others when the statement has
+  // such lines), and always one for a discount the saved statement already has, so it can still be seen and changed.
+  const discCatsShown = CATEGORIES.filter((c) => !!saved?.discounts[c] || (discCats.includes(c) && (c === "labor" || c === "part" || lines.some((l) => l.category === c))));
+  const discounts: Partial<Record<Category, Discount>> = {};
+  for (const c of discCatsShown) { const d = toDiscount(disc[c]); if (d) discounts[c] = d; }
   // An edit keeps the VAT the statement was saved with, as the server does; a new statement takes today's setting.
   const kept = saved ? savedVatBp(saved.totals) : undefined;
   const vatOf: Vat = kept === undefined ? vat : kept ? { enabled: true, rateBp: kept } : NO_VAT;
@@ -116,7 +114,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   const validate = () => {
     const missingRef = pays.find((p) => payPt(p) > 0 && methods.find((m) => m.id === p.methodId)?.needsReference && !p.reference.trim());
     if (missingRef) { toast(`اكتب رقم المرجع لدفعة ${methods.find((m) => m.id === missingRef.methodId)!.label}.`, "bad"); return false; }
-    const limit = [dLabor, dParts, dServices].map(discountError).find(Boolean) ?? pays.map((p) => ptError(payPt(p))).find(Boolean);
+    const limit = discCatsShown.map((c) => discountError(disc[c])).find(Boolean) ?? pays.map((p) => ptError(payPt(p))).find(Boolean);
     if (limit) { toast(limit, "bad"); return false; }
     if (remaining !== 0) { toast(remaining > 0 ? <>متبقي <Money pt={remaining} /> بدون طريقة دفع. سجّله دفعة أو آجل.</> : "المدفوع أكثر من المطلوب.", "bad"); return false; }
     return true;
@@ -154,7 +152,7 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
     if (r) { setReasonOpen(false); setEditing(false); }
   };
 
-  useHotkey("s", save, [locked, busy, pays, lines, dLabor, dParts, dServices, notDone, rets]);
+  useHotkey("s", save, [locked, busy, pays, lines, disc, discCats, notDone, rets]);
   useHotkey("p", () => saved && !hidden && go(`/print/statement/${saved.id}`), [saved?.id, hidden]);
 
   return (
@@ -243,17 +241,20 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
           ) : <>
           <div className="totals">
             <div className="totals__title"><span>الإجماليات</span></div>
-            {!locked && (
+            {!locked && discCatsShown.length > 0 && (
               <div className="totals__disc">
-                {([["خصم المصنعيات", dLabor, setDLabor], ["خصم قطع الغيار", dParts, setDParts],
-                  ...(hasServices && (discCats.includes("service") || saved?.discounts.service) ? [["خصم الخدمات", dServices, setDServices] as const] : [])] as const).map(([label, d, set]) => (
-                  <div className="totals__disc-row" key={label}>
+                {discCatsShown.map((c) => {
+                  const label = `خصم ${CATEGORY_NAME[c]}`, d = disc[c];
+                  const set = (x: Disc) => setDisc({ ...disc, [c]: x });
+                  return (
+                  <div className="totals__disc-row" key={c}>
                     <span>{label}</span>
                     <Segmented size="sm" label={`نوع ${label}`} value={d.mode} onChange={(m) => set({ ...d, mode: m })} options={[{ value: "amount", label: "مبلغ" }, { value: "pct", label: "%" }]} />
                     <Input size="sm" num type="number" min={0} value={d.value} placeholder="0" aria-label={label} className={discountError(d) ? "is-invalid" : undefined} aria-invalid={!!discountError(d)} onChange={(e) => set({ ...d, value: e.target.value })} />
                     {discountError(d) && <span className="field__error" role="alert">{discountError(d)}</span>}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
             <div className="totals__rows">

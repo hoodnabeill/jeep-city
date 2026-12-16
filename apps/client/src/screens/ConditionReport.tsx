@@ -140,6 +140,39 @@ export function ConditionReport({ id }: { id: string }) {
   // The order is fixed when the page opens, so nothing jumps while the engineer works.
   const fresh = phone && !!startFresh;
 
+  // The two panels below show in both layouts, only their order differs: one copy each, so the two layouts never drift apart.
+  const diagPanel = (
+    <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
+      <div className="stack" style={{ gap: 10 }}>
+        {wo.complaint && <p className="dx-complaint"><span>شكوى العميل:</span> {wo.complaint}</p>}
+        <LineComposer onAdd={addExtra} first={!extras.length} />
+        {extras.length > 0 && (
+          <ol className="dx-lines">
+            {extras.map((x) => (
+              <li key={x._k}><CheckCard x={x} woId={wo.id} custom onChange={(p) => set(x._k!, p)} onRemove={() => setMany(checks.filter((y) => y._k !== x._k))} /></li>
+            ))}
+          </ol>
+        )}
+        {(!phone || done > 0 || summary) && <label className="dx-summary">
+          <span>الخلاصة للعميل <em>(اختياري)</em></span>
+          <Textarea rows={2} value={summary} placeholder="مثلًا: العربية محتاجة فرامل كاملة وكاوتش أمامي، والدهان أصلي ما عدا السقف وطرف الكابوت."
+            onChange={(e) => { setDirty(true); setSummary(e.target.value); }} />
+        </label>}
+      </div>
+    </Panel>
+  );
+  const checksPanel = (
+    <Panel title="الفحص" flush className={`dx-checks${fresh ? " dx-checks--bare" : ""}`} sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
+      {systems.map((s) => (
+        <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
+          focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)} onAdd={() => addCheck(s)}
+          onRemove={(k) => setMany(checks.filter((y) => y._k !== k))}
+          onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" && !x.custom ? { ...x, status: "good" } : x)))} />
+      ))}
+      <NewSection taken={systems} onAdd={(name) => { addCheck(name); setFocus({ s: name, n: Date.now() }); }} />
+    </Panel>
+  );
+
   return (
     <div className={`stack dx${fresh ? " dx--fresh" : ""}`}>
       <PageHead back={{ to: `/work-orders/${wo.id}?job=1`, label: `أمر شغل ${f.s(wo.number)}` }}
@@ -168,64 +201,15 @@ export function ConditionReport({ id }: { id: string }) {
 
       <div className="grid-main-side">
         <div className="stack">
-{fresh ? <>          <Panel title="الفحص" flush className={`dx-checks${fresh ? " dx-checks--bare" : ""}`} sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
-            {systems.map((s) => (
-              <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
-                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)} onAdd={() => addCheck(s)}
-                onRemove={(k) => setMany(checks.filter((y) => y._k !== k))}
-                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" && !x.custom ? { ...x, status: "good" } : x)))} />
-            ))}
-            <NewSection taken={systems} onAdd={(name) => { addCheck(name); setFocus({ s: name, n: Date.now() }); }} />
-          </Panel>
-          {fresh && !noteOpen && !extras.length ? (
+          {fresh ? <>
+          {checksPanel}
+          {!noteOpen && !extras.length ? (
             <button type="button" className="dx-addnote" onClick={() => setNoteOpen(true)}><Plus aria-hidden />ملاحظة من عندك <span>(اكتبها أو قولها)</span></button>
-          ) : <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
-            <div className="stack" style={{ gap: 10 }}>
-              {wo.complaint && <p className="dx-complaint"><span>شكوى العميل:</span> {wo.complaint}</p>}
-              <LineComposer onAdd={addExtra} first={!extras.length} />
-              {extras.length > 0 && (
-                <ol className="dx-lines">
-                  {extras.map((x) => (
-                    <li key={x._k}><CheckCard x={x} woId={wo.id} custom onChange={(p) => set(x._k!, p)} onRemove={() => setMany(checks.filter((y) => y._k !== x._k))} /></li>
-                  ))}
-                </ol>
-              )}
-              {(!phone || done > 0 || summary) && <label className="dx-summary">
-                <span>الخلاصة للعميل <em>(اختياري)</em></span>
-                <Textarea rows={2} value={summary} placeholder="مثلًا: العربية محتاجة فرامل كاملة وكاوتش أمامي، والدهان أصلي ما عدا السقف وطرف الكابوت."
-                  onChange={(e) => { setDirty(true); setSummary(e.target.value); }} />
-              </label>}
-            </div>
-          </Panel>}
-</> : <>          <Panel title="اللي لقيناه في العربية" icon={<Stethoscope />} className="dx-diag" sub={extras.length ? `${f.n(extras.length)} ملاحظات` : undefined}>
-            <div className="stack" style={{ gap: 10 }}>
-              {wo.complaint && <p className="dx-complaint"><span>شكوى العميل:</span> {wo.complaint}</p>}
-              <LineComposer onAdd={addExtra} first={!extras.length} />
-              {extras.length > 0 && (
-                <ol className="dx-lines">
-                  {extras.map((x) => (
-                    <li key={x._k}><CheckCard x={x} woId={wo.id} custom onChange={(p) => set(x._k!, p)} onRemove={() => setMany(checks.filter((y) => y._k !== x._k))} /></li>
-                  ))}
-                </ol>
-              )}
-              {(!phone || done > 0 || summary) && <label className="dx-summary">
-                <span>الخلاصة للعميل <em>(اختياري)</em></span>
-                <Textarea rows={2} value={summary} placeholder="مثلًا: العربية محتاجة فرامل كاملة وكاوتش أمامي، والدهان أصلي ما عدا السقف وطرف الكابوت."
-                  onChange={(e) => { setDirty(true); setSummary(e.target.value); }} />
-              </label>}
-            </div>
-          </Panel>
-
-          <Panel title="الفحص" flush className="dx-checks" sub={phone ? undefined : "اضغط الحالة مرة تانية عشان تلغيها."}>
-            {systems.map((s) => (
-              <SystemGroup key={s} system={s} first={s === firstOpen} items={listed.filter((x) => x.system === s)} phone={phone} woId={wo.id}
-                focus={focus?.s === s ? focus.n : 0} onDone={() => nextSystem(s)} onAdd={() => addCheck(s)}
-                onRemove={(k) => setMany(checks.filter((y) => y._k !== k))}
-                onChange={set} onAllGood={() => setMany(checks.map((x) => (x.system === s && x.status === "unchecked" && !x.custom ? { ...x, status: "good" } : x)))} />
-            ))}
-            <NewSection taken={systems} onAdd={(name) => { addCheck(name); setFocus({ s: name, n: Date.now() }); }} />
-          </Panel>
-</>}
+          ) : diagPanel}
+        </> : <>
+          {diagPanel}
+          {checksPanel}
+        </>}
         </div>
 
         <aside className="sticky-side stack cond-side">
