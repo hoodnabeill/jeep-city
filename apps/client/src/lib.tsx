@@ -4,7 +4,7 @@ import { api, ApiError, clearPageCache, hasStoredSession, isOnline, login, logou
 import { pending } from "./data/local";
 import { flush, startSync, stopSync } from "./data/sync";
 import { onInvalidate } from "./data/hooks";
-import { can, priceHistoryLimit, seesBillPrice, type Action } from "@jc/core";
+import { can, priceHistoryLimit, seesBillPrice, type Action, type Role } from "@jc/core";
 
 /* ---------- Hash router (the app runs from a file in Tauri, so hash URLs) ---------- */
 export function useHashPath() {
@@ -57,7 +57,7 @@ export function Link({ to, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & 
   return <a href={`#${to}`} {...rest} />;
 }
 
-export type SessionUser = { id: string; name: string; username: string; role: "admin" | "engineer"; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean; priceHistoryLimit?: number | null; title?: string | null };
+export type SessionUser = { id: string; name: string; username: string; role: Role; permissions?: string[] | null; owner?: boolean; mustChangePassword?: boolean; priceHistoryLimit?: number | null; title?: string | null };
 /** The user whose session «تبديل المستخدم» just ended, and how many of their changes still wait on this device. */
 export type Switched = { name: string; waiting: number };
 type Session = {

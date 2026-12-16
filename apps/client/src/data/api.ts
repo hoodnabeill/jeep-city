@@ -2,7 +2,7 @@
  * The only door to the server. Screens call `api()` and the `useApi()` hook (hooks.ts), never fetch directly,
  * so the local copy and the outbox sit behind the same calls (local.ts, sync.ts).
  */
-import { appServers, PAGE_CACHE_PREFIX, pageCacheKey, pageCacheOwner, uuidv7, type PageCacheUser } from "@jc/core";
+import { appServers, PAGE_CACHE_PREFIX, pageCacheKey, pageCacheOwner, uuidv7, type PageCacheUser, type Role } from "@jc/core";
 import { isCaughtUp, loadLocal, localGet, localWrite, pending, queueLabel, withWaitingCounts } from "./local";
 import { kvDeletePrefix, kvGet, kvSet } from "./store";
 
@@ -280,7 +280,7 @@ async function serverCall<T>(path: string, opts: { method?: Method; body?: unkno
   }
 }
 
-export type LoginResult = { user: { id: string; name: string; username: string; role: "admin" | "engineer" } };
+export type LoginResult = { user: { id: string; name: string; username: string; role: Role } };
 /**
  * The key the server gave this device for each account at its last login there. Sent with the next login, it lets this
  * device past the account's wrong-password ceiling when strangers are guessing from many addresses. Kept on logout.
@@ -344,7 +344,7 @@ if (typeof window !== "undefined") {
 }
 
 const RECENT_KEY = "jc.recentUsers";
-export type RecentUser = { username: string; name: string; role: "admin" | "engineer" };
+export type RecentUser = { username: string; name: string; role: Role };
 export const recentUsers = (): RecentUser[] => { try { return JSON.parse(store.get(RECENT_KEY) ?? "[]"); } catch { return []; } };
 export function rememberUser(u: RecentUser) {
   store.set(RECENT_KEY, JSON.stringify([u, ...recentUsers().filter((x) => x.username !== u.username)].slice(0, 6)));
