@@ -25,7 +25,12 @@ export function errorHandler(err: FastifyError | Error, req: FastifyRequest, rep
   }
   // A write that points at a record the server does not have (a car for a customer the server refused, S6/C4): the
   // user's data, not a server fault, so the queue refuses it at once instead of retrying it behind everything else.
-  if (pgCode(err) === "23503") {
+  const pg = pgError(err);
+  if (pg?.code === "23503") {
+    // The other way round: deleting a record that other records still point at.
+    if (/still referenced/.test(pg.detail ?? "")) {
+      return reply.status(409).send({ error: { code: "in_use", message: "مش هينفع يتمسح، فيه حاجات تانية مربوطة بيه." } });
+    }
     return reply.status(422).send({ error: { code: "missing_link", message: "التغيير ده مربوط بحاجة مش موجودة على الخادم، فمتحفظش." } });
   }
   const fe = err as FastifyError;
@@ -39,10 +44,10 @@ export function errorHandler(err: FastifyError | Error, req: FastifyRequest, rep
   return reply.status(500).send({ error: { code: "server_error", message: "حدث خطأ في الخادم. لم يُحفظ أي تغيير. حاول مرة أخرى." } });
 }
 
-/** The PostgreSQL error code, also when the driver wraps the error (drizzle puts it in `cause`). */
-function pgCode(err: unknown): string | undefined {
-  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
-    if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) return e.code;
+/** The PostgreSQL error code and detail, also when the driver wraps the error (drizzle puts it in `cause`). */
+function pgError(err: unknown): { code: string; detail?: string } | undefined {
+  for (let e = err as { code?: unknown; detail?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
+    if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) return { code: e.code, detail: typeof e.detail === "string" ? e.detail : undefined };
   }
   return undefined;
 }

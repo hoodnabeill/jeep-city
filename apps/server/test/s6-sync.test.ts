@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { egp, qty, uuidv7 } from "@jc/core";
 import { auditLog, docLines, statements, stockMovements } from "../src/db/schema";
+import { errorHandler } from "../src/errors";
 import { level } from "../src/modules/stock";
 import { currentSeq, safeSeq, type SeqMark } from "../src/modules/sync";
 import { makeItem, makeWorkOrder, setup, stockIn } from "./helpers";
@@ -118,6 +119,28 @@ describe("a refused write takes the writes that hang on it with it (C4)", () => 
     expect(res.map((x) => x.status)).toEqual(["rejected", "rejected", "rejected"]);
     expect(res[1].httpStatus).toBeLessThan(500);
     expect(res[1].body.error?.message).not.toContain("حدث خطأ في الخادم");
+  });
+});
+
+describe("a link the database refuses says which way it broke (review of C4)", () => {
+  const answer = (detail: string) => {
+    const out: { status?: number; body?: { error: { code: string; message: string } } } = {};
+    const reply = { status(c: number) { out.status = c; return reply; }, send(b: typeof out.body) { out.body = b; return reply; } };
+    // As drizzle throws it: the driver's error in `cause`.
+    const err = Object.assign(new Error("query failed"), { cause: Object.assign(new Error("fk"), { code: "23503", detail }) });
+    errorHandler(err, { log: { error() {} } } as never, reply as never);
+    return out;
+  };
+  it("pointing at a record the server does not have: missing_link", () => {
+    const r = answer('Key (customer_id)=(0193) is not present in table "customers".');
+    expect(r.status).toBe(422);
+    expect(r.body?.error.code).toBe("missing_link");
+  });
+  it("deleting a record others still point at: in_use, not «something missing»", () => {
+    const r = answer('Key (id)=(0193) is still referenced from table "staff_entries".');
+    expect(r.status).toBe(409);
+    expect(r.body?.error.code).toBe("in_use");
+    expect(r.body?.error.message).not.toContain("مش موجودة");
   });
 });
 
