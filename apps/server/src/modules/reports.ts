@@ -6,7 +6,7 @@
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { cairoDay, can, deniedMessage, type Action } from "@jc/core";
+import { cairoDay, can, deniedMessage, owedAfterPt, type Action } from "@jc/core";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { cairoDate, rows } from "../db/sqlutil";
@@ -359,7 +359,7 @@ export const REPORTS: Record<string, ReportDef> = {
     /** The salary sheet of the month of `from`, for print and Excel. The extra keys (ids, owed, flags) are for the salary screen. */
     async run(db, from) {
       const rs = (await payrollSheet(db, from.slice(0, 7))).map((r) => ({
-        ...r, changedAfterPay: r.changedAfterPay ? 1 : 0, owedAfterPt: r.paymentId ? r.owedPt : r.owedPt - r.advancePt - r.debtPt,
+        ...r, changedAfterPay: r.changedAfterPay ? 1 : 0, owedAfterPt: r.paymentId ? r.owedPt : owedAfterPt(r),
         status: r.paymentId ? `اتقبض ${cairoDay(new Date(r.paidAt as string)).replaceAll("-", "/")}` : "لسه",
       }));
       return {

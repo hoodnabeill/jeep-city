@@ -67,8 +67,9 @@ export async function payrollSheet(db: Db, month: string) {
       paymentId: r.paymentId ?? null, paidAt: r.paidAt ?? null,
       changedAfterPay: paid && (n("bonusPt") !== n("paidBonusPt") || n("deductionPt") !== n("paidDeductionPt")),
     };
-    // An unpaid net can be negative until the owner lowers the deductions; the pay dialog shows that error.
-    return { ...row, netPt: paid ? n("paidNetPt") : row.basePt + row.bonusPt - row.deductionPt - advancePt - row.debtPt };
+    // An unpaid net can be negative until the owner lowers the deductions; the pay dialog shows that error (salaryLine's
+    // error is not raised here, so a month stays viewable).
+    return { ...row, netPt: paid ? n("paidNetPt") : salaryLine(row).netPt };
   });
 }
 
