@@ -13,7 +13,7 @@ import {
 } from "../db/schema";
 import { getSetting } from "./settings";
 import { statementHidden } from "./prices";
-import { AppError, notFound } from "../errors";
+import { AppError, notFound, ptText } from "../errors";
 import { nextNumber } from "./numbering";
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { repeatOf } from "./repeat";
@@ -77,13 +77,12 @@ export async function totalsFor(tx: Db, statementLines: { category: Category; qt
   // A discount bigger than its own section is a typo (an extra zero), never a real discount.
   for (const c of Object.keys(discounts) as Category[]) {
     const d = discounts[c];
-    if (d?.mode === "amount" && d.valuePt > totals.gross[c]) throw new AppError(422, "discount_too_big", `خصم ${CATEGORY_LABEL[c] ?? c} (${fmt(d.valuePt)}) أكبر من إجماليها (${fmt(totals.gross[c])}).`, { category: c, grossPt: totals.gross[c] });
+    if (d?.mode === "amount" && d.valuePt > totals.gross[c]) throw new AppError(422, "discount_too_big", `خصم ${CATEGORY_LABEL[c] ?? c} (${ptText(d.valuePt)}) أكبر من إجماليها (${ptText(totals.gross[c])}).`, { category: c, grossPt: totals.gross[c] });
   }
   return totals;
 }
 
 const CATEGORY_LABEL: Partial<Record<Category, string>> = { labor: "المصنعيات", part: "قطع الغيار", oil: "الزيوت", material: "الخامات", paint: "الدهان", service: "الخدمات" };
-const fmt = (pt: number) => (pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 export async function validatePayments(tx: Db, list: z.infer<typeof PaymentIn>[], duePt: number) {
   const methods = await tx.select().from(paymentMethods);
@@ -95,7 +94,7 @@ export async function validatePayments(tx: Db, list: z.infer<typeof PaymentIn>[]
     if (p.receiverId) await checkReceiver(tx, p.receiverId);
   }
   const sum = list.reduce((a, p) => a + p.amountPt, 0);
-  if (sum !== duePt) throw new AppError(422, "payments_mismatch", `مجموع الدفعات (${fmt(sum)}) لا يساوي المطلوب (${fmt(duePt)}).`, { sumPt: sum, duePt });
+  if (sum !== duePt) throw new AppError(422, "payments_mismatch", `مجموع الدفعات (${ptText(sum)}) لا يساوي المطلوب (${ptText(duePt)}).`, { sumPt: sum, duePt });
   return methods;
 }
 
@@ -286,7 +285,7 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
       await recordPayments(tx, actor, st, input.payments, methods, "statement");
     } else {
       const paid = (await methodNets(tx, st.id)).reduce((a, p) => a + p.amountPt, 0);
-      if (paid !== owedPt) throw new AppError(422, "payments_mismatch", `المطلوب أصبح ${fmt(owedPt)}. عدّل الدفعات ليساوي مجموعها المطلوب الجديد.`, { duePt: owedPt, paidPt: paid });
+      if (paid !== owedPt) throw new AppError(422, "payments_mismatch", `المطلوب أصبح ${ptText(owedPt)}. عدّل الدفعات ليساوي مجموعها المطلوب الجديد.`, { duePt: owedPt, paidPt: paid });
     }
     const delta = totals.amountDuePt - st.amountDuePt;
     if (delta) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: delta, kind: "statement_edit", refType: "statement", refId: st.id, createdBy: actor.id });

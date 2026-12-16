@@ -9,6 +9,7 @@ import { z } from "zod";
 import { cairoDay, can, deniedMessage, type Action } from "@jc/core";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
+import { cairoDate, rows } from "../db/sqlutil";
 import { AppError } from "../errors";
 import { payrollSheet } from "./staff";
 
@@ -16,11 +17,7 @@ export type Col = { key: string; label: string; type: "text" | "date" | "int" | 
 export type Report = { title: string; columns: Col[]; rows: Record<string, unknown>[]; totals?: Record<string, number>; summary?: Record<string, number>; note?: string };
 
 const Q = z.object({ from: z.iso.date(), to: z.iso.date() });
-const day = (col: SQL) => sql`(${col} at time zone 'Africa/Cairo')::date`;
-
-async function rows(db: Db, q: SQL): Promise<Record<string, unknown>[]> {
-  return ((await db.execute(q)) as unknown as { rows: Record<string, unknown>[] }).rows;
-}
+const day = cairoDate;
 /** Postgres sends bigint sums as strings. Only columns declared money, qty or int become numbers; text such as phones and item codes keeps its leading zeros. */
 const typed = (columns: Col[], rs: Record<string, unknown>[]) => {
   const numeric = new Set(columns.filter((c) => c.type === "money" || c.type === "qty" || c.type === "int").map((c) => c.key));

@@ -11,6 +11,7 @@ import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
 import { employees, technicians, users } from "../db/schema";
+import { rows, type Row } from "../db/sqlutil";
 import { AppError, notFound } from "../errors";
 import { Id, int, opt, ptIn } from "../http";
 
@@ -36,8 +37,6 @@ export const linkTaken = (e: unknown) => {
 };
 const LINK_USED = () => new AppError(409, "link_used", "الحساب ده مربوط بموظف تاني.");
 
-type Row = Record<string, unknown>;
-const rows = async (db: Db, q: ReturnType<typeof sql>) => ((await db.execute(q)) as unknown as { rows: Row[] }).rows;
 const NUM = ["baseSalaryPt", "owedPt", "amountPt", "balancePt", "basePt", "bonusPt", "deductionPt", "advancePt", "debtPt", "netPt"];
 const typed = (r: Row) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, NUM.includes(k) && v != null ? Number(v) : v]));
 

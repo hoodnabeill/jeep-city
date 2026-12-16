@@ -6,6 +6,7 @@ import { BP, percentOf, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
+import { cairoDate } from "../db/sqlutil";
 import { partners, partnerWithdrawals } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { int, ptIn } from "../http";
@@ -14,7 +15,7 @@ import { insertCash } from "./cash";
 
 const Month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "الشهر بالشكل 2026-11.");
 const lastDay = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
-const cairoDay = sql`(${partnerWithdrawals.takenAt} at time zone 'Africa/Cairo')::date`;
+const cairoDay = cairoDate(partnerWithdrawals.takenAt);
 const BEGINNING = "2000-01-01";
 
 export function partnerRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHandler) {

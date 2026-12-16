@@ -9,6 +9,7 @@ import { can, deniedMessage, searchKey, seesBillPrice, uuidv7 } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
+import { cairoDate } from "../db/sqlutil";
 import {
   customers, docLines, estimateApprovals, intakeMarks, items, itemVariants, numberBlocks, odometerReadings, packageLines, statements,
   stockLevels, technicians, users, vehicles, workOrders, workOrderTechnicians,
@@ -156,7 +157,7 @@ export function workOrderRoutes(app: FastifyInstance, db: Db, auth: preHandlerHo
         isNull(workOrders.archivedAt),
         q.status === "in_shop" ? inArray(workOrders.status, ["open", "ready"]) : q.status ? eq(workOrders.status, q.status) : undefined,
         q.engineerId ? eq(workOrders.receptionUserId, q.engineerId) : undefined,
-        q.from ? sql`(${workOrders.enteredAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${workOrders.enteredAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined,
+        q.from ? sql`${cairoDate(workOrders.enteredAt)} >= ${q.from}::date` : undefined, q.to ? sql`${cairoDate(workOrders.enteredAt)} <= ${q.to}::date` : undefined,
         key ? or(sql`${workOrders.number}::text like ${"%" + key + "%"}`, ilike(vehicles.plateKey, `%${key}%`), ilike(vehicles.chassis, `%${q.q!.trim().toUpperCase()}%`), ilike(customers.nameKey, `%${key}%`)) : undefined,
       )).orderBy(desc(workOrders.enteredAt)).limit(q.limit);
     return rows.map(({ wo, v, c, engineer }) => ({
