@@ -12,7 +12,7 @@ import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { z } from "zod";
-import { can, priceHistoryLimit, pullScope, seesBillPrice, USER_PUBLIC_FIELDS, type PermissionHolder } from "@jc/core";
+import { can, offlineLabel, priceHistoryLimit, pullScope, seesBillPrice, USER_PUBLIC_FIELDS, type PermissionHolder } from "@jc/core";
 import { actorOf, REPLAY_SECRET } from "../auth/auth";
 import { trackStream, untrackStream } from "../auth/live";
 import type { Db } from "../db/client";
@@ -132,7 +132,10 @@ async function pullIn(db: Db, tx: Db, who: PermissionHolder & { priceHistoryLimi
   return { dbId: id?.value as string | undefined, cursor, more, scope, rows: out };
 }
 
-/** Matched against `METHOD path`. Money and stock writes carry a body id (repeat.ts); PUT and PATCH set absolute values. */
+/**
+ * Replayed: every write a device keeps offline (offlineLabel, the one list in @jc/core, H11), and on top of it these, matched
+ * against `METHOD path`. Money and stock writes carry a body id (repeat.ts); PUT and PATCH set absolute values.
+ */
 const REPLAYABLE = [
   /^\S+ \/work-orders(\/|$)/, /^\S+ \/statements(\/|$)/, /^\S+ \/customers(\/|$)/, /^\S+ \/vehicles(\/|$)/, /^\S+ \/direct-sales$/,
   /^PUT \/stock-counts\/[^/]+\/lines$/, /^POST \/stock-counts\/[^/]+\/scan$/,
@@ -141,10 +144,8 @@ const REPLAYABLE = [
   /^PUT \/attendance$/,
 ];
 type Mut = { method: string; path: string; body?: unknown };
-const keys = (b: unknown) => (b && typeof b === "object" ? Object.keys(b) : []);
-// A rename is the only user change allowed offline; role, permissions, password and active need the server.
-const replayable = (m: Mut) => REPLAYABLE.some((r) => r.test(`${m.method} ${m.path}`))
-  || (m.method === "PATCH" && /^\/users\/[^/]+$/.test(m.path) && keys(m.body).join() === "displayName");
+// A rename is the only user change allowed offline (offlineLabel); role, permissions, password and active need the server.
+const replayable = (m: Mut) => offlineLabel(m.method, m.path, m.body) !== undefined || REPLAYABLE.some((r) => r.test(`${m.method} ${m.path}`));
 /** A claim left with no result (the server died mid-write) is taken over after this long. */
 const STALE_MS = 2 * 60_000;
 // Safe to run again: a body id makes it a repeat (repeat.ts), and PUT, PATCH and DELETE set absolute values.
