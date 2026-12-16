@@ -8,6 +8,8 @@ import { actorOf, hashPassword, requirePerm, revokeSessions } from "../auth/auth
 import type { Db } from "../db/client";
 import { auditLog, employees, numberSeries, paymentMethods, plateTypes, purchases, settings, statements, technicians, users, workOrders } from "../db/schema";
 import { AppError, notFound } from "../errors";
+import { assertCanManage } from "../auth/manage";
+import { putSetting } from "./settings";
 import { bpIn, Id } from "../http";
 
 
@@ -35,9 +37,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     // VAT rates feed every statement's totals: a rate that is not 0–100% would break them.
     if (key === "vat") z.looseObject({ enabled: z.boolean(), rateBp: z.partialRecord(z.enum(CATEGORIES), bpIn) }).parse(value);
     const [old] = await db.select().from(settings).where(eq(settings.key, key));
-    await db.insert(settings).values({ key, value: value ?? null, updatedBy: actorOf(req).id })
-      .onConflictDoUpdate({ target: settings.key, set: { value: value ?? null, updatedAt: new Date(), updatedBy: actorOf(req).id } });
-    await audit(db, actorOf(req), "settings.update", "setting", key, old?.value ?? null, value);
+    await putSetting(db, actorOf(req), key, value, old?.value);
     return { key, value };
   });
 
@@ -95,11 +95,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     /** Their InstaPay number; set = they receive InstaPay for the shop. Empty = not a receiver. */
     instapayNumber: z.string().trim().max(40).nullable().optional(),
   });
-  // Owners (set only on the server, src/tools/set-owners.ts): nobody else can change an owner's account, and once owners
-  // exist only an owner can create or change an admin account. Before any owner is set, admins manage admins as before.
-  const ownersExist = async () => (await db.select({ id: users.id }).from(users).where(eq(users.isOwner, true)).limit(1)).length > 0;
-  const OWNER_LOCKED = () => new AppError(403, "owner_locked", "حساب المالك مقفول: محدش يقدر يغيّره غير صاحبه.");
-  const ADMIN_OWNERS_ONLY = () => new AppError(403, "owners_only", "حسابات الإدارة يضيفها ويعدّلها المالك بس.");
+  // Owners (set only on the server) and admin accounts: assertCanManage (auth/manage.ts), shared with the logins screen.
 
   app.get("/users", { preHandler: auth }, async (req) => {
     const all = await db.select({ id: users.id, username: users.username, displayName: users.displayName, role: users.role, permissions: users.permissions, active: users.active, owner: users.isOwner, priceHistoryLimit: users.priceHistoryLimit, title: users.title, instapayNumber: users.instapayNumber }).from(users).where(isNull(users.archivedAt)).orderBy(users.displayName);
@@ -108,7 +104,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   });
   app.post("/users", { preHandler: admin }, async (req, reply) => {
     const u = UserIn.parse(req.body);
-    if (u.role === "admin" && !actorOf(req).owner && (await ownersExist())) throw ADMIN_OWNERS_ONLY();
+    assertCanManage(actorOf(req), null, { nextRole: u.role });
     const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, u.username));
     if (exists) throw new AppError(409, "username_taken", "اسم الدخول مستخدم من قبل.");
     const id = uuidv7();
@@ -128,10 +124,9 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const me = actorOf(req);
     // Another owner may fix an owner's name, title and InstaPay number (helping a partner); the rest stays theirs alone.
     const profileOnly = Object.entries(p).every(([k, v]) => v === undefined || ["displayName", "title", "instapayNumber"].includes(k));
-    if (u.isOwner && u.id !== me.id && !(me.owner && profileOnly)) throw OWNER_LOCKED();
+    assertCanManage(me, u, { profileOnly, nextRole: p.role });
     // An owner keeps every permission: on their own account only the name and password change.
     if (u.isOwner && (p.role !== undefined || p.permissions !== undefined || p.active !== undefined || p.priceHistoryLimit !== undefined)) throw new AppError(422, "owner_fixed", "صلاحيات المالك ثابتة ومش بتتغير.");
-    if ((u.role === "admin" || p.role === "admin") && !u.isOwner && !me.owner && (await ownersExist())) throw ADMIN_OWNERS_ONLY();
     const next = { role: p.role ?? u.role, permissions: p.permissions === undefined ? u.permissions : p.permissions, active: p.active ?? u.active, priceHistoryLimit: p.priceHistoryLimit === undefined ? u.priceHistoryLimit : p.priceHistoryLimit };
     // Only a user manager can get here, so refusing to lock yourself out keeps at least one manager forever.
     if (id === actorOf(req).id && !(next.active && can(next, "settings.manage"))) throw new AppError(422, "self_lockout", "لا يمكنك إيقاف حسابك أو سحب صلاحية إدارة المستخدمين من نفسك.");
@@ -165,14 +160,6 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     reply.status(201);
     return { id };
   });
-  app.patch("/technicians/:id", { preHandler: staff }, async (req) => {
-    const { id } = Id.parse(req.params);
-    const t = TechIn.partial().parse(req.body);
-    await db.update(technicians).set({ ...t, updatedAt: new Date() }).where(eq(technicians.id, id));
-    // The technician's file follows its on/off switch (and PATCH /employees sets it back the other way).
-    if (t.active !== undefined) await db.update(employees).set({ active: t.active, updatedAt: new Date() }).where(eq(employees.technicianId, id));
-    return { id };
-  });
 
   app.get("/audit", { preHandler: [auth, requirePerm("audit.view")] }, async (req) => {
     const q = z.object({
@@ -197,6 +184,4 @@ export function adminRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       return { ...r, before: withoutCost(r.before, purchase), after: withoutCost(r.after, purchase) };
     });
   });
-
-  app.get("/server-time", { preHandler: auth }, async () => ({ now: new Date().toISOString(), seq: Number((await db.execute(sql`select last_value from change_seq`) as unknown as { rows: { last_value: string }[] }).rows[0].last_value) }));
 }

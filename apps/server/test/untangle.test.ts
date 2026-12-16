@@ -26,7 +26,7 @@ describe("untangle regressions", () => {
     const part = await makeItem(t.db, { code: "O-1", name: "قطعة للصرف", type: "part", pricePt: egp(10) });
     await stockIn(t.db, part.variantId, 2, egp(5));
     const wo = await makeWorkOrder(t.db, t.engineerId);
-    const issued = (await call("POST", `/work-orders/${wo.id}/issue`, t.adminToken, { variantId: part.variantId, qtyMilli: qty(2) })).json();
+    const issued = (await call("POST", `/work-orders/${wo.id}/lines`, t.adminToken, { variantId: part.variantId, qtyMilli: qty(2) })).json();
     const over = await call("PATCH", `/work-orders/${wo.id}/lines/${issued.lineId}`, t.engineerToken, { qtyMilli: qty(3) });
     expect(over.statusCode).toBe(409);
     expect((await call("PATCH", `/work-orders/${wo.id}/lines/${issued.lineId}`, t.adminToken, { qtyMilli: qty(3), reason: "جرد خاطئ" })).statusCode).toBe(200);
@@ -65,7 +65,7 @@ describe("untangle regressions", () => {
     const wo = await makeWorkOrder(t.db, t.adminId, 30001);
     const part = await makeItem(t.db, { code: "D-1", name: "قطعة بخصم", type: "part", pricePt: egp(100) });
     await stockIn(t.db, part.variantId, 3, egp(50));
-    await call("POST", `/work-orders/${wo.id}/issue`, t.adminToken, { variantId: part.variantId, qtyMilli: qty(1) });
+    await call("POST", `/work-orders/${wo.id}/lines`, t.adminToken, { variantId: part.variantId, qtyMilli: qty(1) });
     const st = uuidv7();
     expect((await call("POST", "/statements", t.adminToken, { id: st, workOrderId: wo.id, discounts: { part: { mode: "amount", valuePt: egp(10) } }, payments: [{ methodId: "cash", amountPt: egp(90) }] })).statusCode).toBe(201);
     await call("PUT", "/settings/discounts.categories", t.adminToken, { value: ["labor"] });

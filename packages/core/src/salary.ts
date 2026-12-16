@@ -11,5 +11,8 @@ export function salaryLine(x: SalaryLineInput): { netPt: number; error?: string 
   return { netPt };
 }
 
+/** What the employee owes the shop after this salary: «عليه» minus the advance deduction and the debt installment. */
+export const owedAfterPt = (x: Pick<SalaryLineInput, "owedPt" | "advancePt" | "debtPt">) => x.owedPt - x.advancePt - x.debtPt;
+
 /** The advance deduction the sheet starts with: the month's advances, capped at what the employee owes. */
 export const suggestedAdvance = (monthAdvancesPt: number, owedPt: number) => Math.min(monthAdvancesPt, Math.max(owedPt, 0));

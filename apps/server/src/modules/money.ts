@@ -6,6 +6,7 @@ import { cairoDay, can, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
+import { cairoDate } from "../db/sqlutil";
 import {
   bonuses, cashMovements, cashSessions, customerLedger, docLines, employees, expenseCategories, expenses, itemVariants, items, paymentMethods, statements, stockLevels, technicians, users, workOrders,
 } from "../db/schema";
@@ -13,6 +14,8 @@ import { AppError, notFound } from "../errors";
 import { int, ptIn } from "../http";
 import { findEmployee, oneOf } from "./employees";
 import { once } from "./repeat";
+import { lowStockWhere } from "./items";
+import { resolveMethod } from "./paymentMethods";
 import { dbNow, insertCash } from "./cash";
 
 
@@ -117,7 +120,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     return db.select({ e: expenses, category: expenseCategories.name, outside: expenseCategories.outside, method: paymentMethods.label, workOrderNumber: workOrders.number, billedPt: docLines.unitPricePt })
       .from(expenses).innerJoin(expenseCategories, eq(expenseCategories.id, expenses.categoryId)).leftJoin(paymentMethods, eq(paymentMethods.id, expenses.paymentMethodId))
       .leftJoin(workOrders, eq(workOrders.id, expenses.workOrderId)).leftJoin(docLines, and(eq(docLines.id, expenses.billLineId), isNull(docLines.archivedAt)))
-      .where(and(q.from ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${expenses.spentAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined,
+      .where(and(q.from ? sql`${cairoDate(expenses.spentAt)} >= ${q.from}::date` : undefined, q.to ? sql`${cairoDate(expenses.spentAt)} <= ${q.to}::date` : undefined,
         q.workOrderId ? eq(expenses.workOrderId, q.workOrderId) : undefined)).orderBy(desc(expenses.spentAt)).limit(500);
   });
   app.post("/expenses", { preHandler: cash }, async (req, reply) => {
@@ -134,10 +137,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       // Only a sent method is checked: an old or queued body (none) saves exactly as before, a drawer one as cash.
       let method: string | null = e.fromCash ? "cash" : null;
       if (e.paymentMethodId) {
-        const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, e.paymentMethodId));
-        if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "طريقة الدفع دي مش متاحة.");
-        if (e.fromCash && !m.isCash) throw new AppError(422, "not_cash", `${m.label} مش بيعدّي على خزنة المحل. اختار «من برا الخزنة» أو كاش.`);
-        method = m.id;
+        method = (await resolveMethod(tx, e.paymentMethodId, { drawer: e.fromCash })).id;
       }
       if (e.billPricePt && !e.workOrderId) throw new AppError(422, "bill_needs_wo", "اختار أمر الشغل اللي المصروف يتحسب عليه.");
       let billLineId: string | null = null;
@@ -168,7 +168,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
 
   app.get("/bonuses", { preHandler: [auth, requirePerm("bonus.manage")] }, async (req) => {
     const q = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() }).parse(req.query);
-    const where = and(q.from ? sql`(${bonuses.givenAt} at time zone 'Africa/Cairo')::date >= ${q.from}::date` : undefined, q.to ? sql`(${bonuses.givenAt} at time zone 'Africa/Cairo')::date <= ${q.to}::date` : undefined);
+    const where = and(q.from ? sql`${cairoDate(bonuses.givenAt)} >= ${q.from}::date` : undefined, q.to ? sql`${cairoDate(bonuses.givenAt)} <= ${q.to}::date` : undefined);
     const rows = await db.select({ b: bonuses, emp: employees.name, user: users.displayName, tech: technicians.name }).from(bonuses).leftJoin(employees, eq(employees.id, bonuses.employeeId)).leftJoin(users, eq(users.id, bonuses.userId)).leftJoin(technicians, eq(technicians.id, bonuses.technicianId)).where(where).orderBy(desc(bonuses.givenAt));
     const totals = new Map<string, number>();
     for (const r of rows) { const name = r.emp ?? r.user ?? r.tech ?? "—"; totals.set(name, (totals.get(name) ?? 0) + r.b.amountPt); }
@@ -191,7 +191,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const today = cairoDay();
     const inShop = await db.select({ status: workOrders.status, n: sql<number>`count(*)::int`, mine: sql<number>`count(*) filter (where ${workOrders.receptionUserId} = ${actor.id})::int` }).from(workOrders).where(inArray(workOrders.status, ["open", "ready"])).groupBy(workOrders.status);
     const low = await db.select({ n: sql<number>`count(*)::int` }).from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
-      .where(and(isNull(itemVariants.archivedAt), eq(items.trackStock, true), sql`${itemVariants.minQtyMilli} > 0 and coalesce(${stockLevels.qtyMilli}, 0) <= ${itemVariants.minQtyMilli}`));
+      .where(lowStockWhere());
     const base = {
       carsInShop: inShop.reduce((a, r) => a + r.n, 0), readyForPickup: inShop.find((r) => r.status === "ready")?.n ?? 0,
       myOpen: inShop.reduce((a, r) => a + r.mine, 0), lowStock: low[0]?.n ?? 0,

@@ -5,6 +5,5 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": { "test": "vitest run" },
-  "dependencies": { "zod": "^4.6.7" },
   "devDependencies": { "vitest": "^5.0.5" }
 }

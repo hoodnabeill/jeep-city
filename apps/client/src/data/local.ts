@@ -378,8 +378,11 @@ export function localGet(path: string): unknown {
   }
   if (p === "/dashboard") {
     const inShop = T("workOrders").filter((w) => ["open", "ready"].includes(w.status));
-    const minOf = new Map(T("itemVariants").map((v) => [v.id, v.minQtyMilli]));
-    return { carsInShop: inShop.length, readyForPickup: inShop.filter((w) => w.status === "ready").length, myOpen: 0, lowStock: T("stockLevels").filter((s) => (minOf.get(s.variantId) ?? 0) > 0 && s.qtyMilli <= minOf.get(s.variantId)).length };
+    // The server's low-stock rule (lowStockWhere, H3): a live variant of a live, stock-tracked item, at or under its minimum (no stock row = 0).
+    const tracked = new Set(T("items").filter((i) => live(i) && i.trackStock).map((i) => i.id));
+    const qtyOf = new Map(T("stockLevels").map((s) => [s.variantId, s.qtyMilli]));
+    const lowStock = T("itemVariants").filter((v) => live(v) && tracked.has(v.itemId) && v.minQtyMilli > 0 && (qtyOf.get(v.id) ?? 0) <= v.minQtyMilli).length;
+    return { carsInShop: inShop.length, readyForPickup: inShop.filter((w) => w.status === "ready").length, myOpen: 0, lowStock };
   }
   return undefined;
 }

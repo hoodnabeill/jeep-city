@@ -11,3 +11,4 @@ export * from "./page-cache";
 export * from "./visibility";
 export * from "./servers";
 export * from "./offline-queue";
+export * from "./payments";

@@ -5,7 +5,7 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { amountInWords, cairoDay, can, CATEGORIES, computeTotals, deniedMessage, LIMIT_MSG, savedVatBp, totalsInRange, uuidv7, type Category, type Discount, type Totals, type VatRates } from "@jc/core";
+import { amountInWords, cairoDay, can, CATEGORIES, netByMethod, computeTotals, deniedMessage, LIMIT_MSG, savedVatBp, totalsInRange, uuidv7, type Category, type Discount, type Totals, type VatRates } from "@jc/core";
 import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import {
@@ -13,14 +13,15 @@ import {
 } from "../db/schema";
 import { getSetting } from "./settings";
 import { statementHidden } from "./prices";
-import { AppError, notFound } from "../errors";
+import { AppError, notFound, ptText } from "../errors";
 import { nextNumber } from "./numbering";
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { repeatOf } from "./repeat";
 import { bpIn, int, ptIn, qtyIn } from "../http";
 import { requireReport } from "./condition";
-import { askPaymentConfirm, checkReceiver, confirmationsFor, stopPaymentConfirms } from "./confirm";
+import { askPaymentConfirm, confirmationsFor, stopPaymentConfirms } from "./confirm";
 import { insertCash } from "./cash";
+import { checkMethod } from "./paymentMethods";
 
 const DiscountIn = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("amount"), valuePt: ptIn.nonnegative() }),
@@ -77,25 +78,20 @@ export async function totalsFor(tx: Db, statementLines: { category: Category; qt
   // A discount bigger than its own section is a typo (an extra zero), never a real discount.
   for (const c of Object.keys(discounts) as Category[]) {
     const d = discounts[c];
-    if (d?.mode === "amount" && d.valuePt > totals.gross[c]) throw new AppError(422, "discount_too_big", `خصم ${CATEGORY_LABEL[c] ?? c} (${fmt(d.valuePt)}) أكبر من إجماليها (${fmt(totals.gross[c])}).`, { category: c, grossPt: totals.gross[c] });
+    if (d?.mode === "amount" && d.valuePt > totals.gross[c]) throw new AppError(422, "discount_too_big", `خصم ${CATEGORY_LABEL[c] ?? c} (${ptText(d.valuePt)}) أكبر من إجماليها (${ptText(totals.gross[c])}).`, { category: c, grossPt: totals.gross[c] });
   }
   return totals;
 }
 
 const CATEGORY_LABEL: Partial<Record<Category, string>> = { labor: "المصنعيات", part: "قطع الغيار", oil: "الزيوت", material: "الخامات", paint: "الدهان", service: "الخدمات" };
-const fmt = (pt: number) => (pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 export async function validatePayments(tx: Db, list: z.infer<typeof PaymentIn>[], duePt: number) {
   const methods = await tx.select().from(paymentMethods);
   for (const p of list) {
-    const m = methods.find((x) => x.id === p.methodId);
-    if (!m || !m.active) throw new AppError(422, "bad_method", "طريقة الدفع غير موجودة أو غير مفعّلة.");
-    if (m.needsReference && !p.reference) throw new AppError(422, "reference_required", `اكتب رقم المرجع لدفعة ${m.label}.`);
-    if (p.receiverId && (m.isCash || m.isCredit)) throw new AppError(422, "bad_receiver", "المستلم بيتحدد لدفعة إنستاباي أو تحويل بس.");
-    if (p.receiverId) await checkReceiver(tx, p.receiverId);
+    await checkMethod(tx, methods.find((x) => x.id === p.methodId), { credit: true, reference: p.reference, receiverId: p.receiverId, badMessage: "طريقة الدفع غير موجودة أو غير مفعّلة." });
   }
   const sum = list.reduce((a, p) => a + p.amountPt, 0);
-  if (sum !== duePt) throw new AppError(422, "payments_mismatch", `مجموع الدفعات (${fmt(sum)}) لا يساوي المطلوب (${fmt(duePt)}).`, { sumPt: sum, duePt });
+  if (sum !== duePt) throw new AppError(422, "payments_mismatch", `مجموع الدفعات (${ptText(sum)}) لا يساوي المطلوب (${ptText(duePt)}).`, { sumPt: sum, duePt });
   return methods;
 }
 
@@ -115,8 +111,8 @@ export async function recordPayments(tx: Db, actor: Actor, st: { id: string; cus
 
 /** Net paid per method for a statement (payments minus refunds), only the methods still holding money: the revision record. */
 async function netPayments(tx: Db, statementId: string) {
-  const rows = await tx.select({ methodId: payments.methodId, net: sql<string>`sum(${payments.amountPt})` }).from(payments).where(eq(payments.statementId, statementId)).groupBy(payments.methodId);
-  return rows.map((r) => ({ methodId: r.methodId, amountPt: Number(r.net) })).filter((r) => r.amountPt > 0);
+  const rows = await tx.select({ methodId: payments.methodId, amountPt: payments.amountPt }).from(payments).where(eq(payments.statementId, statementId)).orderBy(payments.createdAt);
+  return netByMethod(rows).map(({ methodId, amountPt }) => ({ methodId, amountPt }));
 }
 
 /** Signed net per method of every payment row on a statement: payments, refunds, and the refunds of its sales returns. */
@@ -286,7 +282,7 @@ export async function editStatement(db: Db, actor: Actor, statementId: string, r
       await recordPayments(tx, actor, st, input.payments, methods, "statement");
     } else {
       const paid = (await methodNets(tx, st.id)).reduce((a, p) => a + p.amountPt, 0);
-      if (paid !== owedPt) throw new AppError(422, "payments_mismatch", `المطلوب أصبح ${fmt(owedPt)}. عدّل الدفعات ليساوي مجموعها المطلوب الجديد.`, { duePt: owedPt, paidPt: paid });
+      if (paid !== owedPt) throw new AppError(422, "payments_mismatch", `المطلوب أصبح ${ptText(owedPt)}. عدّل الدفعات ليساوي مجموعها المطلوب الجديد.`, { duePt: owedPt, paidPt: paid });
     }
     const delta = totals.amountDuePt - st.amountDuePt;
     if (delta) await tx.insert(customerLedger).values({ id: uuidv7(), customerId: st.customerId, amountPt: delta, kind: "statement_edit", refType: "statement", refId: st.id, createdBy: actor.id });

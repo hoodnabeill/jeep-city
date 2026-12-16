@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { amountInWords, BILL_READERS, cairoDay, can, deniedMessage, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
+import { amountInWords, BILL_READERS, cairoDay, can, deniedMessage, netByMethod, paidNetPt, returnValuePt, searchKey, seesPhones, uuidv7, WALK_IN_CUSTOMER_ID, westernDigits, type Totals } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requireAnyPerm, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -17,6 +17,14 @@ import { once } from "./repeat";
 import { PaymentIn, recordPayments, totalsFor, validatePayments } from "./statements";
 import { guardOverIssue, lineCategory, lockLevel, mainWarehouseId, move } from "./stock";
 import { insertCash } from "./cash";
+import { searchKeySql } from "../db/sqlutil";
+
+/** One statement's paid amount and the methods still holding money (core netByMethod), from per-method nets. */
+function paidOf(pays: { statementId: string | null; methodId: string; net: string }[], methods: { id: string; isCredit: boolean }[], id: string) {
+  const rows = pays.filter((p) => p.statementId === id).map((p) => ({ methodId: p.methodId, amountPt: Number(p.net) }));
+  return { paidPt: paidNetPt(rows, (m) => !!methods.find((x) => x.id === m)?.isCredit), held: netByMethod(rows).map((x) => x.methodId) };
+}
+import { resolveMethod } from "./paymentMethods";
 import { int, ptIn, qtyIn } from "../http";
 
 
@@ -38,12 +46,11 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const methods = await db.select().from(paymentMethods);
     const hidden = await hiddenStatements(db, actorOf(req), rows.map(({ s }) => s));
     return rows.map(({ s, c, v, woNumber, by }) => {
-      const mine = pays.filter((p) => p.statementId === s.id && Number(p.net) > 0);
-      const paidPt = mine.filter((p) => !methods.find((m) => m.id === p.methodId)?.isCredit).reduce((a, p) => a + Number(p.net), 0);
+      const { paidPt, held } = paidOf(pays, methods, s.id);
       const off = hidden.has(s.id);
       return {
         id: s.id, number: s.number, kind: s.kind, status: s.status, date: s.statementDate, exitAt: s.exitAt, amountDuePt: off ? null : s.amountDuePt, paidPt: off ? null : paidPt,
-        methods: mine.map((p) => p.methodId), customer: s.buyerName ? { ...c, name: s.buyerName } : c, vehicle: v?.id ? v : null, workOrderNumber: woNumber, by, ...(off ? { pricesHidden: true } : {}),
+        methods: held, customer: s.buyerName ? { ...c, name: s.buyerName } : c, vehicle: v?.id ? v : null, workOrderNumber: woNumber, by, ...(off ? { pricesHidden: true } : {}),
       };
     });
   });
@@ -121,10 +128,6 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     return res;
   });
 
-  /** searchKey() in SQL, for the typed buyer name (no key column): drop marks, tatweel, spaces and dots; one form per letter. */
-  const keyOf = (col: typeof statements.buyerName) =>
-    sql`lower(translate(regexp_replace(coalesce(${col}, ''), ${"[ً-ٰـ \t._/-]"}, '', 'g'), 'أإآٱةىؤئ', 'ااااهيوي'))`;
-
   /** «سجل البيع المباشر»: direct sales newest first, with the buyer (typed or registered), items and amounts; old-price rules apply. */
   app.get("/direct-sales", { preHandler: [auth, requirePerm("statement.create")] }, async (req) => {
     const q = z.object({ q: z.string().max(60).optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
@@ -134,7 +137,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const rows = await db.select({ s: statements, c: { name: customers.name, mobile: customers.mobile } }).from(statements).innerJoin(customers, eq(customers.id, statements.customerId))
       .where(and(
         eq(statements.kind, "direct_sale"), q.from ? gte(statements.statementDate, q.from) : undefined, q.to ? lte(statements.statementDate, q.to) : undefined,
-        key ? or(sql`${statements.number}::text like ${like}`, sql`${keyOf(statements.buyerName)} like ${like}`, phones ? ilike(statements.buyerMobile, like) : undefined, ilike(customers.nameKey, like), phones ? ilike(customers.mobile, like) : undefined) : undefined,
+        key ? or(sql`${statements.number}::text like ${like}`, sql`${searchKeySql(statements.buyerName)} like ${like}`, phones ? ilike(statements.buyerMobile, like) : undefined, ilike(customers.nameKey, like), phones ? ilike(customers.mobile, like) : undefined) : undefined,
       )).orderBy(desc(statements.statementDate), desc(statements.createdAt)).limit(q.limit);
     const ids = rows.map((r) => r.s.id);
     const lines = ids.length ? await db.select({ statementId: docLines.statementId, name: docLines.name }).from(docLines).where(and(inArray(docLines.statementId, ids), isNull(docLines.archivedAt))).orderBy(docLines.createdAt) : [];
@@ -143,7 +146,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const hidden = await hiddenStatements(db, actorOf(req), rows.map(({ s }) => s));
     return rows.map(({ s, c }) => {
       const names = lines.filter((l) => l.statementId === s.id).map((l) => l.name);
-      const paidPt = pays.filter((p) => p.statementId === s.id && Number(p.net) > 0 && !methods.find((m) => m.id === p.methodId)?.isCredit).reduce((a, p) => a + Number(p.net), 0);
+      const { paidPt } = paidOf(pays, methods, s.id);
       const off = hidden.has(s.id);
       return {
         id: s.id, number: s.number, date: s.statementDate, exitAt: s.exitAt, status: s.status, counter: s.customerId === WALK_IN_CUSTOMER_ID,
@@ -164,7 +167,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
         eq(statements.kind, "direct_sale"), eq(statements.customerId, WALK_IN_CUSTOMER_ID), isNotNull(statements.buyerName),
         // The default name with no mobile says nothing about who it was.
         sql`not (${statements.buyerName} = ${COUNTER_NAME} and ${statements.buyerMobile} is null)`,
-        key ? or(sql`${keyOf(statements.buyerName)} like ${`%${key}%`}`, digits ? ilike(statements.buyerMobile, `%${digits}%`) : undefined) : undefined,
+        key ? or(sql`${searchKeySql(statements.buyerName)} like ${`%${key}%`}`, digits ? ilike(statements.buyerMobile, `%${digits}%`) : undefined) : undefined,
       )).groupBy(statements.buyerName, statements.buyerMobile).orderBy(sql`${last} desc`).limit(8);
     return rows;
   });
@@ -192,8 +195,7 @@ export function salesRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       if (st.status === "cancelled") throw new AppError(409, "cancelled", "البيان ملغي. لا يمكن عمل مرتجع منه.");
       // The return's value is an amount of the statement: a user who may not see its prices cannot make one.
       if (await statementHidden(tx, actor, st.id)) throw new AppError(403, "prices_hidden", "الأسعار القديمة مخفية لحسابك. المرتجع من البيان ده يعمله حد يشوف أسعاره.");
-      const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, r.refundMethodId));
-      if (!m || !m.active) throw new AppError(422, "bad_method", "اختر طريقة رد المبلغ.");
+      const m = await resolveMethod(tx, r.refundMethodId, { credit: true, badMessage: "اختر طريقة رد المبلغ." });
       // The hidden «عميل كاونتر» has no account to hold a credit: a counter buyer gets the money back.
       if (m.isCredit && st.customerId === WALK_IN_CUSTOMER_ID) throw new AppError(422, "counter_credit", "عميل الكاونتر بياخد فلوسه. اختار طريقة رد غير الآجل.");
       const totals = (st.totals ?? {}) as Partial<Totals>;

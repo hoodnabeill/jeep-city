@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { egp, qty, uuidv7 } from "@jc/core";
+import { egp, qty, roleDefaults, uuidv7 } from "@jc/core";
 import { auditLog } from "../src/db/schema";
 import { level } from "../src/modules/stock";
 import { setup } from "./helpers";
@@ -254,7 +254,10 @@ describe("settings and dashboard", () => {
     expect((await call("GET", "/settings", t.engineerToken)).json()["print.ack"]).toBe("تم الاستلام");
     expect((await call("PUT", "/numbers/work_order", t.adminToken, { next: 13549 })).statusCode).toBe(422);
     expect((await call("PUT", "/numbers/work_order", t.adminToken, { next: 20000 })).statusCode).toBe(200);
-    expect((await call("PATCH", `/users/${t.adminId}`, t.adminToken, { active: false })).statusCode).toBe(422);
+    // Nobody switches their own account off: an engineer trusted with user management tries.
+    expect((await call("PATCH", `/users/${t.engineerId}`, t.adminToken, { permissions: [...roleDefaults("engineer"), "settings.manage"] })).statusCode).toBe(200);
+    expect((await call("PATCH", `/users/${t.engineerId}`, t.engineerToken, { active: false })).json().error.code).toBe("self_lockout");
+    expect((await call("PATCH", `/users/${t.engineerId}`, t.adminToken, { permissions: null })).statusCode).toBe(200);
   });
 
   it("dashboard: money only for Admin", async () => {

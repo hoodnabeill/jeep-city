@@ -4,7 +4,7 @@
  * A statement saved today always shows, so whoever closes a job can still print it and collect.
  * A user who cannot see bill prices at all (seesBillPrice: reception only) sees no statement amounts, today's included.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { cairoDay, priceHistoryLimit, seesBillPrice } from "@jc/core";
 import type { Actor } from "../audit";
 import type { Db } from "../db/client";
@@ -39,12 +39,4 @@ export async function statementHidden(db: Db, actor: Actor, statementId: string 
   const [st] = await db.select({ id: statements.id, vehicleId: statements.vehicleId, customerId: statements.customerId, statementDate: statements.statementDate })
     .from(statements).where(eq(statements.id, statementId));
   return !!st && (await hiddenStatements(db, actor, [st])).has(st.id);
-}
-
-/** Load the rows behind a list of statement ids, then hide; for lists that only carry ids. */
-export async function hiddenByIds(db: Db, actor: Actor, ids: string[]): Promise<Set<string>> {
-  if (!ids.length || (priceHistoryLimit(actor) === null && seesBillPrice(actor))) return new Set();
-  const rows = await db.select({ id: statements.id, vehicleId: statements.vehicleId, customerId: statements.customerId, statementDate: statements.statementDate })
-    .from(statements).where(and(inArray(statements.id, ids)));
-  return hiddenStatements(db, actor, rows);
 }

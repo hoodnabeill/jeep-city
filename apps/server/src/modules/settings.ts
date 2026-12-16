@@ -1,6 +1,7 @@
-/** Shop settings: the first-run defaults, and one reader that falls back to them. */
+/** Shop settings: the first-run defaults, one reader that falls back to them, and the writers. */
 import { eq } from "drizzle-orm";
 import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS } from "@jc/core";
+import { audit, type Actor } from "../audit";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 
@@ -76,4 +77,29 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
 export async function getSetting<T = unknown>(db: Db, key: string): Promise<T> {
   const [r] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, key));
   return (r?.value ?? DEFAULT_SETTINGS[key]) as T;
+}
+
+/** Save one setting and audit the change (prev → next). */
+export async function putSetting(db: Db, actor: Actor, key: string, next: unknown, prev: unknown) {
+  await db.insert(settings).values({ key, value: next ?? null, updatedBy: actor.id })
+    .onConflictDoUpdate({ target: settings.key, set: { value: next ?? null, updatedAt: new Date(), updatedBy: actor.id } });
+  await audit(db, actor, "settings.update", "setting", key, prev ?? null, next);
+}
+
+/**
+ * Read-modify-write of one setting (a list someone adds to): in one transaction with the row locked, so two devices
+ * adding at the same moment both land (H14). `change` gets the current value and returns the new one, or undefined
+ * to leave it as it is. Returns the value after the change.
+ */
+export async function updateSetting<T>(db: Db, actor: Actor, key: string, change: (current: T) => T | undefined): Promise<T> {
+  return db.transaction(async (tx) => {
+    // The row to lock (bootstrap writes every default; this only covers a key that was never written).
+    await tx.insert(settings).values({ key, value: DEFAULT_SETTINGS[key] ?? null }).onConflictDoNothing();
+    const [r] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).for("update");
+    const current = (r?.value ?? DEFAULT_SETTINGS[key]) as T;
+    const next = change(current);
+    if (next === undefined) return current;
+    await putSetting(tx, actor, key, next, current);
+    return next;
+  });
 }

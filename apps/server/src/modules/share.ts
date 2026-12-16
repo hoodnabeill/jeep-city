@@ -6,7 +6,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { and, desc, eq, isNull } from "drizzle-orm";
-import { firstName, seesBillPrice, uuidv7 } from "@jc/core";
+import { firstName, paidNetPt, seesBillPrice, uuidv7 } from "@jc/core";
 import { z } from "zod";
 import { actorOf } from "../auth/auth";
 import type { Db } from "../db/client";
@@ -45,8 +45,8 @@ export function shareRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     if (!row) throw GONE();
     const [st] = await db.select().from(statements).where(and(eq(statements.workOrderId, t.docId), eq(statements.status, "final"))).orderBy(desc(statements.createdAt)).limit(1);
     const lines = await db.select({ name: docLines.name, category: docLines.category }).from(docLines).where(and(eq(docLines.workOrderId, t.docId), isNull(docLines.archivedAt)));
-    const paid = st ? (await db.select({ amountPt: payments.amountPt, credit: paymentMethods.isCredit }).from(payments).innerJoin(paymentMethods, eq(paymentMethods.id, payments.methodId)).where(eq(payments.statementId, st.id)))
-      .filter((p) => !p.credit).reduce((a, p) => a + p.amountPt, 0) : 0;
+    const pays = st ? await db.select({ methodId: payments.methodId, amountPt: payments.amountPt, credit: paymentMethods.isCredit }).from(payments).innerJoin(paymentMethods, eq(paymentMethods.id, payments.methodId)).where(eq(payments.statementId, st.id)).orderBy(payments.createdAt) : [];
+    const paid = paidNetPt(pays, (m) => pays.some((p) => p.methodId === m && p.credit));
     // A link made by someone who may not see bill prices (reception only) must not show them the amounts: it shows none.
     const [by] = t.createdBy ? await db.select({ role: users.role, permissions: users.permissions, owner: users.isOwner }).from(users).where(eq(users.id, t.createdBy)) : [];
     const amounts = !!by && seesBillPrice(by);

@@ -10,12 +10,14 @@ import { cairoDay, salaryLine, suggestedAdvance, uuidv7 } from "@jc/core";
 import { audit } from "../audit";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
-import { employees, paymentMethods, salaryPayments, staffEntries, users } from "../db/schema";
-import { AppError, notFound } from "../errors";
+import { employees, salaryPayments, staffEntries, users } from "../db/schema";
+import { rows, cairoBetween, type Row } from "../db/sqlutil";
+import { AppError, notFound, ptText } from "../errors";
 import { Id, int, ptIn } from "../http";
 import { findEmployee, oneOf, owed } from "./employees";
 import { once } from "./repeat";
 import { insertCash } from "./cash";
+import { resolveMethod } from "./paymentMethods";
 
 /** A salary payment of month m that nobody cancelled (p is its alias). */
 const PAID = (m: string) => sql`p.month = ${m} and p.reversal_of is null and not exists (select 1 from salary_payments r where r.reversal_of = p.id)`;
@@ -30,13 +32,10 @@ const CASH: Partial<Record<(typeof STAFF_KINDS)[number], { sign: 1 | -1; kind: s
 const Month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "الشهر بالشكل 2026-11.");
 // 2026/12, not 2026-12: after Arabic text the bidi algorithm flips a hyphenated month into 12-2026.
 const slash = (m: string) => m.replace("-", "/");
-const egpText = (pt: number) => `${(pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} ج`;
 const lastDay = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
-type Row = Record<string, unknown>;
-const rows = async (db: Db, q: ReturnType<typeof sql>) => ((await db.execute(q)) as unknown as { rows: Row[] }).rows;
-
-const monthDay = (col: string, m: string) => sql.raw(`(${col} at time zone 'Africa/Cairo')::date between '${m}-01'::date and '${lastDay(m)}'::date`);
+/** True when a table-alias column (e.g. "b.given_at") falls in month m (Cairo days). */
+const monthDay = (col: string, m: string) => cairoBetween(sql.raw(col), `${m}-01`, lastDay(m));
 
 /**
  * The salary sheet of one month (Cairo): a row per live employee with a base salary, or any bonus, deduction, advance or payment that month.
@@ -68,8 +67,9 @@ export async function payrollSheet(db: Db, month: string) {
       paymentId: r.paymentId ?? null, paidAt: r.paidAt ?? null,
       changedAfterPay: paid && (n("bonusPt") !== n("paidBonusPt") || n("deductionPt") !== n("paidDeductionPt")),
     };
-    // An unpaid net can be negative until the owner lowers the deductions; the pay dialog shows that error.
-    return { ...row, netPt: paid ? n("paidNetPt") : row.basePt + row.bonusPt - row.deductionPt - advancePt - row.debtPt };
+    // An unpaid net can be negative until the owner lowers the deductions; the pay dialog shows that error (salaryLine's
+    // error is not raised here, so a month stays viewable).
+    return { ...row, netPt: paid ? n("paidNetPt") : salaryLine(row).netPt };
   });
 }
 
@@ -79,7 +79,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
   app.get("/staff", { preHandler: manage }, async (req) => {
     const { month } = z.object({ month: Month }).parse(req.query);
     const from = `${month}-01`, to = lastDay(month);
-    const inMonth = (col: string) => sql.raw(`(${col} at time zone 'Africa/Cairo')::date between '${from}'::date and '${to}'::date`);
+    const inMonth = (col: string) => cairoBetween(sql.raw(col), from, to);
     const people = await rows(db, sql`
       select p.id as "employeeId", p.user_id as "userId", p.technician_id as "technicianId", p.name, coalesce(p.job, '') as role, p.active,
         coalesce(sum(${owed("e")}), 0) as "owedPt",
@@ -130,10 +130,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const money = !!CASH[e.kind]; // debt and deduction move no money: no method
       let method: string | null = money ? "cash" : null;
       if (money && e.paymentMethodId) {
-        const [m] = await tx.select().from(paymentMethods).where(eq(paymentMethods.id, e.paymentMethodId));
-        if (!m || !m.active || m.isCredit) throw new AppError(422, "bad_method", "طريقة الدفع دي مش متاحة.");
-        if (cash && !m.isCash) throw new AppError(422, "not_cash", `${m.label} مش بيعدّي على خزنة المحل. اختار «من برا الخزنة» أو كاش.`);
-        method = m.id;
+        method = (await resolveMethod(tx, e.paymentMethodId, { drawer: !!cash })).id;
       }
       const at = e.at ? new Date(`${e.at}T12:00:00+02:00`) : new Date();
       await tx.insert(staffEntries).values({ id, employeeId: person.id, userId: person.userId, technicianId: person.technicianId, kind: e.kind, amountPt: e.amountPt, at, fromCash: !!cash, note: e.note ?? null, approvedBy: e.approvedById ?? actor.id, paymentMethodId: method, createdBy: actor.id });
@@ -174,7 +171,7 @@ export function staffRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
       const bonusPt = Number(live.bonus), deductionPt = Number(live.deduction);
       const line = salaryLine({ basePt: f.baseSalaryPt, bonusPt, deductionPt, advancePt: b.advancePt, debtPt: b.debtPt, owedPt: Number(live.owed) });
       if (line.error) throw new AppError(422, "bad_salary", line.error);
-      if (b.netPt !== undefined && b.netPt !== line.netPt) throw new AppError(409, "net_changed", `الصافي اتغير: كان ${egpText(b.netPt)} وبقى ${egpText(line.netPt)}. افتح الشيت تاني.`, { sentPt: b.netPt, netPt: line.netPt });
+      if (b.netPt !== undefined && b.netPt !== line.netPt) throw new AppError(409, "net_changed", `الصافي اتغير: كان ${ptText(b.netPt)} ج وبقى ${ptText(line.netPt)} ج. افتح الشيت تاني.`, { sentPt: b.netPt, netPt: line.netPt });
       const at = b.paidAt ? new Date(`${b.paidAt}T12:00:00+02:00`) : new Date();
       const cash = b.fromCash && line.netPt > 0;
       await tx.insert(salaryPayments).values({ id, employeeId: f.id, month: b.month, basePt: f.baseSalaryPt, bonusPt, deductionPt, advancePt: b.advancePt, debtPt: b.debtPt, netPt: line.netPt, paidAt: at, fromCash: cash, note: b.note ?? null, createdBy: actor.id });

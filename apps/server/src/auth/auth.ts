@@ -11,6 +11,7 @@ import type { Db } from "../db/client";
 import { auditLog, pushSubscriptions, sessions, users } from "../db/schema";
 import { closeStreams } from "./live";
 import { loginLimiter } from "./login-limit";
+import { assertCanManage } from "./manage";
 import { AppError } from "../errors";
 
 /** Only the sync push handler knows this, so only its internal replays can claim to be offline writes. */
@@ -244,10 +245,9 @@ export function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const id = userId ?? me.id;
     if (id === me.id) return id;
     if (!can(me, "settings.manage")) throw new AppError(403, "forbidden", deniedMessage("settings.manage"));
-    const [u] = await db.select({ owner: users.isOwner, role: users.role }).from(users).where(eq(users.id, id));
+    const [u] = await db.select({ id: users.id, isOwner: users.isOwner, role: users.role }).from(users).where(eq(users.id, id));
     if (!u) throw new AppError(404, "not_found", "المستخدم غير موجود.");
-    if (u.owner) throw new AppError(403, "owner_locked", "حساب المالك مقفول: محدش يقدر يغيّره غير صاحبه.");
-    if (u.role === "admin" && !me.owner) throw new AppError(403, "owners_only", "حسابات الإدارة يضيفها ويعدّلها المالك بس.");
+    assertCanManage(me, u);
     return id;
   };
   const Who = z.object({ userId: z.uuid().optional() });

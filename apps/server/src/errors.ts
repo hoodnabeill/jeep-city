@@ -10,6 +10,9 @@ export class AppError extends Error {
 
 export const notFound = (what: string) => new AppError(404, "not_found", `${what} غير موجود.`);
 
+/** Piasters as pounds for a message: 123450 → «1,234.5». */
+export const ptText = (pt: number) => (pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
 export function errorHandler(err: FastifyError | Error, req: FastifyRequest, reply: FastifyReply) {
   if (err instanceof AppError) {
     return reply.status(err.status).send({ error: { code: err.code, message: err.message, details: err.details } });

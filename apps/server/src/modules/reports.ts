@@ -4,23 +4,22 @@
  * Dates are shop days in Cairo; a statement's day is its statement_date.
  */
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { sql, type SQL } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { cairoDay, can, deniedMessage, type Action } from "@jc/core";
+import { cairoDay, can, deniedMessage, owedAfterPt, type Action } from "@jc/core";
 import { actorOf, requirePerm } from "../auth/auth";
 import type { Db } from "../db/client";
+import { cairoDate, lineValueSql, rows } from "../db/sqlutil";
 import { AppError } from "../errors";
 import { payrollSheet } from "./staff";
+import { lowStockWhere } from "./items";
+import { items, itemVariants, stockLevels } from "../db/schema";
 
 export type Col = { key: string; label: string; type: "text" | "date" | "int" | "money" | "qty" };
 export type Report = { title: string; columns: Col[]; rows: Record<string, unknown>[]; totals?: Record<string, number>; summary?: Record<string, number>; note?: string };
 
 const Q = z.object({ from: z.iso.date(), to: z.iso.date() });
-const day = (col: SQL) => sql`(${col} at time zone 'Africa/Cairo')::date`;
-
-async function rows(db: Db, q: SQL): Promise<Record<string, unknown>[]> {
-  return ((await db.execute(q)) as unknown as { rows: Record<string, unknown>[] }).rows;
-}
+const day = cairoDate;
 /** Postgres sends bigint sums as strings. Only columns declared money, qty or int become numbers; text such as phones and item codes keeps its leading zeros. */
 const typed = (columns: Col[], rs: Record<string, unknown>[]) => {
   const numeric = new Set(columns.filter((c) => c.type === "money" || c.type === "qty" || c.type === "int").map((c) => c.key));
@@ -238,7 +237,7 @@ export const REPORTS: Record<string, ReportDef> = {
   "stock-value": {
     title: "قيمة المخزون", ranged: false, costKeys: ["cost", "value"],
     async run(db) {
-      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, max(sl.avg_cost_pt) as cost, sum(sl.qty_milli * sl.avg_cost_pt / 1000) as value, sum(sl.qty_milli * v.sell_price_pt / 1000) as "sellValue"
+      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, max(sl.avg_cost_pt) as cost, sum(${lineValueSql(sql`sl.qty_milli`, sql`sl.avg_cost_pt`)}) as value, sum(${lineValueSql(sql`sl.qty_milli`, sql`v.sell_price_pt`)}) as "sellValue"
         from stock_levels sl join item_variants v on v.id = sl.variant_id join items i on i.id = v.item_id
         where sl.qty_milli > 0 and i.archived_at is null group by i.id order by value desc`);
       return { rows: rs, totals: sum(rs, ["value", "sellValue"]), columns: [
@@ -249,10 +248,10 @@ export const REPORTS: Record<string, ReportDef> = {
   "low-stock": {
     title: "أصناف تحت الحد الأدنى", ranged: false,
     async run(db) {
-      const rs = await rows(db, sql`select i.name_ar as name, i.code, coalesce(sl.qty_milli, 0) as qty, v.min_qty_milli as min, i.location
-        from item_variants v join items i on i.id = v.item_id left join stock_levels sl on sl.variant_id = v.id
-        where v.archived_at is null and i.archived_at is null and i.track_stock and v.min_qty_milli > 0 and coalesce(sl.qty_milli, 0) <= v.min_qty_milli
-        order by coalesce(sl.qty_milli, 0) - v.min_qty_milli`);
+      const onHand = sql<number>`coalesce(${stockLevels.qtyMilli}, 0)`;
+      const rs = await db.select({ name: items.nameAr, code: items.code, qty: onHand, min: itemVariants.minQtyMilli, location: items.location })
+        .from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
+        .where(lowStockWhere()).orderBy(sql`${onHand} - ${itemVariants.minQtyMilli}`);
       return { rows: rs, columns: [
         { key: "name", label: "الصنف", type: "text" }, { key: "code", label: "الكود", type: "text" }, { key: "qty", label: "الرصيد", type: "qty" },
         { key: "min", label: "الحد الأدنى", type: "qty" }, { key: "location", label: "المكان", type: "text" }] };
@@ -261,7 +260,7 @@ export const REPORTS: Record<string, ReportDef> = {
   "slow-movers": {
     title: "الأصناف الراكدة (لم تُصرف 90 يومًا)", ranged: false, costKeys: ["value"],
     async run(db) {
-      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, sum(sl.qty_milli * sl.avg_cost_pt / 1000) as value,
+      const rs = await rows(db, sql`select i.name_ar as name, i.code, sum(sl.qty_milli) as qty, sum(${lineValueSql(sql`sl.qty_milli`, sql`sl.avg_cost_pt`)}) as value,
           (select max(${day(sql`m.created_at`)})::text from stock_movements m join item_variants v2 on v2.id = m.variant_id where v2.item_id = i.id and m.qty_milli < 0) as "lastOut"
         from stock_levels sl join item_variants v on v.id = sl.variant_id join items i on i.id = v.item_id
         where sl.qty_milli > 0 and i.archived_at is null and not exists (
@@ -360,7 +359,7 @@ export const REPORTS: Record<string, ReportDef> = {
     /** The salary sheet of the month of `from`, for print and Excel. The extra keys (ids, owed, flags) are for the salary screen. */
     async run(db, from) {
       const rs = (await payrollSheet(db, from.slice(0, 7))).map((r) => ({
-        ...r, changedAfterPay: r.changedAfterPay ? 1 : 0, owedAfterPt: r.paymentId ? r.owedPt : r.owedPt - r.advancePt - r.debtPt,
+        ...r, changedAfterPay: r.changedAfterPay ? 1 : 0, owedAfterPt: r.paymentId ? r.owedPt : owedAfterPt(r),
         status: r.paymentId ? `اتقبض ${cairoDay(new Date(r.paidAt as string)).replaceAll("-", "/")}` : "لسه",
       }));
       return {

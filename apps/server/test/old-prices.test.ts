@@ -152,6 +152,8 @@ describe("users carry the limit", () => {
   });
 
   it("a new engineer starts at 0, a new admin at all", async () => {
+    // Only an owner adds admin accounts (assertCanManage); what src/tools/set-owners.ts does.
+    await t.db.update(users).set({ isOwner: true }).where(eq(users.id, t.adminId));
     const e = await call("POST", "/users", { username: "samir", displayName: "سمير", role: "engineer", password: "samir-pass-1" });
     const a = await call("POST", "/users", { username: "mona", displayName: "منى", role: "admin", password: "mona-pass-12" });
     const s = await call("POST", "/users", { username: "tarek", displayName: "طارق", role: "engineer", password: "tarek-pass-1", priceHistoryLimit: 2 });

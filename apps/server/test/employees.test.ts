@@ -69,11 +69,6 @@ describe("employee files", () => {
     await call("PATCH", `/employees/${r.json().id}`, t.adminToken, { active: true });
     const [on] = await t.db.select().from(technicians).where(eq(technicians.id, f.technicianId));
     expect(on.active).toBe(true);
-    // The technician switch in settings moves the file too.
-    await call("PATCH", `/technicians/${f.technicianId}`, t.adminToken, { active: false });
-    expect((await fileOf(r.json().id)).active).toBe(false);
-    await call("PATCH", `/technicians/${f.technicianId}`, t.adminToken, { active: true });
-    expect((await fileOf(r.json().id)).active).toBe(true);
 
     // An unlinked file switched on as a technician keeps its own id: the technician's trigger-made file is dropped.
     const plain = (await call("POST", "/employees", t.adminToken, { name: "مصطفى الدهان" })).json().id;

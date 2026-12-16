@@ -13,6 +13,7 @@
     "demo": "tsx src/demo.ts",
     "import:byte": "tsx src/import/byte.ts",
     "import:labor": "tsx src/import/labor.ts",
+    "import:items": "tsx src/import/items.ts",
     "set-owners": "tsx src/tools/set-owners.ts"
   },
   "dependencies": {

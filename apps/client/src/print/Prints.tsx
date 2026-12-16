@@ -7,7 +7,7 @@ import { useApi, useSetting } from "../data/hooks";
 import { api } from "../data/api";
 import { STATEMENT_KIND, type Customer, type Line, type PaymentMethod, type Statement, type WorkOrder } from "../data/types";
 import { PageState } from "../shell/Shell";
-import { seesBillPrice, seesShelfPrice } from "@jc/core";
+import { netByMethod, seesBillPrice, seesShelfPrice } from "@jc/core";
 import { queryParam, useSession } from "../lib";
 import { lineAmount, NO_VAT, totalsOf, wordsOf, type Vat } from "../screens/lines";
 import { CarDiagram, MARK_KIND, toDiagramMarks } from "../screens/CarDiagram";
@@ -175,11 +175,7 @@ function useStatementPrint(id: string) {
   return { ready: !!ready, error, s: st.data!, wo: wo.data, customerName: wo.data?.customer.name ?? st.data?.buyerName ?? cust.data?.name ?? "", mobile: wo.data?.customer.mobile ?? (st.data?.buyerName ? st.data.buyerMobile : cust.data?.mobile) ?? "", methods: methods.data ?? [], shop: shop! };
 }
 
-function netPayments(s: Statement) {
-  const m = new Map<string, { amountPt: number; reference: string | null }>();
-  for (const p of s.payments) { const x = m.get(p.methodId) ?? { amountPt: 0, reference: null }; m.set(p.methodId, { amountPt: x.amountPt + p.amountPt, reference: p.reference ?? x.reference }); }
-  return [...m].filter(([, x]) => x.amountPt > 0).map(([methodId, x]) => ({ methodId, ...x }));
-}
+const netPayments = (s: Statement) => netByMethod(s.payments);
 
 export function PrintStatement({ id }: { id: string }) {
   const d = useStatementPrint(id);

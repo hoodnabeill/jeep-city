@@ -29,3 +29,6 @@ apps/desktop/src-tauri/gen/
 *.p12
 *.mobileprovision
 *.pem
+
+# Graphify tool cache: rebuilt by the tool, not source
+graphify-out/cache/

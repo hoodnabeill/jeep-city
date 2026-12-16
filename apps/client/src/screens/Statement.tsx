@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, EyeOff, History, LockKeyhole, MoreHorizontal, PenLine, Plus, Printer, ReceiptText, Save, Trash2, TriangleAlert, Undo2, XCircle } from "lucide-react";
 import { Badge, Button, DL, Dialog, Field, IconButton, Input, Menu, Money, Panel, Segmented, Select, Textarea, useFmt, useToast, When } from "@jc/ui";
-import { amountInWords, bpError, CATEGORIES, ptError, savedVatBp, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
+import { amountInWords, bpError, CATEGORIES, netByMethod, ptError, savedVatBp, uuidv7, toBp, toPt, type Category, type Discount } from "@jc/core";
 import { PageHead, PageState } from "../shell/Shell";
 import { go, Link, useHotkey, useCan } from "../lib";
 import { api, ApiError } from "../data/api";
@@ -62,11 +62,8 @@ function StatementView({ saved, wo, customer, methods }: { saved?: Statement; wo
   /** Per method net of every payment row; a return refunded on a method the sale was not paid with leaves it below zero. */
   const nets = new Map<string, number>();
   for (const p of saved?.payments ?? []) nets.set(p.methodId, (nets.get(p.methodId) ?? 0) + (p.amountPt ?? 0));
-  const netPaid = (() => {
-    const m = new Map<string, { amount: number; reference: string; receiverId?: string }>();
-    for (const p of saved?.payments ?? []) { const x = m.get(p.methodId) ?? { amount: 0, reference: "" }; m.set(p.methodId, { amount: x.amount + p.amountPt, reference: p.reference ?? x.reference, receiverId: p.confirm?.toUserId ?? x.receiverId }); }
-    return [...m].filter(([, x]) => x.amount > 0).map(([methodId, x]) => ({ key: methodId, methodId, amount: String(x.amount / 100), reference: x.reference, receiverId: x.receiverId }));
-  })();
+  const netPaid = netByMethod((saved?.payments ?? []).map((p) => ({ ...p, receiverId: p.confirm?.toUserId })))
+    .map((x) => ({ key: x.methodId, methodId: x.methodId, amount: String(x.amountPt / 100), reference: x.reference ?? "", receiverId: x.receiverId ?? undefined }));
   const [pays, setPays] = useState<PayRow[]>(netPaid.length ? netPaid : [{ key: "p1", methodId: methods[0]?.id ?? "cash", amount: "", reference: "" }]);
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reason, setReason] = useState("");

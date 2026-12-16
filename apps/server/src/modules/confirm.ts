@@ -12,11 +12,10 @@ import { audit, type Actor } from "../audit";
 import { actorOf } from "../auth/auth";
 import type { Db } from "../db/client";
 import { customers, payments, pings, statements, users } from "../db/schema";
-import { AppError, notFound } from "../errors";
+import { AppError, notFound, ptText } from "../errors";
 import { Id } from "../http";
 
 export type ConfirmState = "pending" | "confirmed" | "denied" | "unanswered";
-const money = (pt: number) => (pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 const EVERY_MIN = 5, MAX_SENDS = 12; // an hour of reminders
 
 /** A receiver picked on a payment must be an active person who receives InstaPay. */
@@ -31,7 +30,7 @@ export async function askPaymentConfirm(tx: Db, actor: Actor, o: { paymentId: st
   const [c] = await tx.select({ name: customers.name }).from(customers).where(eq(customers.id, o.customerId));
   const st = o.statementId ? (await tx.select({ number: statements.number }).from(statements).where(eq(statements.id, o.statementId)))[0] : undefined;
   const what = st ? `فاتورة ${st.number}` : "تحصيل مديونية";
-  const message = `وصلك ${money(o.amountPt)} ج.م على ${o.methodLabel}؟ ${what} · ${c?.name ?? ""}`.trim();
+  const message = `وصلك ${ptText(o.amountPt)} ج.م على ${o.methodLabel}؟ ${what} · ${c?.name ?? ""}`.trim();
   // An edited invoice records its payments again: an answer already given for the same person and amount carries over.
   let carried: string | null = null;
   if (o.statementId) {

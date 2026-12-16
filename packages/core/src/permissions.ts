@@ -3,7 +3,6 @@
  * One row per action → the roles that get it by default. A user's own list (PermissionHolder) overrides it.
  */
 export type Role = "admin" | "engineer";
-export const ROLES: Role[] = ["admin", "engineer"];
 
 const BOTH: Role[] = ["admin", "engineer"];
 const ADMIN: Role[] = ["admin"];
