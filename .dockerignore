@@ -1,0 +1,50 @@
+# Build context of deploy/api.Dockerfile and deploy/web.Dockerfile (docker compose builds them from the repo root).
+# A working checkout can hold real customer data and the old Byte system: none of it may reach the builder or an image.
+# The two Dockerfiles copy only: package.json, package-lock.json, packages/, apps/server, apps/client,
+# deploy/web/nginx.conf and deploy/web/tls.sh. Keep those out of this list.
+
+# Local databases and uploaded files (real customer data, e.g. apps/server/.data)
+**/.data
+**/.data-*
+
+# Old Byte system and its dumps (customer data)
+**/Byte_Prog
+**/byte_prog
+**/*.[mM][dD][fF]
+**/*.[lL][dD][fF]
+**/*.[bB][aA][kK]
+**/*.mde
+**/*.mdb
+**/*.ldb
+**/*.laccdb
+
+# Secrets, machine-local settings and signing keys
+**/.env
+**/.env.local
+**/*.env.local
+**/.env.byte
+**/*.pem
+**/*.keystore
+**/*.jks
+**/*.p12
+**/*.mobileprovision
+deploy/rclone
+deploy/restore-drill.log
+
+# Installed and built output (the images install and build their own)
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+apps/desktop
+apps/mobile
+
+# Repository, tooling and tests (not needed by the images)
+.git
+.github
+graphify-out
+.impeccable
+e2e
+**/test-results
+**/playwright-report
+**/coverage
+apps/server/test
