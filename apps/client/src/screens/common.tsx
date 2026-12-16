@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, Eraser, MessageCircle, Phone, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { Avatar, Badge, Button, Field, Input, Plate, Select, useFmt, useToast } from "@jc/ui";
-import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS, normalizePlate, PLATE_LETTERS, unusualPlateLetters, whatsappLink } from "@jc/core";
+import { DEFAULT_CAR_MAKES, DEFAULT_CAR_MODELS, normalizePlate, PLATE_LETTERS, unusualPlateLetters, westernDigits, whatsappLink } from "@jc/core";
 import { copyText, daysIn, Link, since } from "../lib";
 import { usePlateTypes } from "../data/plates";
 import { invalidateAll, useAction, useApi, useSetting } from "../data/hooks";
 import { api, ApiError } from "../data/api";
-import type { PlateType, WOStatus, WOType, WorkOrderRow } from "../data/types";
+import type { PlateType, Vehicle, WOStatus, WOType, WorkOrderRow } from "../data/types";
 
 export const WO_STATUS: Record<WOStatus, { label: string; tone: "work" | "ok" | "neutral" | "bad" }> = {
   open: { label: "جاري الشغل", tone: "work" },
@@ -156,6 +156,32 @@ export function PlateInput({ value, onChange, error }: { value: PlateValue; onCh
       {odd.length > 0 && <p className="plate-warn" role="status">حرف غير معتاد على اللوحات المصرية: {odd.join(" ")}. تأكد منه قبل الحفظ.</p>}
       {preview && <div className="row" style={{ gap: 8 }}><span className="subtle">شكل اللوحة:</span><CarPlate v={{ plateType: value.plateType, plateLetters: preview.letters, plateDigits: preview.digits }} /></div>}
     </div>
+  );
+}
+
+/* ---------- One car form: add from the customer file, new car at intake, edit a car ---------- */
+export type CarForm = PlateValue & { chassis: string; make: string; model: string; year: string; color: string; licenseNo: string };
+export const EMPTY_CAR: CarForm = { ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "", licenseNo: "" };
+export const carFormOf = (v: Vehicle): CarForm => ({ plateType: v.plateType, plateLetters: v.plateLetters ?? "", plateDigits: v.plateDigits ?? "", chassis: v.chassis ?? "", make: v.make ?? "", model: v.model ?? "", year: v.year ? String(v.year) : "", color: v.color ?? "", licenseNo: v.licenseNo ?? "" });
+/** The car part of a POST / PATCH /vehicles body, the same from every form: each text trimmed (blank = none), the year read in Arabic digits too. */
+export function carBody(c: CarForm) {
+  const text = (s: string | undefined) => (s ?? "").trim() || null;
+  const year = westernDigits(c.year ?? "").trim();
+  return { plateType: c.plateType, plateLetters: c.plateLetters, plateDigits: c.plateDigits, chassis: text(c.chassis), make: text(c.make), model: text(c.model), year: year ? Number(year) : null, color: text(c.color), licenseNo: text(c.licenseNo) };
+}
+/** The car fields, to put inside a form-grid (the plate takes a whole row). */
+export function CarFields({ value, onChange, plateError }: { value: CarForm; onChange: (v: CarForm) => void; plateError?: string }) {
+  const set = (p: Partial<CarForm>) => onChange({ ...value, ...p });
+  return (
+    <>
+      <PlateInput value={value} onChange={(p) => set(p)} error={plateError} />
+      <Field label="رقم الشاسيه (VIN)" hint="17 حرفًا ورقمًا"><Input className="lat" dir="ltr" value={value.chassis} onChange={(e) => set({ chassis: e.target.value })} placeholder="1C4RJFAG5FC625874" maxLength={17} /></Field>
+      <Field label="الماركة"><MakeSelect value={value.make} onChange={(make) => set({ make })} /></Field>
+      <Field label="الموديل"><ModelSelect make={value.make} value={value.model} onChange={(model) => set({ model })} /></Field>
+      <Field label="سنة الصنع"><Input num value={value.year} onChange={(e) => set({ year: e.target.value })} placeholder="2018" /></Field>
+      <Field label="اللون"><ColorInput value={value.color ?? ""} onChange={(e) => set({ color: e.target.value })} /></Field>
+      <Field label="رقم الرخصة"><Input num value={value.licenseNo ?? ""} onChange={(e) => set({ licenseNo: e.target.value })} /></Field>
+    </>
   );
 }
 

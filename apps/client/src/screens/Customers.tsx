@@ -7,7 +7,7 @@ import { go, Link, queryParam, useCan, useRecordRecent } from "../lib";
 import { api } from "../data/api";
 import { qs, useAction, useApi } from "../data/hooks";
 import type { Customer, History, LedgerRow, PaymentMethod } from "../data/types";
-import { carName, CarPlate, ColorInput, ConflictNote, EMPTY_PLATE, PhoneFilters, usePhoneSlice, useTrySave, type Conflict, MakeSelect, ModelSelect, PhoneNumber, plateError, PlateInput, StatusBadge, WhatsAppButton } from "./common";
+import { CarFields, carBody, carName, CarPlate, ConflictNote, EMPTY_CAR, PhoneFilters, usePhoneSlice, useTrySave, type Conflict, PhoneNumber, plateError, StatusBadge, WhatsAppButton } from "./common";
 import { usePlateTypes } from "../data/plates";
 import { SearchTools } from "./SearchTools";
 import { EditCarDialog, EditCustomerDialog } from "./EditDialogs";
@@ -120,7 +120,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const receivers = useReceivers(); // id: the form id (phase F), kept until a save succeeds
   const [carOpen, setCarOpen] = useState(false);
   const [edit, setEdit] = useState(false);
-  const [nv, setNv] = useState({ ...EMPTY_PLATE, chassis: "", make: "Jeep", model: "", year: "", color: "" });
+  const [nv, setNv] = useState(EMPTY_CAR);
   const plateTypes = usePlateTypes();
   const [carEdit, setCarEdit] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -132,7 +132,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
   const trySave = useTrySave();
   const [carDup, setCarDup] = useState<Conflict | null>(null);
   const saveCar = async (allowDuplicate: boolean) => {
-    const r = await trySave(() => api<{ id: string }>("/vehicles", { method: "POST", body: { customerId: customerId, plateType: nv.plateType, plateLetters: nv.plateLetters, plateDigits: nv.plateDigits, chassis: nv.chassis || null, make: nv.make.trim() || null, model: nv.model || null, year: nv.year ? Number(nv.year) : null, color: nv.color.trim() || null, allowDuplicate } }), ["plate_exists"], "تمت إضافة السيارة.");
+    const r = await trySave(() => api<{ id: string }>("/vehicles", { method: "POST", body: { customerId, ...carBody(nv), allowDuplicate } }), ["plate_exists"], "تمت إضافة السيارة.");
     if (!r) return;
     if ("conflict" in r) { setCarDup(r.conflict); return; }
     setCarDup(null); setCarOpen(false); setCarId(r.ok.id);
@@ -316,12 +316,7 @@ export function CustomerFile({ id, vehicleId }: { id?: string; vehicleId?: strin
         }}>حفظ</Button></>}>
         <div className="form-grid" style={{ ["--cols" as string]: 2 }}>
           {carDup && <ConflictNote conflict={carDup} openLabel="افتح العربية دي" onOpen={() => { setCarOpen(false); go(`/cars/${carDup.details.vehicleId}`); }} anywayLabel="ضيفها برضه" onAnyway={() => saveCar(true)} />}
-          <PlateInput value={nv} onChange={(p) => { setNv({ ...nv, ...p }); setCarDup(null); }} />
-          <Field label="الشاسيه"><Input className="lat" dir="ltr" maxLength={17} value={nv.chassis} onChange={(e) => setNv({ ...nv, chassis: e.target.value })} /></Field>
-          <Field label="الماركة"><MakeSelect value={nv.make} onChange={(make) => setNv({ ...nv, make })} /></Field>
-          <Field label="الموديل"><ModelSelect make={nv.make} value={nv.model} onChange={(model) => setNv({ ...nv, model })} /></Field>
-          <Field label="السنة"><Input num value={nv.year} onChange={(e) => setNv({ ...nv, year: e.target.value })} /></Field>
-          <Field label="اللون"><ColorInput value={nv.color} onChange={(e) => setNv({ ...nv, color: e.target.value })} /></Field>
+          <CarFields value={nv} onChange={(v) => { setNv(v); setCarDup(null); }} />
         </div>
       </Dialog>
     </div>
