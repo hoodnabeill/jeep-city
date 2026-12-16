@@ -41,7 +41,8 @@ The shop's Byte database can be loaded into a separate local database, `apps/ser
 2. Export: `powershell -File apps/server/scripts/byte/export.ps1 -Out <folder outside the repo>`
 3. Import into an empty database: `IMPORT_ADMIN_PASSWORD=... PGLITE_DIR=./.data/byte npm run import:byte -w @jc/server -- <that folder>`
 4. Labor list from the history (Byte kept labor as typed text, so there are no labor items): `PGLITE_DIR=./.data/byte npm run import:labor -w @jc/server` (on the shop server: `docker compose exec api npx tsx src/import/labor.ts`). Safe to run again.
-5. Run on it: `npm run server:byte` (instead of `npm run server`) and `npm run dev`. Log in as `ahmed` with the import password.
+5. Item list from a JSON file (only into an empty inventory): `PGLITE_DIR=./.data/byte npm run import:items -w @jc/server -- <items.json>` (on the shop server: `docker compose exec api npm run import:items -- /path/items.json`).
+6. Run on it: `npm run server:byte` (instead of `npm run server`) and `npm run dev`. Log in as `ahmed` with the import password.
 
 ## Try offline
 
