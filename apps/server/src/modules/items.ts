@@ -45,9 +45,22 @@ const ItemIn = z.object({
 
 type VariantRow = Omit<typeof itemVariants.$inferSelect, "sellPricePt"> & { sellPricePt?: number; qtyMilli: number; avgCostPt?: number };
 
-/** Items + their variants + on-hand; cost and selling price only when the caller may see them. */
-export async function loadItems(db: Db, who: PermissionHolder, where?: ReturnType<typeof and>) {
-  const its = await db.select().from(items).where(and(isNull(items.archivedAt), where)).orderBy(items.code).limit(500);
+/**
+ * The one low-stock rule (H3), for the list, the items filter, the home count and the report: a live variant of a
+ * live, stock-tracked item that has a minimum, with its stock at or under it (no stock row = 0). The query must have
+ * items, item_variants and stock_levels (left join on the variant).
+ */
+export const lowStockWhere = () => and(isNull(items.archivedAt), isNull(itemVariants.archivedAt), eq(items.trackStock, true),
+  sql`${itemVariants.minQtyMilli} > 0 and coalesce(${stockLevels.qtyMilli}, 0) <= ${itemVariants.minQtyMilli}`);
+
+/** Every variant under its minimum (lowStockWhere), with its item id. */
+const lowVariants = (db: Db) => db.select({ id: itemVariants.id, itemId: itemVariants.itemId }).from(itemVariants)
+  .innerJoin(items, eq(items.id, itemVariants.itemId)).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id)).where(lowStockWhere());
+
+/** Items + their variants + on-hand; cost and selling price only when the caller may see them. Searches stop at 500 items; `all` lists every match. */
+export async function loadItems(db: Db, who: PermissionHolder, where?: ReturnType<typeof and>, opts: { all?: boolean } = {}) {
+  const q = db.select().from(items).where(and(isNull(items.archivedAt), where)).orderBy(items.code);
+  const its = await (opts.all ? q : q.limit(500));
   if (!its.length) return [];
   const vs = await db.select({ v: itemVariants, qtyMilli: stockLevels.qtyMilli, avgCostPt: stockLevels.avgCostPt })
     .from(itemVariants).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
@@ -69,17 +82,19 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
   app.get("/items", { preHandler: view }, async (req) => {
     const q = z.object({ q: z.string().max(80).optional(), type: z.enum(["part", "oil", "material", "labor", "paint"]).optional(), low: z.enum(["1", "true", "0", "false"]).optional(), location: z.string().trim().max(60).optional() }).parse(req.query);
     const key = q.q ? searchKey(q.q) : "";
+    // «تحت الحد الأدنى»: every item with a low variant, not only those among the first 500 by code.
+    const lowIds = q.low === "1" || q.low === "true" ? [...new Set((await lowVariants(db)).map((v) => v.itemId))] : null;
     let list = await loadItems(db, actorOf(req), and(
+      lowIds ? inArray(items.id, lowIds) : undefined,
       q.type ? eq(items.type, q.type) : undefined,
       q.location ? eq(items.location, q.location) : undefined,
       key ? or(ilike(items.nameKey, `%${key}%`), ilike(items.code, `%${q.q!.trim()}%`), ilike(items.nameEn, `%${q.q!.trim()}%`)) : undefined,
-    ));
+    ), { all: !!lowIds });
     if (key && !list.length) {
       // A scanner sends the full barcode: resolve it to its item.
       const [v] = await db.select({ itemId: itemVariants.itemId }).from(itemVariants).where(eq(itemVariants.barcode, q.q!.trim()));
-      if (v) list = await loadItems(db, actorOf(req), eq(items.id, v.itemId));
+      if (v) list = await loadItems(db, actorOf(req), and(eq(items.id, v.itemId), lowIds ? inArray(items.id, lowIds) : undefined));
     }
-    if (q.low === "1" || q.low === "true") list = list.filter((i) => i.trackStock && i.variants.some((v) => v.minQtyMilli > 0 && v.qtyMilli <= v.minQtyMilli));
     return list;
   });
 
@@ -108,8 +123,10 @@ export function itemRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHan
     (await db.selectDistinct({ l: items.location }).from(items).where(and(isNull(items.archivedAt), sql`${items.location} is not null and ${items.location} <> ''`)).orderBy(items.location)).map((r) => r.l));
 
   app.get("/items/low-stock", { preHandler: view }, async (req) => {
-    const list = await loadItems(db, actorOf(req), eq(items.trackStock, true));
-    return list.flatMap((i) => i.variants.filter((v) => v.minQtyMilli > 0 && v.qtyMilli <= v.minQtyMilli).map((v) => ({ item: { id: i.id, code: i.code, nameAr: i.nameAr, unit: i.unit }, variant: v })));
+    const low = await lowVariants(db);
+    const lowIds = new Set(low.map((v) => v.id));
+    const list = low.length ? await loadItems(db, actorOf(req), inArray(items.id, [...new Set(low.map((v) => v.itemId))]), { all: true }) : [];
+    return list.flatMap((i) => i.variants.filter((v) => lowIds.has(v.id)).map((v) => ({ item: { id: i.id, code: i.code, nameAr: i.nameAr, unit: i.unit }, variant: v })));
   });
 
   app.get("/items/:id", { preHandler: view }, async (req) => {

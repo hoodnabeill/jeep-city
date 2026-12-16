@@ -4,7 +4,7 @@
  * Dates are shop days in Cairo; a statement's day is its statement_date.
  */
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { sql, type SQL } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { cairoDay, can, deniedMessage, type Action } from "@jc/core";
 import { actorOf, requirePerm } from "../auth/auth";
@@ -12,6 +12,8 @@ import type { Db } from "../db/client";
 import { cairoDate, rows } from "../db/sqlutil";
 import { AppError } from "../errors";
 import { payrollSheet } from "./staff";
+import { lowStockWhere } from "./items";
+import { items, itemVariants, stockLevels } from "../db/schema";
 
 export type Col = { key: string; label: string; type: "text" | "date" | "int" | "money" | "qty" };
 export type Report = { title: string; columns: Col[]; rows: Record<string, unknown>[]; totals?: Record<string, number>; summary?: Record<string, number>; note?: string };
@@ -246,10 +248,10 @@ export const REPORTS: Record<string, ReportDef> = {
   "low-stock": {
     title: "أصناف تحت الحد الأدنى", ranged: false,
     async run(db) {
-      const rs = await rows(db, sql`select i.name_ar as name, i.code, coalesce(sl.qty_milli, 0) as qty, v.min_qty_milli as min, i.location
-        from item_variants v join items i on i.id = v.item_id left join stock_levels sl on sl.variant_id = v.id
-        where v.archived_at is null and i.archived_at is null and i.track_stock and v.min_qty_milli > 0 and coalesce(sl.qty_milli, 0) <= v.min_qty_milli
-        order by coalesce(sl.qty_milli, 0) - v.min_qty_milli`);
+      const onHand = sql<number>`coalesce(${stockLevels.qtyMilli}, 0)`;
+      const rs = await db.select({ name: items.nameAr, code: items.code, qty: onHand, min: itemVariants.minQtyMilli, location: items.location })
+        .from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
+        .where(lowStockWhere()).orderBy(sql`${onHand} - ${itemVariants.minQtyMilli}`);
       return { rows: rs, columns: [
         { key: "name", label: "الصنف", type: "text" }, { key: "code", label: "الكود", type: "text" }, { key: "qty", label: "الرصيد", type: "qty" },
         { key: "min", label: "الحد الأدنى", type: "qty" }, { key: "location", label: "المكان", type: "text" }] };

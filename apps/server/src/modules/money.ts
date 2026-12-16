@@ -14,6 +14,7 @@ import { AppError, notFound } from "../errors";
 import { int, ptIn } from "../http";
 import { findEmployee, oneOf } from "./employees";
 import { once } from "./repeat";
+import { lowStockWhere } from "./items";
 import { dbNow, insertCash } from "./cash";
 
 
@@ -192,7 +193,7 @@ export function moneyRoutes(app: FastifyInstance, db: Db, auth: preHandlerHookHa
     const today = cairoDay();
     const inShop = await db.select({ status: workOrders.status, n: sql<number>`count(*)::int`, mine: sql<number>`count(*) filter (where ${workOrders.receptionUserId} = ${actor.id})::int` }).from(workOrders).where(inArray(workOrders.status, ["open", "ready"])).groupBy(workOrders.status);
     const low = await db.select({ n: sql<number>`count(*)::int` }).from(itemVariants).innerJoin(items, eq(items.id, itemVariants.itemId)).leftJoin(stockLevels, eq(stockLevels.variantId, itemVariants.id))
-      .where(and(isNull(itemVariants.archivedAt), eq(items.trackStock, true), sql`${itemVariants.minQtyMilli} > 0 and coalesce(${stockLevels.qtyMilli}, 0) <= ${itemVariants.minQtyMilli}`));
+      .where(lowStockWhere());
     const base = {
       carsInShop: inShop.reduce((a, r) => a + r.n, 0), readyForPickup: inShop.find((r) => r.status === "ready")?.n ?? 0,
       myOpen: inShop.reduce((a, r) => a + r.mine, 0), lowStock: low[0]?.n ?? 0,
