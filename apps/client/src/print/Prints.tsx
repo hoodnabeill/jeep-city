@@ -217,6 +217,7 @@ export function PrintStatement({ id }: { id: string }) {
 
         <section className="p-bottom">
           <div className="p-notes">
+            {wo?.customerNotes?.trim() && <div className="p-box"><span className="p-cell__l">ملاحظات</span><p style={{ whiteSpace: "pre-line" }}>{wo.customerNotes.trim()}</p></div>}
             <div className="p-box"><span className="p-cell__l">أعمال هامة لم تتم بالسيارة</span><p>{s.notDone || "—"}</p></div>
             <div className="p-box"><span className="p-cell__l">طرق الدفع</span>
               <p>{netPayments(s).map((p) => `${label(p.methodId)} ${f.pt(p.amountPt)}${p.reference ? ` (مرجع ${p.reference})` : ""}`).join(" · ") || "—"}</p>
@@ -339,6 +340,7 @@ export function PrintDraftStatement({ id }: { id: string }) {
 
         <section className="p-bottom">
           <div className="p-notes">
+            {wo.customerNotes?.trim() && <div className="p-box"><span className="p-cell__l">ملاحظات</span><p style={{ whiteSpace: "pre-line" }}>{wo.customerNotes.trim()}</p></div>}
             <div className="p-box"><span className="p-cell__l">ملاحظة</span><p>هذا بيان مبدئي للمراجعة فقط، غير مدفوع ولا يُعتبر فاتورة. الأسعار والإجمالي قابلة للتغيير حتى إصدار البيان النهائي.</p></div>
           </div>
           <div className="p-totals">
@@ -397,6 +399,7 @@ export function PrintJobCard({ id }: { id: string }) {
           <Cell l="نوع الأمر" en="Order type" v={wo.type === "repair" ? "إصلاح" : wo.type === "inquiry" ? "استعلام" : "تقرير حالة"} />
         </section>
         <div className="p-box p-box--tall"><span className="p-cell__l">الشكوى<span className="p-en">Complaint</span></span><p>{wo.complaint}</p></div>
+        {wo.customerNotes?.trim() && <div className="p-box"><span className="p-cell__l">ملاحظات العميل<span className="p-en">Notes</span></span><p style={{ whiteSpace: "pre-line" }}>{wo.customerNotes.trim()}</p></div>}
         <section className="p-two">
           <div>
             <span className="p-cell__l">حالة السيارة عند الاستلام<span className="p-en">Vehicle condition</span></span>
